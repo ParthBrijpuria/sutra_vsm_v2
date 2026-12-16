@@ -97,6 +97,11 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - The live e2e waits with `waitForFunction` for the next thing to act on (approval, driver failure, Ready/Failed) with a 150 s budget. After a reload it compares the store with the server's own `/events` log in the same poll, because events keep arriving after Ready.
   - Results, 5 runs in a row each: mock 5/5 passed every run; `npm run e2e:live` against the DemoRunner 4/4 every run. The DemoRunner removed the "pending" skips.
   - Code split: React Flow and the graph are `lazy()`, preloaded when the browser is idle. ELK is a dynamic import on first layout. The mock source and its fixtures load only in mock mode (`initStore` in `main.tsx`; `isMock()` replaces `instanceof`). Main chunk went from 2.47 MB to 646 kB. The other chunks are org-graph 274 kB, ELK 1.47 MB and mock 81 kB.
+- **Deliverable Run/Stop/log, checked end to end** (Engine 88b07a5):
+  - Run answers the click at once, then `run_output` frames stream into the card (stdout, stderr, `$ command` echoes). Stop ends the run as "Stopped". A finished run shows "Exit N". After a reload the card loads the saved log from `/runs/{id}/log`, and it now scrolls to the end like live output does.
+  - Checked against the real API routes and `DeliverableRunner`, wired as in `cli.py`, using a scratch server whose s1 deliverable has a run command. The DemoRunner's deliverable is a document with no run command, so Run never appears for it.
+  - New live e2e test: run with live output, Stop, run to Exit 0, reload, saved log. It doesn't depend on the command, only on output lines and the exit. With a runnable deliverable: 5/5 in each of 5 runs. On `npm run e2e:live` it skips as pending until the demo deliverable can run.
+  - Test fix: Playwright's `isVisible({ timeout })` checks once and ignores the timeout. The pending checks now use `waitFor`.
 
 ## In progress
 
@@ -104,7 +109,9 @@ Nothing.
 
 ## Waiting on others (not blocking)
 
-- Engine's 88b07a5 adds the run stop/log routes and `run_output` frames. The UI was built against the contract but hasn't yet been checked end to end against them; that's next.
+- The DemoRunner's deliverable has no `run_command`, so the live Run test is pending on `sutra --fake`. It needs a command that prints for a few seconds and exits 0.
+- The run route calls `DeliverableRunner.start` without `kind`, so an item that only has a `serve_command` (a web app) gets 409 "has no run command". The UI offers Run for serve-only items.
+- On Windows, manifest commands run through `cmd.exe`, which cuts a command at its first newline.
 
 ## Questions for the orchestrator
 

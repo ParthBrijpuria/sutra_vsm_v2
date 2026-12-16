@@ -161,11 +161,57 @@ test('the sidebar lists the project as Ready and a failed call shows a toast', a
   await page.goto('/')
   await expect(page).toHaveURL(/#\/p\/p-/)
   const nav = page.getByRole('navigation', { name: 'Projects' })
-  const ready = await nav.getByText('Ready', { exact: true }).isVisible({ timeout: 5000 }).catch(() => false)
+  const ready = await nav.getByText('Ready', { exact: true }).waitFor({ timeout: 10_000 }).then(() => true, () => false)
   test.skip(!ready, 'pending: needs the project from the previous test to reach Ready')
   await expect(nav.getByText('Ready', { exact: true })).toBeVisible()
   // Rolling back to a commit that isn't a snapshot is refused by the server: the UI says so.
   const id = projectIdOf(page)
   await page.evaluate((id) => (window as unknown as { __sutra: { source: { rollback(p: string, c: string): Promise<unknown> } } }).__sutra.source.rollback(id, 'nope').catch(() => {}), id)
   await expect(page.getByRole('alert')).toContainText("Couldn't roll back")
+})
+
+// Needs a deliverable whose run command prints for a few seconds (long enough to Stop) and exits 0.
+test('a deliverable runs with live output, stops, and keeps its log after a reload', async ({ page }) => {
+  await page.goto('/')
+  await expect(page).toHaveURL(/#\/p\/p-/)
+  const id = projectIdOf(page)
+  const ready = await page.waitForFunction((id) => (window as unknown as Win).__sutra.projects[id]?.replayer.head().project.status === 'ready', id, { timeout: 10_000 }).then(() => true, () => false)
+  test.skip(!ready, 'pending: needs the project from the earlier test to reach Ready')
+  await page.getByRole('tab', { name: /^Output/ }).click()
+  const runnableCard = page.locator('[data-testid^="deliverable-"]').filter({ has: page.getByRole('button', { name: 'Run' }) }).first()
+  // waitFor, not isVisible: isVisible checks once and ignores its timeout.
+  const runnable = await runnableCard.waitFor({ timeout: 10_000 }).then(() => true, () => false)
+  test.skip(!runnable, "pending: this server's deliverable has no run command")
+  // Pin the card by its id: its Run button turns into Stop while it runs.
+  const cardId = (await runnableCard.getAttribute('data-testid'))!
+  const card = page.getByTestId(cardId)
+  const output = card.getByTestId('run-output')
+  const stop = card.getByRole('button', { name: 'Stop' })
+  const run = card.getByRole('button', { name: 'Run' })
+
+  // Run: the click is answered at once, then run_output frames stream into the card.
+  await run.click()
+  await expect(stop).toBeVisible()
+  await expect(output).toContainText('Running')
+  // Output lines beyond the echoed commands ("$ ...") arrive while it runs.
+  const outputLines = async () => (await output.locator('pre').innerText()).split('\n').filter((l) => l.trim() && !l.startsWith('$ ')).length
+  await expect.poll(outputLines, { timeout: 30_000 }).toBeGreaterThanOrEqual(3)
+  await expect(card.getByTestId('run-unreported')).toHaveCount(0)
+
+  // Stop: the run ends as stopped (no exit code) and Run comes back.
+  await stop.click()
+  await expect(run).toBeVisible()
+  await expect(output).toContainText('Stopped')
+
+  // Run again, to the end this time.
+  await run.click()
+  await expect(output).toContainText('Exit 0', { timeout: 90_000 })
+  const lastLine = (await output.locator('pre').innerText()).trim().split('\n').at(-1)!
+
+  // After a reload the frames are gone: the card shows the saved log from the server.
+  await page.reload()
+  await page.getByRole('tab', { name: /^Output/ }).click()
+  const again = page.getByTestId(cardId)
+  await expect(again.getByTestId('run-output')).toContainText('Exit 0')
+  await expect(again.getByTestId('run-output').locator('pre')).toContainText(lastLine)
 })

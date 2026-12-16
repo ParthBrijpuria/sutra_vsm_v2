@@ -269,9 +269,10 @@ function RunOutputView({
   useEffect(() => {
     if (!live && finished) void getStore().source.deliverableRunLog(projectId, runId).then(setLog).catch(() => setLog(null))
   }, [live, finished, projectId, runId])
+  // Follow the tail, live or loaded from the saved log.
   useEffect(() => {
     box.current?.scrollTo({ top: box.current.scrollHeight })
-  }, [live?.length])
+  }, [live?.length, log])
   return (
     <div className="border-t" data-testid="run-output">
       <div className="flex items-center gap-2 px-3.5 py-2 text-[11px] text-muted-foreground">
