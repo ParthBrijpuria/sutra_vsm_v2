@@ -130,6 +130,7 @@ export class LiveSource implements SutraSource {
       edit_notes,
       ...(opts?.structure ? { structure: opts.structure } : {}),
       ...(opts?.budget ? { budget: opts.budget } : {}),
+      ...(opts?.sutra_decides ? { sutra_decides: true } : {}),
     })
   sendFollowUp: SutraSource['sendFollowUp'] = (p, text, budget) =>
     call('POST', `/projects/${p}/follow-ups`, { text, budget: budget ?? null })

@@ -180,4 +180,6 @@ export interface CallPrompt {
 export interface DesignDecisionOptions {
   structure?: { split: boolean; units: { title: string; goal: string }[] } | null
   budget?: BudgetBundle | null
+  /** With approved=false: redesign without the user's structure (a "let Sutra decide" quick fix). */
+  sutra_decides?: boolean
 }

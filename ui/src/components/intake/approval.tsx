@@ -49,34 +49,32 @@ type Draft = ReturnType<typeof useApprovalDraft>
 /** Problems the editor can see by itself, before the engine's feasibility check. */
 function localWarnings(s: StructureEdit): DesignWarning[] {
   const out: DesignWarning[] = []
-  if (s.split && s.units.length < 2) out.push({ message: 'A split needs at least 2 units.', fixes: [{ label: 'Do it itself', kind: 'itself' }, { label: 'Use 2 units', kind: 'units', units: 2 }] })
-  if (s.split && s.units.some((u) => !u.title.trim())) out.push({ message: 'Every unit needs a name.', fixes: [] })
+  if (s.split && s.units.length < 2) out.push({ text: 'A split needs at least 2 units.', fixes: [{ label: 'Do it itself', kind: 'itself' }, { label: 'Use 2 units', kind: 'use_units', units: 2 }] })
+  if (s.split && s.units.some((u) => !u.title.trim())) out.push({ text: 'Every unit needs a name.', fixes: [] })
   return out
 }
 
-/** Apply a quick fix to the draft (11). Unknown shapes are read from the label: "use 3 units", "raise the budget to $12". */
-function applyFix(d: Draft, f: DesignFix, base: BudgetBundle | null) {
-  const label = f.label.toLowerCase()
-  const units = f.units ?? (f.kind === 'units' || /units?\b/.test(label) ? Number(/(\d+)\s*units?/.exec(label)?.[1]) || undefined : undefined)
-  const dollars = /\$\s*([\d.]+)/.exec(f.label)?.[1]
-  if (f.kind === 'itself') return d.edit(() => ({ split: false, units: [] }))
-  if (f.kind === 'auto' || /sutra decide/.test(label)) return d.reset()
-  if (f.kind === 'budget' || f.budget || dollars) {
-    const budget = f.budget ?? (base && dollars ? scaled(base, Number(dollars)) : null)
-    if (budget) d.setDraft((x) => ({ ...x, budget }))
-    return
+/**
+ * Apply a quick fix (11). raise_budget: approving carries the budget. use_units: the editor gets N
+ * units to review before approving. sutra_decides: a redesign not bound by the user's structure.
+ */
+function applyFix(d: Draft, f: DesignFix, projectId: string) {
+  switch (f.kind) {
+    case 'itself':
+      return d.edit(() => ({ split: false, units: [] }))
+    case 'raise_budget':
+      if (f.budget) d.setDraft((x) => ({ ...x, budget: f.budget! }))
+      return
+    case 'use_units': {
+      const n = f.units ?? 2
+      return d.edit((s) => ({
+        split: true,
+        units: n <= s.units.length ? s.units.slice(0, n) : [...s.units, ...Array.from({ length: n - s.units.length }, (_, i) => ({ title: `Unit ${s.units.length + i + 1}`, goal: '' }))],
+      }))
+    }
+    case 'sutra_decides':
+      return void getStore().source.decideDesign(projectId, false, '', { sutra_decides: true })
   }
-  if (units)
-    d.edit((s) => ({
-      split: true,
-      units: units <= s.units.length ? s.units.slice(0, units) : [...s.units, ...Array.from({ length: units - s.units.length }, (_, i) => ({ title: `Unit ${s.units.length + i + 1}`, goal: '' }))],
-    }))
-}
-
-/** A budget raised to `cost` dollars, turns and time scaled with it. */
-function scaled(b: BudgetBundle, cost: number): BudgetBundle {
-  const k = b.cost_usd > 0 ? cost / b.cost_usd : 1
-  return { cost_usd: cost, turns: Math.round(b.turns * k), seconds: Math.round(b.seconds * k) }
 }
 
 // ------------------------------------------------------------------ the one-screen summary (4)
@@ -84,6 +82,7 @@ function scaled(b: BudgetBundle, cost: number): BudgetBundle {
 const SHOWN_CRITERIA = 6
 
 export function DesignSummary({ state, draft, disabled }: { state: SutraState; draft: Draft; disabled?: boolean }) {
+  const projectId = state.project.id
   const { intake } = state
   const contract = intake.contract
   const id = intake.identity
@@ -105,7 +104,7 @@ export function DesignSummary({ state, draft, disabled }: { state: SutraState; d
         </div>
         <div className={cn('grid gap-4', warnings.length > 0 && 'lg:grid-cols-[minmax(0,1fr)_240px]')}>
           <StructureEditor draft={draft} disabled={disabled} />
-          {warnings.length > 0 && <Warnings warnings={warnings} draft={draft} base={contract?.budget ?? null} disabled={disabled} />}
+          {warnings.length > 0 && <Warnings warnings={warnings} draft={draft} projectId={projectId} disabled={disabled} />}
         </div>
         {draft.draft.edited && (
           <div className="mt-3 flex items-center gap-2 text-[12px] text-muted-foreground">
@@ -228,19 +227,19 @@ function StructureEditor({ draft, disabled }: { draft: Draft; disabled?: boolean
   )
 }
 
-function Warnings({ warnings, draft, base, disabled }: { warnings: DesignWarning[]; draft: Draft; base: BudgetBundle | null; disabled?: boolean }) {
+function Warnings({ warnings, draft, projectId, disabled }: { warnings: DesignWarning[]; draft: Draft; projectId: string; disabled?: boolean }) {
   return (
     <div className="space-y-2" data-testid="design-warnings">
       {warnings.map((w, i) => (
-        <div key={i} className="rounded-xl border border-blocked/40 bg-blocked/8 px-3 py-2.5" role="alert">
+        <div key={i} data-code={w.code} className="rounded-xl border border-blocked/40 bg-blocked/8 px-3 py-2.5" role="alert">
           <div className="flex gap-2 text-[12.5px] leading-snug">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-blocked" />
-            <span>{w.message}</span>
+            <span>{w.text}</span>
           </div>
           {w.fixes.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5 pl-5.5">
               {w.fixes.map((f) => (
-                <Button key={f.label} variant="outline" size="xs" disabled={disabled} onClick={() => applyFix(draft, f, base)}>
+                <Button key={f.label} variant="outline" size="xs" disabled={disabled} onClick={() => applyFix(draft, f, projectId)}>
                   {f.label}
                 </Button>
               ))}

@@ -32,37 +32,33 @@ export interface StructureEdit {
   units: { title: string; goal: string }[]
 }
 
-/** A quick fix offered beside a warning (11). Fields beyond `label` are read loosely. */
+/** A quick fix offered beside a warning (11): `QuickFix` in sutra/core. */
 export interface DesignFix {
+  kind: 'raise_budget' | 'use_units' | 'sutra_decides' | string
   label: string
-  kind?: 'budget' | 'units' | 'auto' | string
-  /** `units`: the number of units to use. */
-  units?: number
-  /** `budget`: the budget to raise to. */
-  budget?: BudgetBundle
+  /** raise_budget: the budget to approve with. */
+  budget?: BudgetBundle | null
+  /** use_units: the number of units to set the editor to. */
+  units?: number | null
 }
 
+/** `DesignWarning` in sutra/core. */
 export interface DesignWarning {
-  message: string
+  code?: 'too_few_units' | 'too_deep' | 'budget_per_unit' | 'scaled' | string
+  text: string
   fixes: DesignFix[]
 }
 
-/** Warnings on a design proposal, in whatever shape the engine sends (a string or an object). */
+/** The proposal's warnings; older or odd data (a plain string) still shows. */
 export function readWarnings(raw: unknown): DesignWarning[] {
   if (!Array.isArray(raw)) return []
   return raw
     .map((w): DesignWarning | null => {
-      if (typeof w === 'string') return { message: w, fixes: [] }
+      if (typeof w === 'string') return { text: w, fixes: [] }
       if (!w || typeof w !== 'object') return null
-      const o = w as Record<string, unknown>
-      const message = String(o.message ?? o.text ?? o.detail ?? '')
-      const fixes = Array.isArray(o.fixes ?? o.quick_fixes) ? ((o.fixes ?? o.quick_fixes) as unknown[]) : []
-      return {
-        message,
-        fixes: fixes
-          .map((f) => (typeof f === 'string' ? { label: f } : f && typeof f === 'object' ? ({ ...(f as object) } as DesignFix) : null))
-          .filter((f): f is DesignFix => !!f && !!f.label),
-      }
+      const o = w as { code?: string; text?: string; fixes?: unknown }
+      const fixes = Array.isArray(o.fixes) ? (o.fixes as DesignFix[]).filter((f) => f && typeof f === 'object' && f.label) : []
+      return { code: o.code, text: String(o.text ?? ''), fixes }
     })
-    .filter((w): w is DesignWarning => !!w && !!w.message)
+    .filter((w): w is DesignWarning => !!w && !!w.text)
 }

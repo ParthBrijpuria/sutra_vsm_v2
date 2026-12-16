@@ -398,7 +398,9 @@ export class MockSource implements SutraSource {
     this.player(projectId).resolveWaiting((e) => e.type === 'intake_answered', { answers, ...(notes ? { notes } : {}) } as Partial<SutraEvent>)
   }
 
-  async decideDesign(projectId: string, approved: boolean, editNotes = '') {
+  async decideDesign(projectId: string, approved: boolean, editNotes = '', opts?: { sutra_decides?: boolean }) {
+    // "Let Sutra decide" is a redesign, not a cancel.
+    if (!approved && opts?.sutra_decides && !editNotes) editNotes = 'Let Sutra decide the structure'
     const p = this.player(projectId)
     const isDesignStep = (e: SutraEvent) =>
       e.type === 'design_decided' || (e.type === 'approval_resolved' && e.approval_id.includes('design'))
