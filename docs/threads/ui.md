@@ -115,6 +115,15 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - Timeline: "Root reviewing criterion c1 of Backend (leaf blocked): …", "Revised Backend's contract: …", "Contract revised with Backend: …". Scrubber markers "Contract review" and "Contract escalated" (red).
   - Audit summaries are parsed (`parseAuditSummary`): "Sutra's code checks failed: a; b" becomes a red box listing each check, apart from what S3* said. A "Resubmitted unchanged…" prefix becomes a chip. The trailing "Sutra audited files and contract <key>" line is hidden. Scrubber marker: "Code checks failed".
   - Checked in light and dark by injecting events into the mock demo. 43 vitest tests. Mock e2e 5/5; live e2e 5/5.
+- **Process kills (the orchestrator asked after the real s2 run and the :8790 demo server died at about 15:35 UTC):**
+  - UI never killed by name or broad filter. I checked the full session transcript, including before the context summary.
+  - The kills it did run:
+    - an earlier session: `taskkill /PID <pid> /F /T` on the process listening on 127.0.0.1:8413, its own scratch server, to test restart recovery;
+    - today, about 15:38 UTC: `taskkill /PID <pid> /F` on the process listening on :5293, its own `vite preview`;
+    - Playwright's webServer teardown of the `sutra --fake` tree it started, on :8399/:8412;
+    - a harness TaskStop of its own background scratch server.
+  - None of these could reach :8790 or the s2 run.
+  - Rule from now on: never look up a PID by port or name. Start servers as tracked background tasks, or record `$!`. Kill only that PID's tree (`taskkill /PID <pid> /T /F`). Prefer Playwright's `webServer`, which tears down its own tree.
 
 ## In progress
 
