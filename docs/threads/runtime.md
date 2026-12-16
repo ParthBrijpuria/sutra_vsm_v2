@@ -2,19 +2,30 @@
 
 Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scripts/`, `tests/runner|mcp|workspace/`.
 
-## Milestone 1 plan (output parser + FakeRunner + scripts/small.json)
-
-1. `sutra/runner/parse.py`
-   - `extract_result_json(stdout)`: finds the result object even when the "no stdin" warning or other text precedes it (parse from the first `{`); also accepts stream-json NDJSON and picks the `type: result` line.
-   - `parse_cli_output(stdout, stderr, exit_code, session_id)` → `AgentResult`. Trusts `is_error` over `subtype`; reads `total_cost_usd`, `num_turns`, `duration_ms`, `structured_output`, `permission_denials`.
-   - `classify_error(...)` → `(RunErrorKind, retry_after_seconds)`: **the one place rate-limit detection lives** (F5): 429/529 or "rate limit"/"usage limit" text → `rate_limit` (reset time parsed when present, else 60 s); 401/403 or login text → `auth`; other `api_error_status` → `api`; no JSON / non-zero exit → `crash`; budget text → `budget`.
-   - `parse_init_line(line)` → connector names from the stream-json init message (for `discover_connectors()`).
-   - Tests over every file in `fixtures/fake_cli/recorded/` plus synthetic rate-limit / auth / crash / warning-prefix cases.
-2. `sutra/mcp/handlers.py`: transport-free tool handlers (validate role + input against `sutra.core.tools`, write events through an injected `EventStore`). The real MCP server (milestone 2) and `FakeRunner` both call these, so fake runs produce the same events as real ones.
-3. `sutra/runner/fake.py`: `FakeRunner(script, tool_handlers=None, clock=None)` implementing `AgentRunner`. Matches each turn to the first unused step whose `match` fits (`role`, `unit_id`, `project_id`, `resume`, `purpose`, `prompt_contains`, `has_schema`), runs the step's `tool_calls` through the handlers, returns the step's `result` as an `AgentResult` (session id filled from the spec). Unmatched turn → clear `NoScriptedStep` error listing what was asked. Records every call (`runner.calls`) for assertions.
-4. `fixtures/fake_cli/scripts/small.json`: reproduces `fixtures/events/small.jsonl` (S5 intake questions → S5 identity → S4 analysis → S3 structure/contract → leaf work ×2 with `report_progress` + `submit_deliverable` → S3* audit).
-
 ## Done
+- **Milestone 2 (2026-12-16): `ClaudeCodeRunner`, MCP server, permission bridge, sandbox hook.** Verified against the real CLI (6 smoke tests, Haiku, about $0.01 for the whole file).
+  - **How it fits together.** The engine constructs `ClaudeCodeRunner(store)` and nothing else. The runner starts a loopback `ToolRelay` (`sutra/mcp/relay.py`) inside the engine process. The CLI-spawned helpers (the MCP server `python -m sutra.mcp.server` and the hook `python -m sutra.workspace.hook`) forward over 127.0.0.1 to that relay, so **every event is written by the engine's own `EventStore`** (one writer, live subscriptions work). Each session gets a random token registered to its (project, unit, role); calls are attributed by token, never by what the model says.
+  - `sutra/runner/claude.py`, `ClaudeCodeRunner`:
+    - Every call passes `--strict-mcp-config --mcp-config <session>/mcp.json --setting-sources project --disable-slash-commands`, plus `--settings <session>/settings.json` (the hook) when `spec.sandbox_root` is set.
+    - It also passes `--allowedTools` (the spec's list plus `mcp__sutra__<t>` for each `sutra_tools` entry), `--disallowedTools` (the spec's list), `--permission-prompt-tool mcp__sutra__permission_prompt`, `--json-schema`, `--max-budget-usd` and `--effort`.
+    - `--session-id` starts a session and `--resume` continues it, always run from `spec.cwd`.
+    - **The prompt goes in on stdin and the system prompt from a file** (`--append-system-prompt-file`). The npm `claude.CMD` shim is bypassed: the runner calls `bin/claude.exe` directly. So no prompt text passes through `cmd.exe`, which avoids its 8191-character limit and its `& | % "` escaping. Verified on the real CLI, including non-ASCII text.
+    - Session files live in `<sandbox_root>/.sutra/sessions/<session id>/`, or in `state_dir` if one is given. Agents can't touch `.sutra/`: the hook blocks it.
+    - `cancel()` kills the whole process tree (`taskkill /T /F`; the process group on POSIX) and the turn returns `error="cancelled"`. A test checks that a grandchild process dies.
+    - `discover_connectors()` reads the stream-json init line and then kills the process, so it costs nothing. It is verified on the real CLI.
+    - `connector_disallow_list(discovered, allowlist)` gives the `--disallowedTools` entries for F1.
+    - `MCP_TOOL_TIMEOUT` is set to 7 days, so a permission prompt waiting on the user doesn't time out. **This is unverified:** I haven't seen what the default timeout is.
+  - `sutra/mcp/server.py`: a stdio MCPServer exposing the role's tools (input schemas generated from `sutra.core.tools`) plus `permission_prompt`. It forwards each call to the relay; Sutra's errors come back to the model as MCP tool errors.
+  - `sutra/mcp/permissions.py`, `PermissionBridge`:
+    - Reads, in-workspace edits and ordinary shell commands are free.
+    - These always ask: outbound or irreversible shell commands (`git push`, `curl -X POST`, `npm publish`, `ssh`/`scp`, `Invoke-RestMethod -Method Post` and so on, best effort), connector tools whose action isn't a read verb (`send_message`, `trash_thread`…), and unknown tools.
+    - Asking writes `approval_requested` (kind permission, with `tool_name`, `tool_input` and `options` once/unit/run/deny), then **waits for `approval_resolved`**. Only that CLI process waits, so only that unit pauses.
+    - Unit and run grants are rebuilt from the event log on every request, so they survive a restart. A grant covers one tool name.
+  - `sutra/workspace/sandbox.py` + `hook.py`, the PreToolUse sandbox:
+    - File tools: the path must resolve inside the workspace and not inside `.sutra/`.
+    - Bash/PowerShell: a best-effort check for absolute paths outside the workspace, `..` that climbs out, `~`/`$HOME`/`%USERPROFILE%`, UNC paths and `.sutra`.
+    - A block exits with code 2 and writes `policy_violation_blocked` through the relay. If the relay is unreachable, it writes `violations.log` instead.
+  - **Real-CLI finding (for `docs/cli-facts.md`):** the permission tool's reply must be **JSON text content only**. With the MCP SDK's `structured_output=True` (structured content + text), the CLI says "Permission prompt tool returned an invalid result". The same thing happened in the spike with a `-> str` return, which the SDK wraps as structured `{"result": ...}`. Fixed with `structured_output=False`, and the real CLI now passes allow and deny.
 - **Milestone 1 (2026-12-16).** **`FakeRunner` is usable now** (orchestrator: please tell Engine and VSM).
   - Use it like this:
     ```python
@@ -44,7 +55,7 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
 - `fixtures/fake_cli/scripts/small.json`: replays the 6 agent calls of `fixtures/events/small.jsonl`. A test checks that the costs and turns match its `agent_call_finished` events, that the structured outputs validate against the documents, and that the tool-made events (`progress_reported`, `deliverable_submitted`) are the same.
 
 ## In progress
-- Milestone 2: `ClaudeCodeRunner`, the MCP server process, the permission bridge and the PreToolUse hook.
+- Milestone 3: the workspace manager (layout, file ownership, git snapshots, diff and rollback on a separate branch when the user already has a repo) and deliverables (manifest, localhost hosting, Show in folder, Run with streamed output).
 
 ## Blocked on
 - Nothing.
@@ -52,4 +63,6 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
 ## Questions for the orchestrator
 1. **`AgentTurn` has no `purpose` field**, but the fake-CLI README matches on `purpose`, and `AgentCallStarted.purpose` exists. Could you add `purpose: str = ""` to `AgentTurn`? `FakeRunner` already uses `turn.purpose` when it is there. Until then, `purpose` matches as a case-insensitive substring of the prompt, which is fragile.
 2. **`request_approval` (S3/S5) doesn't block:** it writes `approval_requested` and returns `{approval_id, status: pending}`, and the decision reaches the role in a later turn (event driven, Q38). The `permission_prompt` bridge *does* block, because the CLI is waiting on it. Is that OK?
+4. **`AgentSessionSpec.builtin_tools`:** I read `["default"]` as "keep the CLI's full built-in set" (the leaf, per `ROLE_BUILTIN_TOOLS[LEAF] == "default"`), `[]` as none (`--tools ""`), and anything else as that exact list. Please confirm, or add an explicit field.
+5. Please add the permission-tool finding above to `docs/cli-facts.md`, along with these verified facts: prompt on stdin, `--append-system-prompt-file`, and calling `bin/claude.exe` directly.
 3. `small.jsonl` has no S3 agent call before `contract_signed` (the root contract appears without an S3 turn), so `small.json` has none either. If VSM's drivers call S3 there, the script needs a step added. I'll add it once VSM settles that.

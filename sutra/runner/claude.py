@@ -1,0 +1,329 @@
+"""`ClaudeCodeRunner`: runs agent turns with the Claude Code CLI (ADR 0001, docs/cli-facts.md).
+
+One persistent CLI session per (unit, role): the first turn passes `--session-id`, later
+turns `--resume` from the same cwd. Every call is isolated from the user's own setup:
+`--strict-mcp-config` (Sutra's server only) + `--setting-sources project` +
+`--disable-slash-commands`, plus whatever `disallowed_tools` the caller passes (connectors
+not on the allowlist, see `connector_disallow_list`).
+
+Per session, files are written to `<state dir>/<session id>/`: the MCP config, the Sutra
+MCP server config, the hook settings + config and the system prompt. The prompt goes in
+on stdin, and the system prompt from a file, so no long or quoted text ever passes through
+`cmd.exe` (the npm `claude.CMD` shim is bypassed when it points at a real executable).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from sutra.core.protocols import AgentResult, AgentSessionSpec, AgentTurn, EventStore, RunErrorKind
+from sutra.core.tools import PERMISSION_TOOL, connector_prefix, mcp_tool_name
+from sutra.mcp.handlers import SutraToolHandlers, ToolContext
+from sutra.mcp.permissions import PermissionBridge
+from sutra.mcp.relay import ToolRelay
+from sutra.runner.parse import parse_cli_output, parse_init_line
+from sutra.workspace.sandbox import HOOK_MATCHER
+
+IS_WINDOWS = os.name == "nt"
+DEFAULT_TOOLS = "default"  # builtin_tools == ["default"] keeps the CLI's full built-in set
+SUTRA_SERVER = "sutra"
+# MCP tool calls (a permission prompt waiting for the user) must not time out. Value in ms.
+MCP_TOOL_TIMEOUT_MS = str(7 * 24 * 3600 * 1000)
+
+
+class ClaudeNotFound(RuntimeError):
+    pass
+
+
+def resolve_claude(explicit: str | None = None) -> list[str]:
+    """The command prefix that starts the CLI, bypassing an npm .CMD shim when possible."""
+    path = explicit or shutil.which("claude")
+    if not path:
+        raise ClaudeNotFound("The Claude Code CLI ('claude') was not found on PATH")
+    if path.lower().endswith((".cmd", ".bat")):
+        target = _target_of_shim(Path(path))
+        if target is not None:
+            if target.suffix.lower() in (".js", ".cjs", ".mjs"):
+                node = shutil.which("node")
+                if node:
+                    return [node, str(target)]
+            else:
+                return [str(target)]
+    return [path]
+
+
+def _target_of_shim(shim: Path) -> Path | None:
+    try:
+        text = shim.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for m in re.finditer(r'"([^"]+\.(?:exe|js|cjs|mjs))"', text, re.I):
+        raw = m.group(1)
+        raw = re.sub(r"%~?dp0%?\\?", lambda _m: str(shim.parent) + "\\", raw, flags=re.I)
+        candidate = Path(raw)
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def connector_disallow_list(discovered: Iterable[str], allowlist: Iterable[str]) -> list[str]:
+    """`--disallowedTools` entries removing every discovered connector not on the allowlist (F1)."""
+    allowed = set(allowlist)
+    return [connector_prefix(name) for name in discovered if name not in allowed and name != SUTRA_SERVER]
+
+
+def _fwd(p: str | Path) -> str:
+    return str(p).replace("\\", "/")
+
+
+@dataclass
+class _Running:
+    spec: AgentSessionSpec
+    proc: asyncio.subprocess.Process
+    cancelled: bool = False
+
+
+@dataclass
+class SessionFiles:
+    dir: Path
+    mcp_config: Path
+    settings: Path | None
+    system_prompt: Path
+    tokens: list[str] = field(default_factory=list)
+
+
+class ClaudeCodeRunner:
+    """Implements `AgentRunner` with asyncio subprocesses of the Claude Code CLI."""
+
+    def __init__(
+        self,
+        store: EventStore,
+        *,
+        claude_command: list[str] | None = None,
+        python_executable: str | None = None,
+        state_dir: str | Path | None = None,
+        handlers: SutraToolHandlers | None = None,
+        bridge: PermissionBridge | None = None,
+        extra_env: dict[str, str] | None = None,
+    ) -> None:
+        self.store = store
+        self._claude_command = claude_command
+        self.python = python_executable or sys.executable
+        self.state_dir = Path(state_dir) if state_dir else None
+        self.handlers = handlers or SutraToolHandlers(store)
+        self.bridge = bridge or PermissionBridge(store, clock=self.handlers.clock, new_id=self.handlers.new_id)
+        self.relay = ToolRelay(self.handlers, self.bridge)
+        self.extra_env = dict(extra_env or {})
+        self._running: list[_Running] = []
+
+    # ------------------------------------------------------------ AgentRunner
+    async def run_turn(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool) -> AgentResult:
+        await self.relay.start()
+        files = self._write_session_files(spec)
+        argv = self.command() + self.build_args(spec, turn, resume=resume, files=files)
+        started = time.monotonic()
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                cwd=spec.cwd,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=self._env(),
+                **_new_group_kwargs(),
+            )
+        except OSError as exc:
+            self._forget_tokens(files)
+            return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
+                               error=f"could not start the Claude CLI: {exc}")
+        entry = _Running(spec, proc)
+        self._running.append(entry)
+        try:
+            stdout, stderr = await proc.communicate(turn.prompt.encode("utf-8"))
+        finally:
+            self._running.remove(entry)
+            self._forget_tokens(files)
+        out = stdout.decode("utf-8", errors="replace")
+        err = stderr.decode("utf-8", errors="replace")
+        if entry.cancelled:
+            return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH, error="cancelled",
+                               duration_ms=int((time.monotonic() - started) * 1000))
+        result = parse_cli_output(out, err, proc.returncode, session_id=spec.session_id)
+        if not result.duration_ms:
+            result.duration_ms = int((time.monotonic() - started) * 1000)
+        return result
+
+    async def cancel(self, project_id: str, unit_id: str | None = None) -> None:
+        for entry in list(self._running):
+            if entry.spec.project_id == project_id and (unit_id is None or entry.spec.unit_id == unit_id):
+                entry.cancelled = True
+                await kill_process_tree(entry.proc)
+
+    async def discover_connectors(self) -> list[str]:
+        """Read the stream-json init line (emitted before any API call), then kill the process."""
+        argv = self.command() + [
+            "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+            "--model", "haiku", "--tools", "",
+        ]
+        proc = await asyncio.create_subprocess_exec(
+            *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL, cwd=tempfile.gettempdir(), env=self._env(), **_new_group_kwargs(),
+        )
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(b"Reply with OK.")
+            await proc.stdin.drain()
+            proc.stdin.close()
+            async with asyncio.timeout(60):
+                while line := await proc.stdout.readline():
+                    names = parse_init_line(line.decode("utf-8", errors="replace"))
+                    if names is not None:
+                        return [n for n in names if n != SUTRA_SERVER]
+            return []
+        finally:
+            await kill_process_tree(proc)
+
+    async def aclose(self) -> None:
+        for entry in list(self._running):
+            await kill_process_tree(entry.proc)
+        await self.relay.stop()
+
+    # ------------------------------------------------------------ building the call
+    def command(self) -> list[str]:
+        if self._claude_command is None:
+            self._claude_command = resolve_claude()
+        return list(self._claude_command)
+
+    def build_args(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool, files: SessionFiles) -> list[str]:
+        args = ["-p", "--output-format", "json", "--model", spec.model]
+        args += ["--resume", spec.session_id] if resume else ["--session-id", spec.session_id]
+        args += ["--strict-mcp-config", "--mcp-config", _fwd(files.mcp_config)]
+        args += ["--setting-sources", "project", "--disable-slash-commands"]
+        if files.settings is not None:
+            args += ["--settings", _fwd(files.settings)]
+        if spec.system_prompt:
+            args += ["--append-system-prompt-file", _fwd(files.system_prompt)]
+        if spec.builtin_tools != [DEFAULT_TOOLS]:
+            args += ["--tools", ",".join(spec.builtin_tools)]
+        allowed = list(dict.fromkeys([*spec.allowed_tools, *(mcp_tool_name(t) for t in spec.sutra_tools)]))
+        if allowed:
+            args += ["--allowedTools", ",".join(allowed)]
+        if spec.disallowed_tools:
+            args += ["--disallowedTools", ",".join(spec.disallowed_tools)]
+        if spec.permission_prompts:
+            args += ["--permission-prompt-tool", mcp_tool_name(PERMISSION_TOOL)]
+        if turn.json_schema is not None:
+            args += ["--json-schema", json.dumps(turn.json_schema, separators=(",", ":"))]
+        if turn.max_cost_usd is not None:
+            args += ["--max-budget-usd", f"{turn.max_cost_usd:.4f}"]
+        if spec.effort:
+            args += ["--effort", spec.effort]
+        return args
+
+    def session_dir(self, spec: AgentSessionSpec) -> Path:
+        if self.state_dir is not None:
+            base = self.state_dir
+        elif spec.sandbox_root:
+            base = Path(spec.sandbox_root) / ".sutra" / "sessions"
+        else:
+            base = Path(tempfile.gettempdir()) / "sutra-sessions"
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", spec.session_id)
+        return base / safe
+
+    def _write_session_files(self, spec: AgentSessionSpec) -> SessionFiles:
+        d = self.session_dir(spec)
+        d.mkdir(parents=True, exist_ok=True)
+        ctx = ToolContext(project_id=spec.project_id, unit_id=spec.unit_id, role=spec.role)
+        relay = {"host": self.relay.host, "port": self.relay.port}
+        tokens = []
+
+        mcp_token = self.relay.register(ctx)
+        tokens.append(mcp_token)
+        server_cfg = d / "sutra-mcp.json"
+        _write_json(server_cfg, {
+            "project_id": spec.project_id, "unit_id": spec.unit_id, "role": spec.role.value,
+            "tools": list(spec.sutra_tools), "permission_prompts": spec.permission_prompts,
+            "relay": {**relay, "token": mcp_token},
+        })
+        mcp_config = d / "mcp.json"
+        _write_json(mcp_config, {"mcpServers": {SUTRA_SERVER: {
+            "command": _fwd(self.python),
+            "args": ["-m", "sutra.mcp.server", "--config", _fwd(server_cfg)],
+            "env": {"PYTHONPATH": _fwd(_package_root()), "PYTHONIOENCODING": "utf-8"},
+        }}})
+
+        settings = None
+        if spec.sandbox_root:
+            hook_token = self.relay.register(ctx)
+            tokens.append(hook_token)
+            hook_cfg = d / "hook.json"
+            _write_json(hook_cfg, {"root": spec.sandbox_root, "relay": {**relay, "token": hook_token}})
+            command = f'"{_fwd(self.python)}" -m sutra.workspace.hook --config "{_fwd(hook_cfg)}"'
+            settings = d / "settings.json"
+            _write_json(settings, {"hooks": {"PreToolUse": [
+                {"matcher": HOOK_MATCHER, "hooks": [{"type": "command", "command": command}]}
+            ]}})
+
+        system_prompt = d / "system_prompt.md"
+        system_prompt.write_text(spec.system_prompt, encoding="utf-8")
+        return SessionFiles(d, mcp_config, settings, system_prompt, tokens)
+
+    def _forget_tokens(self, files: SessionFiles) -> None:
+        for t in files.tokens:
+            self.relay.unregister(t)
+
+    def _env(self) -> dict[str, str]:
+        env = dict(os.environ)
+        env.setdefault("MCP_TOOL_TIMEOUT", MCP_TOOL_TIMEOUT_MS)
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(_package_root()), env.get("PYTHONPATH", "")]))
+        env.update(self.extra_env)
+        return env
+
+
+def _package_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def _write_json(path: Path, data: Any) -> None:
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def _new_group_kwargs() -> dict[str, Any]:
+    if IS_WINDOWS:
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+async def kill_process_tree(proc: asyncio.subprocess.Process) -> None:
+    """Kill a CLI process and everything it started (MCP server, hooks, shells)."""
+    if proc.returncode is not None:
+        return
+    try:
+        if IS_WINDOWS:
+            killer = await asyncio.create_subprocess_exec(
+                "taskkill", "/PID", str(proc.pid), "/T", "/F",
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            )
+            await killer.wait()
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, OSError):
+        pass
+    try:
+        async with asyncio.timeout(10):
+            await proc.wait()
+    except TimeoutError:
+        proc.kill()

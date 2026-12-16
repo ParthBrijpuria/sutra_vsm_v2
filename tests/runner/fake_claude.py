@@ -1,0 +1,38 @@
+"""Stand-in for the claude executable in runner tests. Behaviour comes from FAKE_CLAUDE_MODE."""
+import json
+import os
+import subprocess
+import sys
+import time
+
+args = sys.argv[1:]
+mode = os.environ.get("FAKE_CLAUDE_MODE", "ok")
+log = os.environ.get("FAKE_CLAUDE_LOG")
+sys.stdout.reconfigure(encoding="utf-8")
+prompt = sys.stdin.buffer.read().decode("utf-8") if mode != "init" else ""
+if log:
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"args": args, "prompt": prompt, "cwd": os.getcwd(), "pid": os.getpid()}) + "\n")
+
+def arg(name):
+    return args[args.index(name) + 1] if name in args else None
+
+sid = arg("--session-id") or arg("--resume") or "none"
+if mode == "ok":
+    print("Warning: no stdin data received in 3s, proceeding without it.")
+    print(json.dumps({"type": "result", "is_error": False, "result": f"echo:{prompt}", "session_id": sid,
+                      "total_cost_usd": 0.001, "num_turns": 2, "duration_ms": 5, "permission_denials": []}))
+elif mode == "error":
+    print(json.dumps({"type": "result", "is_error": True, "subtype": "success", "api_error_status": 429,
+                      "result": "Rate limit reached", "session_id": sid}))
+    sys.exit(1)
+elif mode == "sleep":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    if log:
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"child_pid": child.pid}) + "\n")
+    time.sleep(60)
+elif mode == "init":
+    print(json.dumps({"type": "system", "subtype": "init", "mcp_servers": [
+        {"name": "claude.ai Gmail", "status": "connected"}, {"name": "claude.ai Slack", "status": "connected"}]}), flush=True)
+    time.sleep(60)
