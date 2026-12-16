@@ -22,6 +22,8 @@ REST (all JSON, prefix /api):
   GET    /api/projects/{id}/deliverables/runs/{run_id}/log -> {"text": str}
   GET    /api/projects/{id}/units/{uid}/transcript      -> {"lines": list[dict]}
   POST   /api/projects/{id}/units/{uid}/retry           RetryRequest (re-runs the DriverFailed handler)
+  POST   /api/projects/{id}/units/{uid}/note            UnitNoteRequest -> UnitReleased(by="note"); 409 unless held, 422 if empty
+  POST   /api/projects/{id}/units/{uid}/stop            -> UnitReleased(by="stop"); 409 unless held
   GET    /api/projects/{id}/report           -> {"markdown": str}
   GET    /api/settings  / PUT /api/settings  Settings
   GET    /api/connectors                     -> list[str]
@@ -115,6 +117,10 @@ class StreamMessage(Model):
     kind: Literal["event", "backlog_done", "ping", "run_output"]
     event: Event | None = None
     run_output: RunOutput | None = None
+
+
+class UnitNoteRequest(Model):
+    note: str = Field(min_length=1, description="The human's note to a held unit")
 
 
 class RetryRequest(Model):

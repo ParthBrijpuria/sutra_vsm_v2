@@ -164,6 +164,23 @@ class ContractReviewed(EventBase):
     notes: str = ""
 
 
+class UnitHeld(EventBase):
+    """A unit waits on a human: it can't go on, and an empty "continue" changed nothing (unit_id = the unit).
+    Raised once per hold; never again without a UnitReleased in between."""
+
+    type: Literal["unit_held"] = "unit_held"
+    reason: str = Field(description="What it is blocked on, user-facing (the unit's own words)")
+    needs: Literal["note_or_stop"] = "note_or_stop"
+
+
+class UnitReleased(EventBase):
+    """The hold ended (unit_id = the unit): the human sent a note or stopped it, or new work reached it."""
+
+    type: Literal["unit_released"] = "unit_released"
+    by: Literal["note", "stop", "new_work"]
+    note: str = Field(default="", description="The human's note when by == 'note'")
+
+
 class AnalysisRecorded(EventBase):
     type: Literal["analysis_recorded"] = "analysis_recorded"
     analysis: S4Analysis
@@ -523,7 +540,7 @@ Event = Annotated[
     Union[
         ProjectCreated, ProjectStatusChanged, ProjectPaused, ProjectResumed, ProjectCancelled,
         IntakeQuestionsAsked, IntakeAnswered, IdentityProposed, DesignProposed, DesignDecided,
-        UnitCreated, ChildIdentityWritten, UnitKindChanged, ContractSigned, ContractReviewRequested, ContractReviewed, AnalysisRecorded, SplitProposed, SplitDecided,
+        UnitCreated, ChildIdentityWritten, UnitKindChanged, ContractSigned, ContractReviewRequested, ContractReviewed, UnitHeld, UnitReleased, AnalysisRecorded, SplitProposed, SplitDecided,
         UnitStateChanged, CheckRecorded,
         InterfaceRegistered, InterfacePublished, UnitBlocked, UnitUnblocked, BoardDecisionPosted,
         S2MessagePosted, ConflictRaised, ConflictResolved,

@@ -4699,7 +4699,9 @@
                   "split_proposed": "#/$defs/SplitProposed",
                   "unit_blocked": "#/$defs/UnitBlocked",
                   "unit_created": "#/$defs/UnitCreated",
+                  "unit_held": "#/$defs/UnitHeld",
                   "unit_kind_changed": "#/$defs/UnitKindChanged",
+                  "unit_released": "#/$defs/UnitReleased",
                   "unit_state_changed": "#/$defs/UnitStateChanged",
                   "unit_unblocked": "#/$defs/UnitUnblocked",
                   "workspace_rolled_back": "#/$defs/WorkspaceRolledBack",
@@ -4755,6 +4757,12 @@
                 },
                 {
                   "$ref": "#/$defs/ContractReviewed"
+                },
+                {
+                  "$ref": "#/$defs/UnitHeld"
+                },
+                {
+                  "$ref": "#/$defs/UnitReleased"
                 },
                 {
                   "$ref": "#/$defs/AnalysisRecorded"
@@ -5133,6 +5141,63 @@
       "title": "UnitCreated",
       "type": "object"
     },
+    "UnitHeld": {
+      "additionalProperties": false,
+      "description": "A unit waits on a human: it can't go on, and an empty \"continue\" changed nothing (unit_id = the unit).\nRaised once per hold; never again without a UnitReleased in between.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "unit_held",
+          "default": "unit_held",
+          "title": "Type",
+          "type": "string"
+        },
+        "reason": {
+          "description": "What it is blocked on, user-facing (the unit's own words)",
+          "title": "Reason",
+          "type": "string"
+        },
+        "needs": {
+          "const": "note_or_stop",
+          "default": "note_or_stop",
+          "title": "Needs",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "reason"
+      ],
+      "title": "UnitHeld",
+      "type": "object"
+    },
     "UnitKind": {
       "enum": [
         "leaf",
@@ -5188,6 +5253,67 @@
         "kind"
       ],
       "title": "UnitKindChanged",
+      "type": "object"
+    },
+    "UnitReleased": {
+      "additionalProperties": false,
+      "description": "The hold ended (unit_id = the unit): the human sent a note or stopped it, or new work reached it.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "unit_released",
+          "default": "unit_released",
+          "title": "Type",
+          "type": "string"
+        },
+        "by": {
+          "enum": [
+            "note",
+            "stop",
+            "new_work"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "description": "The human's note when by == 'note'",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "by"
+      ],
+      "title": "UnitReleased",
       "type": "object"
     },
     "UnitState": {
@@ -5476,7 +5602,9 @@
           "split_proposed": "#/$defs/SplitProposed",
           "unit_blocked": "#/$defs/UnitBlocked",
           "unit_created": "#/$defs/UnitCreated",
+          "unit_held": "#/$defs/UnitHeld",
           "unit_kind_changed": "#/$defs/UnitKindChanged",
+          "unit_released": "#/$defs/UnitReleased",
           "unit_state_changed": "#/$defs/UnitStateChanged",
           "unit_unblocked": "#/$defs/UnitUnblocked",
           "workspace_rolled_back": "#/$defs/WorkspaceRolledBack",
@@ -5532,6 +5660,12 @@
         },
         {
           "$ref": "#/$defs/ContractReviewed"
+        },
+        {
+          "$ref": "#/$defs/UnitHeld"
+        },
+        {
+          "$ref": "#/$defs/UnitReleased"
         },
         {
           "$ref": "#/$defs/AnalysisRecorded"
