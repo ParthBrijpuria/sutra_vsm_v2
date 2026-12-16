@@ -32,7 +32,7 @@ from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import Tree, unit_budget
 from sutra.vsm.lifecycle import basefn, working_events
 from sutra.vsm.report import write_run_report
-from sutra.vsm.rubric import joint_criteria, process_criteria, slug
+from sutra.vsm.rubric import joint_criteria, process_criteria, slug, titled
 from sutra.vsm.summary import collect, project_summary
 
 
@@ -171,7 +171,9 @@ class ChangeDriver(BaseDriver):
             update={"affected_unit_ids": sorted(analysis.affected_unit_ids)}))]
         out += working_events(tree, me, f"Change request {cid}", base)
         for r in plan.routes:
-            route = ChangeRoute(at_unit_id=me, to_existing_child=r.to_existing_child, new_child=r.new_child,
+            kid = (r.new_child.model_copy(update={"acceptance": titled(r.new_child.acceptance)})
+                   if r.new_child is not None else None)
+            route = ChangeRoute(at_unit_id=me, to_existing_child=r.to_existing_child, new_child=kid,
                                 reason=r.reason)
             if r.to_existing_child:
                 out += working_events(tree, r.to_existing_child, f"Change request {cid}", base)

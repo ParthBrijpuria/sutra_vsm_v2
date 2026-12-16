@@ -36,7 +36,7 @@ from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.drivers.escalation import escalate, is_marker
 from sutra.vsm.facts import sutra_facts
 from sutra.vsm.history import Tree
-from sutra.vsm.rubric import process_criteria
+from sutra.vsm.rubric import process_criteria, titled
 
 MAX_REVIEWS = 2
 # An auditor that "could not verify" a criterion because it can't see the evidence (real s3 run 2: a criterion about
@@ -171,7 +171,8 @@ def revised_contract(contract, review: CriterionReview, history, *, by: str):
         if c.id != cid:
             acceptance.append(c)
         elif review.revised_criterion is not None:
-            acceptance.append(review.revised_criterion.model_copy(update={"id": review.revised_criterion.id or cid}))
+            acceptance.extend(titled([review.revised_criterion.model_copy(
+                update={"id": review.revised_criterion.id or cid})]))
     rev = sum(1 for e in history if isinstance(e, ev.ContractSigned) and e.contract.unit_id == contract.unit_id)
     what = "rewritten" if review.revised_criterion is not None else "waived"
     note = f"Criterion {cid} {what} by {by}: {review.reason}"
