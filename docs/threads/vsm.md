@@ -50,13 +50,15 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
     - split project: two leaves audited → Delivered → root integrates → root audit fails → rework to the owning child → re-audit → re-integrate → root passes → children Accepted → all Final → manifest + report → budgets returned → Ready.
 
 ## In progress
-- Nothing. Waiting for Phase 1 gate review / Phase 2 prompt tuning.
+- Idle until Engine's gate e2e is green; the orchestrator routes any VSM bugs back here.
 
 ## Blocked on
 - Nothing.
 
 ## Questions for the orchestrator
-Q1–Q11 answered. Open:
+Q1–Q14 answered: Q12 handed to Engine; Q13 and Q14 deferred to FUTURE_FEATURES.md (acceptable for v1). Nothing open.
+
+For reference:
 
 12. **Engine's gate test needs audit steps now (FYI for Engine).** `tests/orchestrator/test_gate_e2e.py::test_gate_intake_design_split_and_leaf_work` fails since M3: its FakeRunner script has no `audit` steps, and S3* now audits every DeliverableSubmitted (`NoScriptedStep … role=s3*`), which the test reports as driver errors. The two xfail gate tests can now be enabled. Script shapes that work: S3* answers purpose `audit` with an `AuditResult` (one result per contract criterion; root criteria are the contract's own plus `root-manifest`, `root-usage`); parent S3 answers `integrate` with `{"summary", "paths"}`; `route rework` with `{"fix_here": false, "assignments": [{"unit_id", "reason"}]}`; leaves answer `rework` / `change request` turns (with a `submit_deliverable` tool call). The root audit also needs a valid `output/deliverable.json` in the workspace. Ask VSM for the smoke scripts (smoke3/smoke4: one-leaf and split+rework runs on the real Engine) if useful.
 13. **S5 escalation rulings (Q21.4) have no trigger.** There's no event for "S3 and S4 disagree"; the `settle_escalation` prompt and `Ruling` schema exist, but nothing wakes S5 for it. Proposal for later: leave it to Phase 2 (if real transcripts show S3/S4 deadlocks, add an `EscalationRaised` event); until then a deadlock reaches the human only through the agent's own `raise_signal`.
