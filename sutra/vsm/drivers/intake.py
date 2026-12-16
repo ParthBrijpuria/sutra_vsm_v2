@@ -31,7 +31,7 @@ from sutra.vsm.history import has_child_identity, intake_questions
 from sutra.vsm.manifest import MANIFEST_RULE
 from sutra.vsm.rubric import (
     check_proposal, cross_reference_conflicts, enforce_narrowing, joint_criteria_in, manifest_field_problems,
-    normalise_proposal, own_share_problems, process_criteria, process_criteria_in, titled, titled_proposal,
+    normalise_proposal, own_share_problems, process_criteria, process_criteria_in, slug, titled, titled_proposal,
     user_structure_problems,
 )
 
@@ -248,3 +248,63 @@ class S3IntakeDriver(BaseDriver):
             requested=feasibility.requested_budget(fs.structure if fs.split else None))
         return [ev.DesignProposed(**self.base(view, view.unit.id), analysis=analysis,
                                   contract=root_contract(view, fs), structure=structure, warnings=warnings)]
+
+
+# ---------------------------------------------------------------- the user's edited structure (decision 10)
+def _apply_edit(proposal, edit) -> object:
+    """The user's units win: the children take the edit's titles and goals (matched by title, else in order)."""
+    kids = list(proposal.children)
+    used: set[int] = set()
+    out = []
+    for i, u in enumerate(edit.units):
+        j = next((k for k, c in enumerate(kids) if k not in used and slug(c.title) == slug(u.title)), None)
+        if j is None:
+            j = next((k for k in range(len(kids)) if k not in used), None)
+        if j is None:
+            break
+        used.add(j)
+        c = kids[j]
+        out.append(c.model_copy(update={"title": u.title, "goal": u.goal or c.goal}))
+    return proposal.model_copy(update={"children": out})
+
+
+class StructureDriver(BaseDriver):
+    """Approval with an edited split structure: root S3 writes the contracts for exactly the user's units
+    (StructureWritten). The engine then signs the root contract and applies the split; no second approval."""
+
+    role = Role.S3
+    trigger_types = ("design_decided",)
+
+    async def handle(self, event, view: UnitView, runner: UnitRunner) -> list:
+        if not (isinstance(event, ev.DesignDecided) and event.approved and event.structure is not None
+                and event.structure.split and event.structure.units) or view.unit.parent_id is not None:
+            return []
+        if any(isinstance(e, ev.StructureWritten) and e.seq > event.seq for e in view.history):
+            return []
+        edit = event.structure
+        design = next((e for e in reversed(view.history) if isinstance(e, ev.DesignProposed)), None)
+        available = view.budget.available
+        values = intake_inputs(view)
+        values.pop("us")
+        units = "\n".join(f"- {u.title}" + (f": {u.goal}" if u.goal else "") for u in edit.units)
+
+        def check(fs: FirstStructure) -> list[str]:
+            problems = manifest_field_problems(fs.root_acceptance) + process_criteria("root", fs.root_acceptance)
+            if not fs.split or fs.structure is None:
+                return problems + ["the user approved a split: set split to true and give the structure"]
+            if len(fs.structure.children) != len(edit.units):
+                problems.append(f"give exactly {len(edit.units)} operational units, one per unit the user set")
+            proposal = _apply_edit(normalise_proposal(fs.structure, view.unit.id, view.unit.path,
+                                                      available=available), edit)
+            return problems + check_proposal(proposal, available) + process_criteria_in(proposal)
+
+        fs = await self.decide(runner, view, "write_structure", FirstStructure, purpose="write structure",
+                               check=check, units=units,
+                               design=render.contract(design.contract) if design else "(none)",
+                               identity=render.identity(view.identity), budget=render.budget(available),
+                               max_depth=view.settings.max_depth, root_requirements=root_requirements_text(),
+                               unit_id=view.unit.id, **values)
+        structure = titled_proposal(_apply_edit(normalise_proposal(fs.structure, view.unit.id, view.unit.path,
+                                                                   available=available), edit))
+        return [ev.StructureWritten(**self.base(view, view.unit.id), structure=structure,
+                                    contract=root_contract(view, fs))]

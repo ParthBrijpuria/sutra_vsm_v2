@@ -66,3 +66,27 @@ def test_criteria_get_a_short_title():
     (t,) = titled([c])
     assert t.title and len(t.title.split()) <= 12 and t.description == c.description
     assert titled([c.model_copy(update={"title": "Six priced dishes"})])[0].title == "Six priced dishes"
+
+
+async def test_an_approved_edited_structure_gets_contracts_for_exactly_the_users_units():
+    from sutra.core import events as ev
+    from sutra.core.documents import StructureEdit, UnitEdit
+    from sutra.vsm.decisions import FirstStructure
+    from sutra.vsm.drivers.intake import StructureDriver
+    from vsm_helpers import FIXED_TS, ScriptedRunner, make_view, unit
+
+    decided = ev.DesignDecided(ts=FIXED_TS, project_id="p1", unit_id="u-root", seq=9, approved=True,
+                               structure=StructureEdit(split=True, units=[UnitEdit(title="Engine", goal="Runs it"),
+                                                                          UnitEdit(title="Editor")]))
+    answer = FirstStructure(root_goal="A game", root_acceptance=[AcceptanceCriterion(id="r1", description="It runs.")],
+                            split=True, structure=_proposal("Game engine", "Editor"))
+    runner = ScriptedRunner().add("write structure", answer)
+    view = make_view(unit("u-root", title="Root"), history=[decided])
+    (out,) = await StructureDriver(now=lambda: FIXED_TS).handle(decided, view, runner)
+    assert isinstance(out, ev.StructureWritten)
+    assert [(c.title, c.goal) for c in out.structure.children] == [("Engine", "Runs it"), ("Editor", "Editor")]
+    assert out.contract is not None and out.contract.acceptance[0].title == "It runs."
+    assert "- Engine: Runs it" in runner.calls[0].turn.prompt
+    # "do it itself", or an approval without an edit: nothing for S3 to write
+    plain = decided.model_copy(update={"structure": None})
+    assert await StructureDriver(now=lambda: FIXED_TS).handle(plain, view, ScriptedRunner()) == []
