@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from sutra.core.documents import AcceptanceCriterion, SplitProposal
-from sutra.core.domain import Model
+from sutra.core.documents import AcceptanceCriterion, ProposedChild, SplitProposal
+from sutra.core.domain import BudgetBundle, Model
 
 
 class FirstStructure(Model):
@@ -57,3 +57,25 @@ class Ruling(Model):
 
     decision: str
     within_policy: bool = True
+    replaces_decision_ids: list[str] = Field(default_factory=list, description="Board decisions no longer in force")
+
+
+class IntegrationReport(Model):
+    """Root or intermediate S3 after integrating its operational units' work (Q28)."""
+
+    summary: str
+    paths: list[str] = Field(default_factory=list, description="Workspace-relative paths of the integrated result")
+
+
+class RouteStep(Model):
+    """One part of a change request routed one level down (Q58, Q64)."""
+
+    at_unit_id: str
+    to_existing_child: str | None = None
+    new_child: ProposedChild | None = None
+    reason: str = Field(description="The instruction the receiving unit gets for its part")
+    extra_budget: BudgetBundle | None = Field(default=None, description="Only for an existing child")
+
+
+class ChangePlan(Model):
+    routes: list[RouteStep] = Field(min_length=1)

@@ -1,0 +1,236 @@
+import json
+
+import pytest
+
+from sutra.core import events as ev
+from sutra.core.documents import (
+    AcceptanceCriterion, AuditResult, BoardDecision, Conflict, Contract, CriterionResult, S4Analysis,
+)
+from sutra.core.domain import CheckLevel, Role, UnitKind, UnitState
+from sutra.core.views import ChildDelivery
+from sutra.vsm.decisions import IntegrationReport, ReworkAssignment, ReworkPlan, Ruling
+from sutra.vsm.drivers.audit import AuditDriver
+from sutra.vsm.drivers.control import ConflictDecisionDriver, IntegrationDriver, ReworkDriver
+from sutra.vsm.drivers.intake import ROOT_REQUIREMENTS
+from sutra.vsm.manifest import MANIFEST_PATH
+from sutra.vsm.report import REPORT_PATH
+
+from vsm_helpers import FIXED_TS, FakeState, History, ScriptedRunner, budget, make_view, unit
+
+ROOT = unit("u-root", title="Root", kind=UnitKind.VIABLE)
+BE = unit("u-be", parent="u-root", depth=1, title="Backend")
+FE = unit("u-fe", parent="u-root", depth=1, title="Frontend")
+AC = [AcceptanceCriterion(id="c1", description="works", check="pytest")]
+
+
+def d(cls):
+    return cls(now=lambda: FIXED_TS)
+
+
+def contract(uid, acceptance=AC):
+    return Contract(id=f"k-{uid}", unit_id=uid, goal=f"{uid} goal", acceptance=acceptance, budget=budget(2, 100, 1000))
+
+
+def org() -> History:
+    h = History()
+    h.unit(ROOT, kind=UnitKind.VIABLE)
+    h.unit(BE)
+    h.unit(FE)
+    return h
+
+
+def audit(uid, passed=True, level="unit", rework_for=(), ids=("c1",)):
+    return AuditResult(unit_id=uid, level=level, passed=passed, summary="checked",
+                       results=[CriterionResult(criterion_id=i, passed=passed, evidence="ran pytest") for i in ids],
+                       rework_for=list(rework_for))
+
+
+# ------------------------------------------------------------------ S3*
+async def test_leaf_audit_pass_delivers(tmp_path):
+    h = org()
+    sub = h.add(ev.DeliverableSubmitted, "u-be", summary="API ready", paths=["units/root/u-be/app.py", "nope.txt"])
+    (tmp_path / "units/root/u-be").mkdir(parents=True)
+    (tmp_path / "units/root/u-be/app.py").write_text("x")
+    r = ScriptedRunner().add("audit", audit("u-be"))
+    view = make_view(BE, contract=contract("u-be"), history=h.events, workspace=str(tmp_path))
+    out = await d(AuditDriver).handle(sub, view, r)
+    assert [type(e) for e in out] == [ev.AuditCompleted, ev.CheckRecorded, ev.UnitStateChanged]
+    assert out[0].result.level == "unit" and out[2].state == UnitState.DELIVERED
+    call = r.calls[0]
+    assert call.role == Role.S3_STAR and "Submitted paths that don't exist: nope.txt" in call.turn.prompt
+    assert "(check: pytest)" in call.turn.prompt and "leaf unit" in call.turn.prompt
+
+
+async def test_audit_pass_flag_follows_the_results_and_missing_criteria_are_repaired(tmp_path):
+    h = org()
+    sub = h.add(ev.DeliverableSubmitted, "u-be", summary="s")
+    lying = audit("u-be", passed=False).model_copy(update={"passed": True})
+    r = ScriptedRunner().add("audit", audit("u-be", ids=())).add("audit (repair)", lying)
+    view = make_view(BE, contract=contract("u-be"), history=h.events, workspace=str(tmp_path))
+    out = await d(AuditDriver).handle(sub, view, r)
+    assert "exactly one result for each criterion" in r.calls[1].turn.prompt
+    assert out == [out[0]] and not out[0].result.passed
+
+
+async def test_root_pass_records_manifest_writes_report_and_finalises(tmp_path):
+    h = org()
+    for u in ("u-be", "u-fe"):
+        h.state(u, UnitState.DELIVERED)
+    sub = h.add(ev.DeliverableSubmitted, "u-root", summary="App wired", paths=[])
+    (tmp_path / "output/app").mkdir(parents=True)
+    (tmp_path / MANIFEST_PATH).write_text(json.dumps({"summary": "An app", "items": [
+        {"name": "App", "type": "web_app", "entry_point": "output/app", "serve_command": "npm run dev"}]}))
+    ids = ["c1", *[c.id for c in ROOT_REQUIREMENTS]]
+    root_contract = contract("u-root", [*AC, *ROOT_REQUIREMENTS])
+    r = ScriptedRunner().add("audit", audit("u-root", level="unit", ids=ids))
+    view = make_view(ROOT, contract=root_contract, children=[BE, FE], history=h.events, workspace=str(tmp_path))
+    out = await d(AuditDriver).handle(sub, view, r)
+    assert out[0].result.level == "root" and out[0].result.passed
+    finals = [e.unit_id for e in out if isinstance(e, ev.UnitStateChanged) and e.state == UnitState.FINAL]
+    assert set(finals) == {"u-root", "u-be", "u-fe"}
+    assert isinstance(out[-2], ev.DeliverableManifestWritten) and out[-2].manifest.items[0].name == "App"
+    assert isinstance(out[-1], ev.RunReportWritten) and out[-1].path == REPORT_PATH
+    report = (tmp_path / REPORT_PATH).read_text(encoding="utf-8")
+    assert "# Run report" in report and "**App** (web_app)" in report and "final" in report
+
+
+async def test_root_without_manifest_fails_even_if_judged_passed(tmp_path):
+    h = org()
+    sub = h.add(ev.DeliverableSubmitted, "u-root", summary="done")
+    ids = ["c1", *[c.id for c in ROOT_REQUIREMENTS]]
+    r = ScriptedRunner().add("audit", audit("u-root", ids=ids))
+    view = make_view(ROOT, contract=contract("u-root", [*AC, *ROOT_REQUIREMENTS]), children=[BE, FE],
+                     history=h.events, workspace=str(tmp_path))
+    (out,) = await d(AuditDriver).handle(sub, view, r)
+    assert not out.result.passed
+    manifest = next(x for x in out.result.results if x.criterion_id == "root-manifest")
+    assert not manifest.passed and "does not exist" in manifest.evidence
+    assert "does not exist" in r.calls[0].turn.prompt
+
+
+async def test_rework_for_must_name_children(tmp_path):
+    h = org()
+    sub = h.add(ev.DeliverableSubmitted, "u-root", summary="s")
+    r = ScriptedRunner().add("audit", audit("u-root", passed=False, rework_for=["u-elsewhere"])) \
+        .add("audit (repair)", audit("u-root", passed=False, rework_for=["u-fe"]))
+    view = make_view(ROOT, contract=contract("u-root"), children=[BE, FE], history=h.events, workspace=str(tmp_path))
+    (out,) = await d(AuditDriver).handle(sub, view, r)
+    assert out.result.rework_for == ["u-fe"]
+
+
+# ------------------------------------------------------------------ integration
+def root_view(h, **kw):
+    return make_view(ROOT, contract=contract("u-root"), children=[BE, FE], history=h.events,
+                     child_contracts={"u-be": contract("u-be"), "u-fe": contract("u-fe")},
+                     child_deliveries={"u-be": ChildDelivery(summary="API ready", paths=["units/root/u-be/app.py"])},
+                     **kw)
+
+
+async def test_integration_waits_for_all_children_then_submits():
+    h = org()
+    first = h.state("u-be", UnitState.DELIVERED)
+    r = ScriptedRunner().add("integrate", IntegrationReport(summary="Wired", paths=["units/root/app"]))
+    assert await d(IntegrationDriver).handle(first, root_view(h), r) == []
+    second = h.state("u-fe", UnitState.DELIVERED)
+    out = await d(IntegrationDriver).handle(second, root_view(h), r)
+    assert [type(e) for e in out] == [ev.IntegrationCompleted, ev.DeliverableSubmitted]
+    assert out[1].unit_id == "u-root" and out[1].paths == ["units/root/app"]
+    assert "API ready (units/root/u-be/app.py)" in r.calls[0].turn.prompt
+    h.add(ev.DeliverableSubmitted, "u-root", summary="Wired")  # as the store would append it (with a seq)
+    assert await d(IntegrationDriver).handle(second, root_view(h), ScriptedRunner()) == []  # idempotent
+
+
+def test_integration_targets_the_parent_of_a_delivered_unit():
+    state = FakeState([ROOT, BE, FE])
+    e = ev.UnitStateChanged(ts=FIXED_TS, project_id="p1", unit_id="u-be", state=UnitState.DELIVERED)
+    assert d(IntegrationDriver).target_unit(e, state) == "u-root"
+    assert d(IntegrationDriver).target_unit(e.model_copy(update={"state": UnitState.ACCEPTED}), state) is None
+
+
+# ------------------------------------------------------------------ rework
+async def test_leaf_failure_reworks_itself():
+    h = org()
+    failed = h.add(ev.AuditCompleted, "u-be", result=audit("u-be", passed=False))
+    out = await d(ReworkDriver).handle(failed, make_view(BE, history=h.events), ScriptedRunner())
+    assert [(type(e), e.from_unit_id, e.to_unit_id) for e in out] == [(ev.ReworkRouted, "u-be", "u-be")]
+    assert "ran pytest" in out[0].reason
+
+
+async def test_viable_failure_routes_to_the_owning_child():
+    h = org()
+    for u in ("u-be", "u-fe"):
+        h.state(u, UnitState.DELIVERED)
+    failed = h.add(ev.AuditCompleted, "u-root", result=audit("u-root", passed=False, rework_for=["u-be"]))
+    r = ScriptedRunner().add("route rework", ReworkPlan(fix_here=False, assignments=[
+        ReworkAssignment(unit_id="u-be", reason="Totals are off by one paisa")]))
+    out = await d(ReworkDriver).handle(failed, root_view(h), r)
+    assert [type(e) for e in out] == [ev.CheckRecorded, ev.ReworkRouted, ev.UnitStateChanged]
+    assert out[0].level == CheckLevel.PARENT and not out[0].passed and out[2].state == UnitState.WORKING
+    assert out[1].to_unit_id == "u-be" and out[1].reason == "Totals are off by one paisa"
+    assert "suggests these operational units own the problem: u-be" in r.calls[0].turn.prompt
+
+
+async def test_repeated_failures_ask_s4_first_and_fix_here_reintegrates():
+    h = org()
+    failed = h.add(ev.AuditCompleted, "u-root", result=audit("u-root", passed=False))
+    r = ScriptedRunner().add("audit failures advice", S4Analysis(activities=[], drivers=[], notes="The wiring is wrong")) \
+        .add("route rework", ReworkPlan(fix_here=True, fix_here_reason="Routes are not mounted")) \
+        .add("integrate", IntegrationReport(summary="Re-wired", paths=[]))
+    out = await d(ReworkDriver).handle(failed, root_view(h, audit_failures_in_row=2), r)
+    assert [c.role for c in r.calls] == [Role.S4, Role.S3, Role.S3]
+    assert "The wiring is wrong" in r.calls[1].turn.prompt and "Routes are not mounted" in r.calls[2].turn.prompt
+    assert [type(e) for e in out] == [ev.AnalysisRecorded, ev.IntegrationCompleted, ev.DeliverableSubmitted]
+
+
+async def test_rework_from_above_is_routed_further_down():
+    mid = unit("u-be", parent="u-root", depth=1, title="Backend", kind=UnitKind.VIABLE)
+    api = unit("u-api", parent="u-be", depth=2, title="API")
+    h = History()
+    h.unit(ROOT, kind=UnitKind.VIABLE)
+    h.unit(mid, kind=UnitKind.VIABLE)
+    h.unit(api)
+    h.state("u-api", UnitState.ACCEPTED)
+    routed = h.add(ev.ReworkRouted, "u-root", from_unit_id="u-root", to_unit_id="u-be", reason="Wrong totals")
+    r = ScriptedRunner().add("route rework", ReworkPlan(fix_here=False, assignments=[
+        ReworkAssignment(unit_id="u-api", reason="Return integer paise")]))
+    out = await d(ReworkDriver).handle(routed, make_view(mid, children=[api], history=h.events), r)
+    assert [type(e) for e in out] == [ev.CheckRecorded, ev.ReworkRouted, ev.UnitStateChanged]
+    assert out[1].from_unit_id == "u-be" and out[1].to_unit_id == "u-api"
+    assert "Wrong totals" in r.calls[0].turn.prompt
+
+
+async def test_rework_plan_must_name_children():
+    h = org()
+    failed = h.add(ev.AuditCompleted, "u-root", result=audit("u-root", passed=False))
+    r = ScriptedRunner().add("route rework", ReworkPlan(fix_here=False)) \
+        .add("route rework (repair)", ReworkPlan(fix_here=False, assignments=[ReworkAssignment(unit_id="u-fe", reason="x")]))
+    out = await d(ReworkDriver).handle(failed, root_view(h), r)
+    assert "at least one operational unit" in r.calls[1].turn.prompt and out[1].to_unit_id == "u-fe"
+
+
+def test_rework_targets():
+    state = FakeState([ROOT, BE, FE])
+    drv = d(ReworkDriver)
+    passed = ev.AuditCompleted(ts=FIXED_TS, project_id="p1", unit_id="u-be", result=audit("u-be"))
+    assert drv.target_unit(passed, state) is None
+    assert drv.target_unit(passed.model_copy(update={"result": audit("u-be", passed=False)}), state) == "u-be"
+    self_rw = ev.ReworkRouted(ts=FIXED_TS, project_id="p1", unit_id="u-be", from_unit_id="u-be", to_unit_id="u-be",
+                              reason="x")
+    assert drv.target_unit(self_rw, state) is None
+
+
+# ------------------------------------------------------------------ escalated conflicts
+async def test_s3_rules_on_escalated_conflict():
+    h = org()
+    cf = Conflict(id="cf1", description="Shape of i-api", unit_ids=["u-be", "u-fe"], proposed_fix="Add currency")
+    h.add(ev.ConflictRaised, "u-root", conflict=cf, detected_by="agent")
+    esc = h.add(ev.ConflictResolved, "u-root", conflict_id="cf1", resolution="Change i-api shape", escalated_to_s3=True)
+    board = [BoardDecision(id="b1", text="No currency field", posted_by="u-be")]
+    r = ScriptedRunner().add("decide conflict", Ruling(decision="Add a currency field to i-api",
+                                                       replaces_decision_ids=["b1"]))
+    out = await d(ConflictDecisionDriver).handle(esc, root_view(h, own_board=board), r)
+    resolved, posted = out
+    assert not resolved.escalated_to_s3 and resolved.replaces == ["b1"]
+    assert posted.decision.tag == "resolution" and posted.board_of == "u-root"
+    assert "Change i-api shape" in r.calls[0].turn.prompt
+    assert await d(ConflictDecisionDriver).handle(resolved, root_view(h), ScriptedRunner()) == []

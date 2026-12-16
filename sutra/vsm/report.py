@@ -1,0 +1,83 @@
+"""The run report (Q45): how the organisation formed and performed, written by Sutra from the
+event log to `output/run-report.md` when the root reaches Final (and when a project fails)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+
+from sutra.core import events as ev
+from sutra.core.domain import BudgetBundle
+from sutra.vsm.summary import collect, tree_lines
+
+REPORT_PATH = "output/run-report.md"
+
+
+def run_report(history: Iterable[ev.EventBase]) -> str:
+    f = collect(history)
+    md = ["# Run report", "", f"**Goal:** {f.goal}", "", f"**Status:** {f.status.value}"
+          + (f" ({f.status_reason})" if f.status_reason else ""), ""]
+    if f.identity:
+        t = f.identity.tascoi
+        md += ["## Identity", "", f.identity.statement, "",
+               f"- Transformation: {t.transformation}", f"- Actors: {', '.join(t.actors)}",
+               f"- Suppliers: {', '.join(t.suppliers)}", f"- Customers: {', '.join(t.customers)}",
+               f"- Owners: {', '.join(t.owners)}", f"- Interveners: {', '.join(t.interveners)}", ""]
+    md += ["## Organisation", "", *tree_lines(f), ""]
+    md += ["## Splits", ""]
+    if not f.splits:
+        md.append("No unit split.")
+    for p, d in f.splits:
+        md.append(f"### {f.title(p.unit_id)}{' (mid-work)' if p.mid_work else ''}")
+        md.append(f"Proposed {', '.join(c.title for c in p.proposal.children)} because: {p.proposal.reason} "
+                  f"(driver: {p.proposal.driver.value}).")
+        if d:
+            scores = ", ".join(f"{s.factor.value} {s.score}" for s in d.verdict.scores)
+            md.append(f"Verdict: **{d.verdict.verdict.value}**: {d.verdict.reason}")
+            md.append(f"Rubric: {scores}")
+        md.append("")
+    md += ["## Conflicts", ""]
+    if not f.conflicts:
+        md.append("None.")
+    for r, res in f.conflicts:
+        how = (f"escalated to S3: {res.resolution}" if res and res.escalated_to_s3
+               else (res.resolution if res else "unresolved"))
+        md.append(f"- {r.conflict.description} ({r.detected_by}): {how}")
+    md += ["", "## Audits and rework", ""]
+    if not f.audits:
+        md.append("No audits recorded.")
+    for a in f.audits:
+        md.append(f"- {f.title(a.result.unit_id)} ({a.result.level}): {'passed' if a.result.passed else 'FAILED'}"
+                  f": {a.result.summary}")
+    for r in f.reworks:
+        md.append(f"- Rework {f.title(r.from_unit_id)} -> {f.title(r.to_unit_id)}: {r.reason}")
+    total_spent = BudgetBundle.zero()
+    for b in f.spent.values():
+        total_spent = total_spent + b
+    md += ["", "## Budget", "", f"Total spent: ${total_spent.cost_usd:.2f}, {total_spent.turns} turns.", ""]
+    md += [f"- {f.title(uid)}: ${b.cost_usd:.2f}, {b.turns} turns" for uid, b in sorted(f.spent.items())]
+    if f.signals:
+        md += ["", "## Algedonic signals", ""]
+        md += [f"- {f.title(s.unit_id)}: {s.trigger.value}: {s.detail}" for s in f.signals]
+    if f.change_requests:
+        md += ["", "## Change requests", ""]
+        for cid, c in f.change_requests.items():
+            md.append(f"- [{cid}] {c['status']}: {c['text']}")
+            for route in c["routes"]:
+                target = (f.title(route.to_existing_child) if route.to_existing_child
+                          else f"new unit '{route.new_child.title}'" if route.new_child else "?")
+                md.append(f"  - {f.title(route.at_unit_id)} -> {target}: {route.reason}")
+    if f.manifest:
+        md += ["", "## Deliverables", "", f.manifest.manifest.summary, ""]
+        for item in f.manifest.manifest.items:
+            how = item.serve_command or item.run_command or "open"
+            md.append(f"- **{item.name}** ({item.type.value}): `{item.entry_point}` ({how})")
+    return "\n".join(md).rstrip() + "\n"
+
+
+def write_run_report(workspace: str | Path, history: Iterable[ev.EventBase]) -> str:
+    """Write the report and return its workspace-relative path."""
+    path = Path(workspace) / REPORT_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(run_report(history), encoding="utf-8")
+    return REPORT_PATH

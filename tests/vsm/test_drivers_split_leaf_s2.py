@@ -84,14 +84,13 @@ async def test_split_is_analysed_then_judged():
     assert "$1.62" in judge or "$1.63" in judge
 
 
-async def test_depth_cap_refuses_without_calls_and_raises_signal():
+async def test_depth_cap_refuses_without_calls():
     r = ScriptedRunner()
     view = split_view(settings=Settings(max_depth=1))
     out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id="u-be"), proposal=be_proposal()), view, r)
     assert r.calls == []
-    decided, signal = out
+    (decided,) = out  # the engine raises the limit_exceeded signal itself
     assert decided.verdict.verdict == Verdict.REJECT and "depth cap" in decided.verdict.reason
-    assert signal.trigger == ev.AlgedonicTrigger.LIMIT_EXCEEDED and signal.unit_id == "u-be"
 
 
 async def test_missing_factor_is_repaired():

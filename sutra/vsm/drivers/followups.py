@@ -1,0 +1,205 @@
+"""Follow-ups (Q57-Q64) and failure analysis (Q63).
+
+- FollowUpReceived: root S5 classifies it (question or change request). A question is answered
+  straight away from the project's state and history, at any time (Q62). The engine queues change
+  requests and starts them once Ready and approved. A user override to "question" is answered too.
+- ChangeRequestStarted: if the change alters the identity, root S5 revises it; then the change is
+  routed one level at a time (Q64): S4 analyses the impact on this unit's operational units, S3
+  gives each part to an existing child or proposes a new one. Only units on the path wake up: a
+  leaf that receives a part makes the change; a viable unit routes it further.
+- ProjectStatusChanged(FAILED): root S4 explains what failed, where and why, what completed, and
+  suggests fixes written as change requests; the run report is written too.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from sutra.core import events as ev
+from sutra.core.documents import (
+    ChangeRoute,
+    FailureAnalysis,
+    FollowUpClassification,
+    FollowUpKind,
+    IdentityStatement,
+    S4Analysis,
+)
+from sutra.core.domain import BudgetBundle, ProjectStatus, Role, UnitKind, UnitState
+from sutra.core.views import UnitRunner, UnitView
+from sutra.vsm import render
+from sutra.vsm.decisions import ChangePlan
+from sutra.vsm.drivers.base import BaseDriver
+from sutra.vsm.history import Tree, unit_budget
+from sutra.vsm.lifecycle import basefn, working_events
+from sutra.vsm.report import write_run_report
+from sutra.vsm.summary import collect, project_summary
+
+
+def _root(event, state) -> str | None:
+    return state.project.root_unit_id
+
+
+class FollowUpDriver(BaseDriver):
+    role = Role.S5
+    trigger_types = ("follow_up_received", "follow_up_classified")
+    target_unit = staticmethod(_root)
+
+    async def handle(self, event, view: UnitView, runner: UnitRunner) -> list:
+        match event:
+            case ev.FollowUpReceived():
+                c = await self.decide(runner, view, "classify_follow_up", FollowUpClassification,
+                                      purpose="classify follow-up", message=event.text,
+                                      identity=render.identity(view.identity), status=view.project.status.value)
+                out: list = [ev.FollowUpClassified(**self.base(view, None), follow_up_id=event.follow_up_id,
+                                                   classification=c)]
+                if c.kind == FollowUpKind.QUESTION:
+                    out += await self.answer(view, runner, event.follow_up_id, event.text)
+                return out
+            case ev.FollowUpClassified(overridden_by_user=True, classification=c) if c.kind == FollowUpKind.QUESTION:
+                text = next((e.text for e in view.history if isinstance(e, ev.FollowUpReceived)
+                             and e.follow_up_id == event.follow_up_id), None)
+                answered = any(isinstance(e, ev.QuestionAnswered) and e.follow_up_id == event.follow_up_id
+                               for e in view.history)
+                if text is not None and not answered:
+                    return await self.answer(view, runner, event.follow_up_id, text)
+        return []
+
+    async def answer(self, view: UnitView, runner: UnitRunner, follow_up_id: str, question: str) -> list:
+        result = await self.act(runner, view, "answer_question", purpose="answer question", question=question,
+                                history=project_summary(view.history))
+        return [ev.QuestionAnswered(**self.base(view, None), follow_up_id=follow_up_id,
+                                    answer=result.text.strip() or "(no answer)")]
+
+
+class ChangeDriver(BaseDriver):
+    """Routes a change request one level at a time (runs S5, S4 and S3 of the unit it reaches)."""
+
+    role = Role.S3
+    trigger_types = ("change_request_started", "change_routed")
+
+    def target_unit(self, event, state) -> str | None:
+        if isinstance(event, ev.ChangeRequestStarted):
+            return state.project.root_unit_id
+        if isinstance(event, ev.ChangeRouted):
+            child = event.route.to_existing_child
+            if child and child != event.route.at_unit_id:
+                return child
+        return None
+
+    async def handle(self, event, view: UnitView, runner: UnitRunner) -> list:
+        if view.project.status != ProjectStatus.RUNNING:
+            return []
+        facts = collect(view.history)
+        match event:
+            case ev.ChangeRequestStarted(change_request_id=cid) if cid in facts.change_requests:
+                text = facts.change_requests[cid]["text"]
+                out: list = []
+                if self._identity_change(view, cid):
+                    identity = await self.decide(runner, view, "revise_identity", IdentityStatement, role=Role.S5,
+                                                 purpose="revise identity", identity=render.identity(view.identity),
+                                                 change_request=text)
+                    out.append(ev.IdentityProposed(**self.base(view, view.unit.id), identity=identity))
+                return out + await self.route(view, runner, cid, text)
+            case ev.ChangeRouted(route=route) if route.to_existing_child == view.unit.id and view.children:
+                return await self.route(view, runner, event.change_request_id, route.reason)
+        return []
+
+    def _identity_change(self, view: UnitView, cid: str) -> bool:
+        queued = next((e for e in view.history if isinstance(e, ev.ChangeRequestQueued) and e.change_request_id == cid),
+                      None)
+        if queued is None:
+            return False
+        classified = [e for e in view.history if isinstance(e, ev.FollowUpClassified)
+                      and e.follow_up_id == queued.follow_up_id]
+        return bool(classified) and classified[-1].classification.identity_change
+
+    async def route(self, view: UnitView, runner: UnitRunner, cid: str, change: str) -> list:
+        me = view.unit.id
+        tree = Tree.from_history(view.history)
+        base = basefn(view.project.id, self.now)
+        if view.unit.kind == UnitKind.LEAF or not view.children:
+            # the unit does the work itself (a leaf root): route to itself so its leaf session wakes
+            return [*working_events(tree, me, f"Change request {cid}", base),
+                    ev.ChangeRouted(**base(None), change_request_id=cid,
+                                    route=ChangeRoute(at_unit_id=me, to_existing_child=me, reason=change))]
+        kids = {c.id for c in view.children}
+        children = "\n".join(
+            f"- {c.id}: {c.title}; goal: {view.child_contracts[c.id].goal if c.id in view.child_contracts else '?'}"
+            for c in view.children)
+        analysis = await self.decide(runner, view, "impact", S4Analysis, role=Role.S4, purpose="change impact",
+                                     check=lambda a: [f"unknown units {[u for u in a.affected_unit_ids if u not in kids]}"]
+                                     if any(u not in kids for u in a.affected_unit_ids) else [],
+                                     change_request=change, identity=render.identity(view.identity), children=children)
+        available = view.budget.available
+
+        def check(plan: ChangePlan) -> list[str]:
+            problems = []
+            total = BudgetBundle.zero()
+            for i, r in enumerate(plan.routes):
+                if (r.to_existing_child is None) == (r.new_child is None):
+                    problems.append(f"route {i + 1}: give exactly one of to_existing_child or new_child")
+                if r.to_existing_child is not None and r.to_existing_child not in kids:
+                    problems.append(f"route {i + 1}: {r.to_existing_child!r} is not an operational unit here")
+                if r.new_child is not None:
+                    total = total + r.new_child.budget
+                    if r.extra_budget is not None:
+                        problems.append(f"route {i + 1}: extra_budget is only for an existing child")
+                if r.extra_budget is not None:
+                    total = total + r.extra_budget
+            if not total.fits_within(available):
+                problems.append(f"the budgets asked for exceed what this unit can carve ({render.budget(available)})")
+            return problems
+
+        plan = await self.decide(runner, view, "route_change", ChangePlan, purpose="route change", check=check,
+                                 change_request=change, analysis=render.doc(analysis), children=children,
+                                 available=render.budget(available), unit_id=me)
+        out: list = [ev.AnalysisRecorded(**base(me), analysis=analysis.model_copy(
+            update={"affected_unit_ids": sorted(analysis.affected_unit_ids)}))]
+        out += working_events(tree, me, f"Change request {cid}", base)
+        for r in plan.routes:
+            route = ChangeRoute(at_unit_id=me, to_existing_child=r.to_existing_child, new_child=r.new_child,
+                                reason=r.reason)
+            if r.to_existing_child:
+                out += working_events(tree, r.to_existing_child, f"Change request {cid}", base)
+                if r.extra_budget is not None:
+                    current = unit_budget(view.history, r.to_existing_child)
+                    out.append(ev.BudgetAllocated(**base(r.to_existing_child), from_unit_id=me, amount=r.extra_budget,
+                                                  reserve=current.reserve))
+            out.append(ev.ChangeRouted(**base(None), change_request_id=cid, route=route))
+        return out
+
+
+class FailureDriver(BaseDriver):
+    role = Role.S4
+    trigger_types = ("project_status_changed",)
+    target_unit = staticmethod(_root)
+
+    async def handle(self, event, view: UnitView, runner: UnitRunner) -> list:
+        if not (isinstance(event, ev.ProjectStatusChanged) and event.status == ProjectStatus.FAILED):
+            return []
+        if any(isinstance(e, ev.FailureAnalysed) and e.seq > event.seq for e in view.history):
+            return []
+        tree = Tree.from_history(view.history)
+        ids = set(tree.units)
+        done = sorted(u.id for u in tree.units.values()
+                      if u.state in (UnitState.DELIVERED, UnitState.ACCEPTED, UnitState.FINAL))
+
+        def check(a: FailureAnalysis) -> list[str]:
+            unknown = [u for u in [*a.failed_unit_ids, *a.completed_unit_ids] if u not in ids]
+            problems = [f"unknown unit ids {unknown}"] if unknown else []
+            if not a.suggestions:
+                problems.append("suggest at least one fix")
+            return problems
+
+        facts = project_summary(view.history) + (f"\n\nWhy the project stopped: {event.reason}" if event.reason else "")
+        facts += "\n\nUnits whose work passed an audit: " + (", ".join(done) or "none")
+        analysis = await self.decide(runner, view, "failure", FailureAnalysis, purpose="failure analysis",
+                                     check=check, failure_facts=facts)
+        completed = sorted(set(analysis.completed_unit_ids) | set(done))
+        analysis = analysis.model_copy(update={"completed_unit_ids": completed,
+                                               "failed_unit_ids": [u for u in analysis.failed_unit_ids
+                                                                   if u not in completed]})
+        out: list = [ev.FailureAnalysed(**self.base(view, None), analysis=analysis)]
+        path = write_run_report(Path(view.project.workspace), [*view.history, *out])
+        out.append(ev.RunReportWritten(**self.base(view, None), path=path))
+        return out

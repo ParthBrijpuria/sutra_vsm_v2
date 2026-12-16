@@ -7,8 +7,8 @@ SYSTEM_VALUES = {"unit_title": "Backend", "depth": 1, "max_depth": 3}
 
 EXPECTED_TURNS = {
     Role.S5: {"intake_questions", "identity", "child_identity", "classify_follow_up", "answer_question",
-              "settle_escalation"},
-    Role.S4: {"activities", "split_analysis", "impact", "failure"},
+              "settle_escalation", "revise_identity"},
+    Role.S4: {"activities", "split_analysis", "impact", "audit_failures", "failure"},
     Role.S3: {"first_structure", "judge_split", "integrate", "route_rework", "route_change", "decide_conflict"},
     Role.S3_STAR: {"audit", "audit_manifest"},
     Role.S2: {"check_decision", "resolve_conflict"},

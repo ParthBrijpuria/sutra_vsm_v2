@@ -38,14 +38,34 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   - `drivers.default_drivers()` returns all of them.
   - Smoke-tested (not committed) through the real `Engine` + `FakeRunner`: intake → design approval → root leaf start; and intake → split design → children + interfaces → two child identities → UnitBlocked → both leaves start. No engine errors.
 
+- **Milestone 3 done** (182 tests in `tests/vsm`).
+  - `lifecycle.py` (pure): own-S3* pass → unit check + Delivered, its Delivered children get the parent check + Accepted; at the root every unit not yet Final gets the root check + Final. `ready_to_integrate` (all children Delivered or better, one awaiting acceptance, no integration submitted since the last delivery, so it's idempotent and works for change requests where untouched siblings stay Final). `rework_events` (failed parent check, ReworkRouted, back to Working).
+  - `drivers/audit.py` `AuditDriver` (S3*, on DeliverableSubmitted): code checks first (submitted paths exist; at the root `output/deliverable.json` via `manifest.py`), then S3* checks every criterion (exactly one result per criterion, `rework_for` only names its own children, `passed` recomputed from the results). The root can't pass with a missing or invalid manifest (forced fail on `root-manifest`). Root pass → Final everywhere + `DeliverableManifestWritten` + run report written + `RunReportWritten`.
+  - `drivers/control.py`: `IntegrationDriver` (parent S3 when a child is Delivered; returns `IntegrationReport` → IntegrationCompleted + DeliverableSubmitted), `ReworkDriver` (own audit failed: a leaf reworks itself; a viable unit's S3 routes to the children that own it or fixes the integration itself; S4 advises after 2 failures in a row; a rework arriving from the parent at a viable unit is routed one level further), `ConflictDecisionDriver` (S3 rules on escalated conflicts, with `replaces`, posted to the board).
+  - `drivers/followups.py`: `FollowUpDriver` (root S5 classifies; questions answered immediately from `summary.project_summary`; a user override to question is answered once), `ChangeDriver` (ChangeRequestStarted at the root, or ChangeRouted to a viable child: S5 revises identity if the change alters it, S4 impact, S3 `ChangePlan` with one route per part to an existing child (optional extra budget) or a new child; touched units go back to Working; a leaf root routes to itself), `FailureDriver` (root S4 on Failed: cause, failed vs completed units corrected from the tree, suggestions as change requests; report written).
+  - `LeafDriver` also handles ChangeRouted (its part of a change) and returns all recipients of an S2 message (Q8 shape; Engine landed it).
+  - `summary.py` (facts from the log), `report.py` (`output/run-report.md`: identity, tree with checks and budgets, splits with rubric scores, conflicts, audits and rework, budget, signals, change requests, deliverables), `interfaces.check_interface` (Q10; Runtime already calls it), `ConflictResolved.replaces` used by the coordinator and S2 driver (Q9).
+  - Engine smoke runs (throwaway, real `Engine` + `FakeRunner` + `SutraToolHandlers`), no driver errors:
+    - one-leaf project: intake → design → work → audit → Final → manifest + report → Ready → question answered → change request approved → routed → reworked → re-audited → Ready, CR completed;
+    - split project: two leaves audited → Delivered → root integrates → root audit fails → rework to the owning child → re-audit → re-integrate → root passes → children Accepted → all Final → manifest + report → budgets returned → Ready.
+
 ## In progress
-- Milestone 3: audits (S3*, tools first, LLM judge otherwise), integration by the parent S3, state machine Working→Delivered→Accepted→Final, rework routed one level down, follow-up classification + questions, change-request routing level by level, failure analysis, run report from the log, S3 decision on escalated conflicts, S5 escalation rulings.
+- Nothing. Waiting for Phase 1 gate review / Phase 2 prompt tuning.
 
 ## Blocked on
 - Nothing.
 
 ## Questions for the orchestrator
-Q1–Q7 answered (0e7898c, d4cd7a0, 851eaa1). Open:
+Q1–Q11 answered. Open:
+
+12. **Engine's gate test needs audit steps now (FYI for Engine).** `tests/orchestrator/test_gate_e2e.py::test_gate_intake_design_split_and_leaf_work` fails since M3: its FakeRunner script has no `audit` steps, and S3* now audits every DeliverableSubmitted (`NoScriptedStep … role=s3*`), which the test reports as driver errors. The two xfail gate tests can now be enabled. Script shapes that work: S3* answers purpose `audit` with an `AuditResult` (one result per contract criterion; root criteria are the contract's own plus `root-manifest`, `root-usage`); parent S3 answers `integrate` with `{"summary", "paths"}`; `route rework` with `{"fix_here": false, "assignments": [{"unit_id", "reason"}]}`; leaves answer `rework` / `change request` turns (with a `submit_deliverable` tool call). The root audit also needs a valid `output/deliverable.json` in the workspace. My smoke scripts are in the log history above if useful.
+13. **S5 escalation rulings (Q21.4) have no trigger.** There's no event for "S3 and S4 disagree"; the `settle_escalation` prompt and `Ruling` schema exist, but nothing wakes S5 for it. Proposal for later: leave it to Phase 2 (if real transcripts show S3/S4 deadlocks, add an `EscalationRaised` event); until then a deadlock reaches the human only through the agent's own `raise_signal`.
+14. **Contract changes from conflict rulings.** When S3 rules that an interface or contract must change, the ruling is recorded and posted to the board, but no new `ContractSigned`/`InterfaceRegistered` is emitted (changing a signed contract mid-work wasn't specified). Fine for v1, or should S3 re-sign the affected contracts?
+
+Answered: 8–11 (fan-out, `replaces`, `check_interface`, split hand-off).
+
+(Older:)
+Q1–Q7 answered (0e7898c, d4cd7a0, 851eaa1).
 
 8. **One event, several units (Engine).** `target_unit` returns one unit, but a routed `S2MessagePosted` has several recipients, each of which needs a leaf turn. Proposal: let `target_unit` return `str | list[str] | None` (one job per unit). Until then `LeafDriver` wakes only the first recipient.
 9. **Superseded board decisions.** When S2 settles a conflict (for example "integer paise everywhere" replaces "float rupees"), the replaced decisions stay on the board after replay because no event records the withdrawal. Proposal: `ConflictResolved.replaces: list[str] = []` (decision ids no longer in force); the engine's board projection and my coordinator drop them.

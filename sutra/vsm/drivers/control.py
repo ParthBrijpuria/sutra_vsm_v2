@@ -1,0 +1,161 @@
+"""S3 (Control) after work comes back: integration (Q28), rework routed one level down (Q31, Q32)
+and decisions on conflicts S2 escalated (Q37c).
+
+- A child became Delivered and all children are Delivered or better: integrate their work, then
+  submit the integrated deliverable to this unit's S3* (IntegrationCompleted + DeliverableSubmitted).
+- This unit's audit failed: a leaf unit reworks itself (ReworkRouted to itself); a viable unit's S3
+  picks the direct children that own the problem (S4 advises after two failures in a row) or fixes
+  the integration itself.
+- A rework arrived from the parent at a viable unit: route it one level further down the same way.
+- S2 escalated a conflict: S3 rules, and the ruling is posted to the board.
+"""
+
+from __future__ import annotations
+
+from sutra.core import events as ev
+from sutra.core.documents import BoardDecision, S4Analysis
+from sutra.core.domain import ProjectStatus, Role, UnitKind, UnitState
+from sutra.core.views import UnitRunner, UnitView
+from sutra.vsm import render
+from sutra.vsm.decisions import IntegrationReport, ReworkPlan, Ruling
+from sutra.vsm.drivers.base import BaseDriver
+from sutra.vsm.drivers.s2 import RESOLUTION_TAG
+from sutra.vsm.history import Tree
+from sutra.vsm.lifecycle import basefn, ready_to_integrate, rework_events
+
+S4_ADVICE_AFTER = 2  # Q38: S4 wakes after two audit failures
+
+
+def _parent(event, state) -> str | None:
+    unit = state.units.get(event.unit_id) if event.unit_id else None
+    return unit.parent_id if unit else None
+
+
+def _failure_text(result) -> str:
+    failed = [f"- [{r.criterion_id}] {r.evidence}" for r in result.results if not r.passed]
+    return result.summary + ("\n" + "\n".join(failed) if failed else "")
+
+
+class IntegrationDriver(BaseDriver):
+    role = Role.S3
+    trigger_types = ("unit_state_changed",)
+
+    def target_unit(self, event, state) -> str | None:
+        if isinstance(event, ev.UnitStateChanged) and event.state == UnitState.DELIVERED:
+            return _parent(event, state)
+        return None
+
+    async def handle(self, event, view: UnitView, runner: UnitRunner, notes: str = "") -> list:
+        if view.project.status != ProjectStatus.RUNNING or view.unit.kind != UnitKind.VIABLE:
+            return []
+        tree = Tree.from_history(view.history)
+        if not notes and not ready_to_integrate(tree, view.unit.id):
+            return []
+        return await integrate(self, view, runner, notes)
+
+
+async def integrate(driver: BaseDriver, view: UnitView, runner: UnitRunner, notes: str = "") -> list:
+    deliveries = "\n".join(
+        f"- {c.title} [{c.id}] (goal: {view.child_contracts[c.id].goal if c.id in view.child_contracts else '?'}): "
+        + (f"{view.child_deliveries[c.id].summary} ({', '.join(view.child_deliveries[c.id].paths)})"
+           if c.id in view.child_deliveries else "(nothing submitted)")
+        for c in view.children)
+    report = await driver.decide(runner, view, "integrate", IntegrationReport, role=Role.S3, purpose="integrate",
+                                 contract=render.contract(view.contract), deliveries=deliveries or "(none)",
+                                 unit_path=view.unit.path, notes=notes or "")
+    base = driver.base(view, view.unit.id)
+    return [ev.IntegrationCompleted(**base, summary=report.summary),
+            ev.DeliverableSubmitted(**driver.base(view, view.unit.id), summary=report.summary, paths=report.paths)]
+
+
+class ReworkDriver(BaseDriver):
+    role = Role.S3
+    trigger_types = ("audit_completed", "rework_routed")
+
+    def target_unit(self, event, state) -> str | None:
+        if isinstance(event, ev.AuditCompleted):
+            return None if event.result.passed else event.result.unit_id
+        if isinstance(event, ev.ReworkRouted) and event.from_unit_id != event.to_unit_id:
+            return event.to_unit_id
+        return None
+
+    async def handle(self, event, view: UnitView, runner: UnitRunner) -> list:
+        if view.project.status != ProjectStatus.RUNNING:
+            return []
+        me = view.unit.id
+        tree = Tree.from_history(view.history)
+        base = basefn(view.project.id, self.now)
+        match event:
+            case ev.AuditCompleted(result=result) if not result.passed and result.unit_id == me:
+                text = _failure_text(result)
+                if not view.children:
+                    return rework_events(tree, me, me, text, base)
+                return await self.route(view, runner, tree, text, hint=result.rework_for)
+            case ev.ReworkRouted() if event.to_unit_id == me and event.from_unit_id != me and view.children:
+                return await self.route(view, runner, tree, event.reason, hint=[])
+        return []
+
+    async def route(self, view: UnitView, runner: UnitRunner, tree: Tree, problem: str, hint: list[str]) -> list:
+        me = view.unit.id
+        base = basefn(view.project.id, self.now)
+        out: list = []
+        advice = "(none)"
+        if view.audit_failures_in_row >= S4_ADVICE_AFTER:
+            recent = [e.result for e in view.history if isinstance(e, ev.AuditCompleted) and e.result.unit_id == me]
+            analysis = await self.decide(
+                runner, view, "audit_failures", S4Analysis, role=Role.S4, purpose="audit failures advice",
+                failures=view.audit_failures_in_row, contract=render.contract(view.contract),
+                audits="\n".join(f"- {r.summary}" for r in recent[-5:]) or "(none)")
+            analysis = analysis.model_copy(update={"affected_unit_ids": []})
+            out.append(ev.AnalysisRecorded(**base(me), analysis=analysis))
+            advice = analysis.notes or "(no notes)"
+        kids = {c.id for c in view.children}
+        children = "\n".join(
+            f"- {c.id}: {c.title}; goal: {view.child_contracts[c.id].goal if c.id in view.child_contracts else '?'}; "
+            f"delivered: {view.child_deliveries[c.id].summary if c.id in view.child_deliveries else '(nothing)'}"
+            for c in view.children)
+        hint_text = f"\nS3* suggests these operational units own the problem: {', '.join(hint)}" if hint else ""
+
+        def check(p: ReworkPlan) -> list[str]:
+            problems = [f"unknown operational unit {a.unit_id!r}" for a in p.assignments if a.unit_id not in kids]
+            if not p.assignments and not p.fix_here:
+                problems.append("assign the rework to at least one operational unit, or fix it here")
+            return problems
+
+        plan = await self.decide(runner, view, "route_rework", ReworkPlan, purpose="route rework", check=check,
+                                 audit=problem + hint_text, children=children, advice=advice)
+        for a in plan.assignments:
+            out += rework_events(tree, me, a.unit_id, a.reason, base)
+        if not plan.assignments and plan.fix_here:
+            out += await integrate(self, view, runner, notes="Fix this problem found by the audit:\n"
+                                   + (plan.fix_here_reason or problem))
+        return out
+
+
+class ConflictDecisionDriver(BaseDriver):
+    role = Role.S3
+    trigger_types = ("conflict_resolved",)
+
+    async def handle(self, event, view: UnitView, runner: UnitRunner) -> list:
+        if not (isinstance(event, ev.ConflictResolved) and event.escalated_to_s3 and event.unit_id == view.unit.id):
+            return []
+        raised = next((e for e in view.history if isinstance(e, ev.ConflictRaised)
+                       and e.conflict.id == event.conflict_id), None)
+        if raised is None:
+            return []
+        cf = raised.conflict
+        contracts = "\n\n".join(f"{u}:\n{render.contract(view.child_contracts.get(u))}" for u in cf.unit_ids)
+        decisions = {d.id for d in view.own_board}
+        ruling = await self.decide(
+            runner, view, "decide_conflict", Ruling, purpose="decide conflict",
+            check=lambda r: [f"unknown decision ids {[d for d in r.replaces_decision_ids if d not in decisions]}"]
+            if any(d not in decisions for d in r.replaces_decision_ids) else [],
+            conflict=cf.description, proposed_fix=event.resolution or cf.proposed_fix or "(none)",
+            contracts=contracts or "(none)")
+        me = view.unit.id
+        return [
+            ev.ConflictResolved(**self.base(view, me), conflict_id=cf.id, resolution=ruling.decision,
+                                escalated_to_s3=False, replaces=list(ruling.replaces_decision_ids)),
+            ev.BoardDecisionPosted(**self.base(view, me), board_of=me, decision=BoardDecision(
+                id=f"{cf.id}-s3", text=ruling.decision, tag=RESOLUTION_TAG, posted_by=me)),
+        ]

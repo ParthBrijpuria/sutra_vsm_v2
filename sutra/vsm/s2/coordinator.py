@@ -118,7 +118,10 @@ class Coordinator:
             case ConflictRaised(conflict=cf) if event.unit_id == self.unit_id:
                 self.open_conflicts[cf.id] = cf
             case ConflictResolved(conflict_id=cid) if event.unit_id == self.unit_id:
-                self.open_conflicts.pop(cid, None)
+                for did in event.replaces:
+                    self.board.withdraw(did)
+                if not event.escalated_to_s3:
+                    self.open_conflicts.pop(cid, None)
             case _:
                 pass
 
@@ -251,12 +254,14 @@ class Coordinator:
         S2 proposes and the parent's S3 decides (Q37c)."""
         if conflict_id not in self.open_conflicts:
             raise KeyError(conflict_id)
+        replaces: list[str] = []
         if not escalate:
             self.open_conflicts.pop(conflict_id)
-            for did in withdraw or []:
+            replaces = [d for d in withdraw or [] if self.board.get(d) is not None]
+            for did in replaces:
                 self.board.withdraw(did)
         return [ConflictResolved(**self._base(self.unit_id), conflict_id=conflict_id,
-                                 resolution=resolution, escalated_to_s3=escalate)]
+                                 resolution=resolution, escalated_to_s3=escalate, replaces=replaces)]
 
     # ------------------------------------------------------------ views
     def _iview(self, spec: InterfaceSpec) -> InterfaceView:

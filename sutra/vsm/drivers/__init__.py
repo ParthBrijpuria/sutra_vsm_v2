@@ -1,6 +1,9 @@
 """Role drivers (`sutra.core.protocols.RoleDriver`). The engine wires `default_drivers()`."""
 
+from sutra.vsm.drivers.audit import AuditDriver
 from sutra.vsm.drivers.base import BaseDriver, DriverError
+from sutra.vsm.drivers.control import ConflictDecisionDriver, IntegrationDriver, ReworkDriver
+from sutra.vsm.drivers.followups import ChangeDriver, FailureDriver, FollowUpDriver
 from sutra.vsm.drivers.intake import S3IntakeDriver, S4IntakeDriver, S5Driver
 from sutra.vsm.drivers.leaf import LeafDriver
 from sutra.vsm.drivers.s2 import S2Driver
@@ -11,8 +14,12 @@ from sutra.vsm.drivers.splits import SplitJudgeDriver
 def default_drivers(**kw) -> list[BaseDriver]:
     """Every VSM driver, one instance each. Keyword arguments (now, prompts_dir) go to each driver."""
     return [S5Driver(**kw), S4IntakeDriver(**kw), S3IntakeDriver(**kw), SplitJudgeDriver(**kw), S2Driver(**kw),
-            S2CoordinationDriver(**kw), LeafDriver(**kw)]
+            S2CoordinationDriver(**kw), LeafDriver(**kw), AuditDriver(**kw), IntegrationDriver(**kw),
+            ReworkDriver(**kw), ConflictDecisionDriver(**kw), FollowUpDriver(**kw), ChangeDriver(**kw),
+            FailureDriver(**kw)]
 
 
 __all__ = ["BaseDriver", "DriverError", "default_drivers", "S5Driver", "S4IntakeDriver", "S3IntakeDriver",
-           "SplitJudgeDriver", "S2Driver", "S2CoordinationDriver", "LeafDriver"]
+           "SplitJudgeDriver", "S2Driver", "S2CoordinationDriver", "LeafDriver", "AuditDriver",
+           "IntegrationDriver", "ReworkDriver", "ConflictDecisionDriver", "FollowUpDriver", "ChangeDriver",
+           "FailureDriver"]

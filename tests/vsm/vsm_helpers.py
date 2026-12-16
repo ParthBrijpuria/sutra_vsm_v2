@@ -95,10 +95,12 @@ def make_view(u: Unit, *, status: ProjectStatus = ProjectStatus.RUNNING, history
               children: list[Unit] | None = None, child_contracts: dict[str, Contract] | None = None,
               contract: Contract | None = None, policy: Policy = ROOT_POLICY, identity=None,
               intake_answers: list[str] | None = None, allocated: BudgetBundle | None = None,
-              settings: Settings | None = None, goal: str = "Build an expense-sharing web app") -> UnitView:
+              settings: Settings | None = None, goal: str = "Build an expense-sharing web app",
+              workspace: str = "C:/w", child_deliveries: dict | None = None,
+              audit_failures_in_row: int = 0, own_board: list | None = None) -> UnitView:
     alloc = allocated or budget()
     return UnitView(
-        project=Project(id=u.project_id, name="p", goal=goal, workspace="C:/w", status=status,
+        project=Project(id=u.project_id, name="p", goal=goal, workspace=workspace, status=status,
                         root_unit_id="u-root", created_at=FIXED_TS),
         unit=u, contract=contract, policy=policy, policy_chain=[ORG, BRIEF, policy], identity=identity,
         intake_answers=intake_answers or [],
@@ -106,7 +108,40 @@ def make_view(u: Unit, *, status: ProjectStatus = ProjectStatus.RUNNING, history
                           spent=BudgetBundle.zero()),
         budget_total=alloc, parent_id=u.parent_id, children=children or [],
         child_contracts=child_contracts or {}, settings=settings or Settings(), history=history or [],
+        child_deliveries=child_deliveries or {}, audit_failures_in_row=audit_failures_in_row,
+        own_board=own_board or [],
     )
+
+
+class History:
+    """Builds an event history with increasing seq numbers."""
+
+    def __init__(self, project: str = "p1") -> None:
+        self.project = project
+        self.events: list = []
+
+    def add(self, cls, unit_id: str | None = None, **kw):
+        e = cls(ts=FIXED_TS, project_id=self.project, unit_id=unit_id, seq=len(self.events) + 1, **kw)
+        self.events.append(e)
+        return e
+
+    def unit(self, u: Unit, goal: str = "", kind: UnitKind | None = None):
+        from sutra.core import events as ev
+        from sutra.core.documents import AcceptanceCriterion
+
+        self.add(ev.UnitCreated, u.id, parent_id=u.parent_id, depth=u.depth, title=u.title, path=u.path,
+                 policy=ROOT_POLICY)
+        self.add(ev.ContractSigned, u.id, contract=Contract(
+            id=f"k-{u.id}", unit_id=u.id, goal=goal or f"{u.title} goal",
+            acceptance=[AcceptanceCriterion(id="c1", description="works")], budget=budget(2, 100, 1000)))
+        if kind is not None and kind != UnitKind.LEAF:
+            self.add(ev.UnitKindChanged, u.id, kind=kind)
+        return u
+
+    def state(self, unit_id: str, state, reason: str = ""):
+        from sutra.core import events as ev
+
+        return self.add(ev.UnitStateChanged, unit_id, state=state, reason=reason)
 
 
 class FakeState:

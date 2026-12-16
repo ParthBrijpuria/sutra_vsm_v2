@@ -24,6 +24,9 @@ What was submitted:
 Operational units whose work is included (id, title) — only for naming rework_for:
 {{children}}
 
+What Sutra already checked:
+{{sutra_checks}}
+
 Check every acceptance criterion and return the audit result.
 
 ## turn: audit_manifest

@@ -101,8 +101,20 @@ def test_decision_check_and_conflict_flow(s2):
 
     (resolved,) = s2.resolve_conflict(cid, "Integer paise everywhere", escalate=False, withdraw=["b1"])
     assert isinstance(resolved, ConflictResolved) and not resolved.escalated_to_s3
+    assert resolved.replaces == ["b1"]
     assert cid not in s2.open_conflicts
     assert [d.id for d in s2.board.view()] == ["b2"]
+    # replay drops the replaced decision too
+    replayed = Coordinator.from_events(P, "u-root", [*[unit_created(u, "u-root", f"units/root/{u}") for u in
+                                                       ("u-be", "u-fe", "u-doc")],
+                                                     *s2_events_for_replay(s2), resolved])
+    assert [d.id for d in replayed.board.view()] == ["b2"]
+
+
+def s2_events_for_replay(s2):
+    from sutra.core.events import BoardDecisionPosted as B
+    return [B(ts=FIXED_TS, project_id=P, unit_id=d.posted_by, decision=d, board_of="u-root")
+            for d in s2.board._decisions]
 
 
 def test_agent_can_always_raise_a_conflict(s2):

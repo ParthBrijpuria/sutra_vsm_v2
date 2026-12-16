@@ -5,8 +5,8 @@ Applying an approved (or countered) split is mechanical and done by the engine
 (UnitKindChanged, child units, budgets, contracts, interfaces); the parent's S5 then writes
 each child identity (S5Driver).
 
-A split that would exceed the depth cap is refused without an agent call and raises a
-limit_exceeded algedonic signal (Q21.5).
+A split that would exceed the depth cap is refused without an agent call. The engine raises the
+limit_exceeded algedonic signal for it (Q21.5) and normally vetoes the dispatch altogether.
 """
 
 from __future__ import annotations
@@ -99,12 +99,7 @@ class SplitJudgeDriver(BaseDriver):
             verdict=Verdict.REJECT,
             reason=reason,
         )
-        return [
-            ev.SplitDecided(**self.base(view, proposer_id), verdict=verdict, decided_by=view.unit.id),
-            ev.AlgedonicSignalRaised(**self.base(view, proposer_id), signal_id=f"sig-depth-{event.seq}",
-                                     trigger=ev.AlgedonicTrigger.LIMIT_EXCEEDED,
-                                     detail=f"A split was refused: {reason}"),
-        ]
+        return [ev.SplitDecided(**self.base(view, proposer_id), verdict=verdict, decided_by=view.unit.id)]
 
 
 __all__ = ["SplitJudgeDriver", "SplitProposal"]
