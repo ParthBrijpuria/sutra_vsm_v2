@@ -35,7 +35,11 @@ class Settings(Model):
     reserve_fraction: float = Field(default=0.15, ge=0, lt=1)
     thresholds: AlgedonicThresholds = Field(default_factory=AlgedonicThresholds)
     organisation_policy: Policy = Field(
-        default_factory=lambda: Policy(kind=PolicyLayerKind.ORGANISATION, outbound_requires_approval=True)
+        default_factory=lambda: Policy(
+            kind=PolicyLayerKind.ORGANISATION,
+            outbound_requires_approval=True,
+            allowed_connectors=["claude.ai Gmail"],  # F1: user chose Gmail only; editable in Settings
+        )
     )
     question_budget: BudgetBundle = Field(
         default_factory=lambda: BudgetBundle(cost_usd=0.5, turns=20, seconds=300),

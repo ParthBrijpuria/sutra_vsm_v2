@@ -78,6 +78,7 @@ def test_settings_defaults() -> None:
     assert s.max_depth == 3 and s.max_concurrent_calls == 4 and s.reserve_fraction == 0.15
     assert s.models[Role.S5] == "opus" and s.models[Role.S2] == "haiku"
     assert s.thresholds.low_budget_fraction == 0.10 and s.thresholds.repeated_audit_failures == 3
+    assert s.organisation_policy.allowed_connectors == ["claude.ai Gmail"]
 
 
 def test_connector_prefix_matches_cli_naming() -> None:
