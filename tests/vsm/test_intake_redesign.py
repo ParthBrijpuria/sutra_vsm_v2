@@ -90,3 +90,49 @@ async def test_an_approved_edited_structure_gets_contracts_for_exactly_the_users
     # "do it itself", or an approval without an edit: nothing for S3 to write
     plain = decided.model_copy(update={"structure": None})
     assert await StructureDriver(now=lambda: FIXED_TS).handle(plain, view, ScriptedRunner()) == []
+
+
+def _identity_with_sub_split():
+    from sutra.core import events as ev
+    from sutra.core.documents import IdentityStatement, Tascoi
+    from vsm_helpers import FIXED_TS
+    us = UserStructure(stated=True, units=[UserUnit(title="Engine"), UserUnit(title="Editor")],
+                       sub_splits={"Engine": [UserUnit(title="Rendering"), UserUnit(title="Simulation")]})
+    identity = IdentityStatement(tascoi=Tascoi(transformation="t", actors=[], suppliers=[], customers=[], owners=[],
+                                               interveners=[]), statement="s", user_structure=us)
+    return ev.IdentityProposed(ts=FIXED_TS, project_id="p1", unit_id="u-root", seq=1, identity=identity)
+
+
+def test_a_deeper_user_split_is_found_for_its_unit_and_lifted_by_sutra_decides():
+    from sutra.core import events as ev
+    from sutra.vsm.drivers.intake import user_sub_split
+    from vsm_helpers import FIXED_TS
+    h = [_identity_with_sub_split()]
+    assert [u.title for u in user_sub_split(h, "Game engine")] == ["Rendering", "Simulation"]
+    assert user_sub_split(h, "Editor") is None
+    lifted = ev.DesignDecided(ts=FIXED_TS, project_id="p1", unit_id="u-root", seq=2, approved=False,
+                              sutra_decides=True, edit_notes="Let Sutra decide how to divide the work.")
+    assert user_sub_split([*h, lifted], "Engine") is None
+
+
+async def test_the_parent_approves_the_users_own_sub_split_without_a_model_call():
+    from sutra.core import events as ev
+    from sutra.core.documents import Verdict
+    from sutra.core.domain import UnitKind
+    from sutra.vsm.drivers.splits import SplitJudgeDriver
+    from vsm_helpers import FIXED_TS, History, ScriptedRunner, make_view, unit
+    root = unit("u-root", title="Root", kind=UnitKind.VIABLE)
+    engine = unit("u-engine", parent="u-root", depth=1, title="Engine")
+    h = History()
+    h.events.append(_identity_with_sub_split())
+    h.unit(root)
+    h.add(ev.BudgetAllocated, "u-root", from_unit_id=None, amount=BudgetBundle(cost_usd=10, turns=600, seconds=7200),
+          reserve=BudgetBundle(cost_usd=1, turns=60, seconds=700))
+    h.unit(engine)
+    h.add(ev.BudgetAllocated, "u-engine", from_unit_id="u-root", amount=BudgetBundle(cost_usd=4, turns=300,
+          seconds=3000), reserve=BudgetBundle(cost_usd=0.4, turns=30, seconds=300))
+    proposal = _proposal("Rendering", "Simulation").model_copy(update={"unit_id": "u-engine"})
+    asked = h.add(ev.SplitProposed, "u-engine", proposal=proposal)
+    view = make_view(root, history=h.events, children=[engine])
+    (out,) = await SplitJudgeDriver(now=lambda: FIXED_TS).handle(asked, view, ScriptedRunner())
+    assert out.verdict.verdict == Verdict.APPROVE and "The user asked for this split" in out.verdict.reason

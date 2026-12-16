@@ -24,10 +24,21 @@ from sutra.core.domain import Role
 from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm import render
 from sutra.vsm.drivers.base import BaseDriver
+from sutra.vsm.drivers.intake import USER_SPLIT, user_sub_split
 from sutra.vsm.history import unit_budget
 from sutra.vsm.rubric import (
     check_proposal, check_verdict, cross_reference_conflicts, joint_criteria_in, normalise_proposal, process_criteria_in,
+    slug,
 )
+
+
+def _matches(proposal, sub) -> bool:
+    """The proposal's children are the user's units: the same number, each user title among the children's."""
+    def same(a: str, b: str) -> bool:
+        x, y = slug(a), slug(b)
+        return x == y or x in y or y in x
+    kids = proposal.children
+    return len(kids) == len(sub) and all(any(same(u.title, c.title) for c in kids) for u in sub)
 
 
 class SplitJudgeDriver(BaseDriver):
@@ -58,6 +69,12 @@ class SplitJudgeDriver(BaseDriver):
 
         available = unit_budget(view.history, proposer_id).available
         contract = view.child_contracts.get(proposer_id)
+        sub = user_sub_split(view.history, proposer.title)
+        if sub and _matches(proposal, sub) and not check_proposal(proposal, available):
+            verdict = RubricVerdict(  # decision 9: the user's own split, approved without a model call
+                scores=[FactorScore(factor=f, score=5, note="the user asked for this split") for f in RubricFactor],
+                verdict=Verdict.APPROVE, reason=f"{USER_SPLIT}; approved automatically.")
+            return [ev.SplitDecided(**self.base(view, proposer_id), verdict=verdict, decided_by=view.unit.id)]
 
         analysis = await self.decide(runner, view, "split_analysis", S4Analysis, role=Role.S4,
                                      purpose="split analysis", proposal=render.doc(proposal),

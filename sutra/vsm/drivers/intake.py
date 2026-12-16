@@ -86,6 +86,22 @@ def sutra_decides(history) -> bool:
     return bool(last is not None and last.sutra_decides)
 
 
+USER_SPLIT = "The user asked for this split"
+
+
+def user_sub_split(history, title: str) -> list | None:
+    """The units the user said the unit titled `title` must split into (decision 9), from the project identity's
+    user_structure; None when they said nothing about it, or asked Sutra to decide."""
+    if sutra_decides(history):
+        return None
+    identity = next((e.identity for e in reversed(history) if isinstance(e, ev.IdentityProposed)), None)
+    us = identity.user_structure if identity else None
+    if us is None or not us.stated:
+        return None
+    return next((kids for name, kids in us.sub_splits.items() if slug(name) == slug(title)
+                 or slug(name) in slug(title) or slug(title) in slug(name)), None) or None
+
+
 def intake_inputs(view: UnitView) -> dict:
     """The raw intake for root S3 (the goal, the brief, the Q&A, the notes, the redesign notes, the user's
     structure), plus "us": the UserStructure S3 is bound by (None when there is none, or Sutra decides)."""
@@ -178,6 +194,13 @@ class S5Driver(BaseDriver):
                                      identity=view.identity.statement if view.identity else "(not formed yet)",
                                      inherited=inherited, contract=render.contract(contract))
         policy = enforce_narrowing(proposed, view.policy, scope=contract.goal)
+        title = next((c.title for c in view.children if c.id == child_id), "")
+        sub = user_sub_split(view.history, title) if title else None
+        if sub:  # decision 9: it splits as the user said, at its start; its parent approves that automatically
+            parts = "; ".join(u.title + (f" ({u.goal})" if u.goal else "") for u in sub)
+            policy = policy.model_copy(update={"rules": [
+                f"{USER_SPLIT}: before any other work, call propose_split with exactly these {len(sub)} child units, "
+                f"named so: {parts}.", *policy.rules]})
         return [ev.ChildIdentityWritten(**self.base(view, child_id), policy=policy, written_by=view.unit.id)]
 
 
