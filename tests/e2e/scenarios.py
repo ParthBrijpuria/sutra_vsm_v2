@@ -42,6 +42,7 @@ def _ready_and_final(s) -> None:
     assert s.manifest is not None and s.manifest.items
     assert s.run_report_path
     ws = Path(s.project.workspace)  # the root's output/ was published to <workspace>/output/
+    assert "**Status:** ready" in (ws / s.run_report_path).read_text(encoding="utf-8")
     assert (ws / "output" / "deliverable.json").is_file()
     for item in s.manifest.items:
         assert item.entry_point.startswith("output/") and (ws / item.entry_point).exists(), item.entry_point

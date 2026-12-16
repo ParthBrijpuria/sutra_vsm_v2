@@ -223,8 +223,28 @@ async def test_failure_analysis_and_report(tmp_path):
     assert "u-be" in fa.analysis.completed_unit_ids and "u-root" in fa.analysis.completed_unit_ids
     assert "Stopped by the user" in r.calls[0].turn.prompt and r.calls[0].role == Role.S4
     assert (tmp_path / REPORT_PATH).exists() and report.path == REPORT_PATH
+    assert "**Status:** failed (Stopped by the user)" in (tmp_path / REPORT_PATH).read_text(encoding="utf-8")
     ready = failed.model_copy(update={"status": ProjectStatus.READY})
     assert await d(FailureDriver).handle(ready, root_view(h), ScriptedRunner()) == []
+
+
+async def test_report_is_rewritten_when_the_project_becomes_ready(tmp_path):
+    from sutra.vsm.drivers.report_driver import ReportDriver
+
+    h = org()
+    ready = h.add(ev.ProjectStatusChanged, None, status=ProjectStatus.READY)
+    view = root_view(h, workspace=str(tmp_path))
+    assert d(ReportDriver).target_unit(ready, FakeState([ROOT, BE, FE])) == "u-root"
+    assert await d(ReportDriver).handle(ready, view, ScriptedRunner()) == []  # no root pass yet: no report
+    h.add(ev.RunReportWritten, None, path=REPORT_PATH)
+    (tmp_path / "output").mkdir()
+    (tmp_path / REPORT_PATH).write_text("**Status:** running", encoding="utf-8")  # an earlier, stale report
+    again = h.add(ev.ProjectStatusChanged, None, status=ProjectStatus.READY)
+    (written,) = await d(ReportDriver).handle(again, root_view(h, workspace=str(tmp_path)), ScriptedRunner())
+    assert written.path == REPORT_PATH
+    assert "**Status:** ready" in (tmp_path / REPORT_PATH).read_text(encoding="utf-8")
+    running = again.model_copy(update={"status": ProjectStatus.RUNNING})
+    assert d(ReportDriver).target_unit(running, FakeState([ROOT])) is None
 
 
 # ------------------------------------------------------------------ public interface check, summary, report

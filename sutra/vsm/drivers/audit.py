@@ -99,7 +99,7 @@ class AuditDriver(BaseDriver):
             publish_output(workspace, view.unit.path)  # the user-facing copy in <workspace>/output/
             if manifest is not None:
                 out.append(ev.DeliverableManifestWritten(**base(me), manifest=manifest))
-            path = write_run_report(workspace, [*view.history, *out])
+            path = write_run_report(workspace, [*view.history, *out], status=ProjectStatus.READY)
             out.append(ev.RunReportWritten(**base(None), path=path))
         return out
 

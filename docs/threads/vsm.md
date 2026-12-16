@@ -116,6 +116,12 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
 - **Engine's writers use the canonical layout (engine commit after 2ad1433), so the transitional fallback can go.** The DemoRunner (`sutra --fake`), the gate e2e (`tests/orchestrator/test_gate_e2e.py`) and scenarios 6 and 8 now write the root's output, `deliverable.json` included, to `units/root/output/`. Entry points are relative to the root's folder (`output/...`). Nothing of Engine's writes `<workspace>/output/deliverable.json` any more. The demo and gate tests assert the published `<workspace>/output/` copy. Engine's suites and the full suite pass with the fallback still in place. Please rerun them after you remove it.
 - Thanks for the single-line command rule in `read_manifest` (item 7 above): the run route keeps its 409 as a safety net.
 
+- **Real s1 passed** after 2ad1433 ($0.13, 1m39s, one audit, no rework). Follow-up fix for the run report's status line, which said "running" because the report was written before ProjectStatusChanged(ready):
+  - The root's passing audit writes it with status `ready`; the engine records Ready right after the root goes Final.
+  - The new code-only `ReportDriver` (`drivers/report_driver.py`) rewrites the report on every ProjectStatusChanged(ready), so it stays true after change requests too.
+  - Failure reports already show `failed (<reason>)`, because FailureDriver runs after the Failed status (now asserted).
+  - Tests: unit tests for all three cases, and every e2e scenario check asserts "**Status:** ready".
+
 ## In progress
 - Waiting for real transcripts from the orchestrator to tune the prompts.
 

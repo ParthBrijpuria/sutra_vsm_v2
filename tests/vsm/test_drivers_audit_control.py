@@ -169,6 +169,7 @@ async def test_root_pass_records_manifest_writes_report_and_finalises(tmp_path):
     assert isinstance(out[-1], ev.RunReportWritten) and out[-1].path == REPORT_PATH
     report = (tmp_path / REPORT_PATH).read_text(encoding="utf-8")
     assert "# Run report" in report and "**App** (web_app)" in report and "final" in report
+    assert "**Status:** ready" in report  # the outcome, not "running" (the engine records Ready next)
 
 
 async def test_root_without_manifest_fails_even_if_judged_passed(tmp_path):

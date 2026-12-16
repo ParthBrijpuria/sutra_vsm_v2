@@ -1,5 +1,10 @@
 """The run report (Q45): how the organisation formed and performed, written by Sutra from the
-event log to `output/run-report.md` when the root reaches Final (and when a project fails)."""
+event log to `output/run-report.md` when the root reaches Final (and when a project fails).
+
+The status line is the project's outcome: at the root's passing audit the project is about to go Ready
+(the engine moves it once the root is Final), so that audit writes "ready"; `ReportDriver` rewrites the
+report whenever the project becomes Ready, and the failure analysis writes it with "failed" and the reason.
+"""
 
 from __future__ import annotations
 
@@ -7,16 +12,17 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from sutra.core import events as ev
-from sutra.core.domain import BudgetBundle
+from sutra.core.domain import BudgetBundle, ProjectStatus
 from sutra.vsm.summary import collect, tree_lines
 
 REPORT_PATH = "output/run-report.md"
 
 
-def run_report(history: Iterable[ev.EventBase]) -> str:
+def run_report(history: Iterable[ev.EventBase], status: ProjectStatus | None = None) -> str:
     f = collect(history)
-    md = ["# Run report", "", f"**Goal:** {f.goal}", "", f"**Status:** {f.status.value}"
-          + (f" ({f.status_reason})" if f.status_reason else ""), ""]
+    shown, reason = (status, "") if status is not None and status != f.status else (f.status, f.status_reason)
+    md = ["# Run report", "", f"**Goal:** {f.goal}", "", f"**Status:** {shown.value}"
+          + (f" ({reason})" if reason else ""), ""]
     if f.identity:
         t = f.identity.tascoi
         md += ["## Identity", "", f.identity.statement, "",
@@ -75,9 +81,12 @@ def run_report(history: Iterable[ev.EventBase]) -> str:
     return "\n".join(md).rstrip() + "\n"
 
 
-def write_run_report(workspace: str | Path, history: Iterable[ev.EventBase]) -> str:
-    """Write the report and return its workspace-relative path."""
+def write_run_report(workspace: str | Path, history: Iterable[ev.EventBase],
+                     status: ProjectStatus | None = None) -> str:
+    """Write the report and return its workspace-relative path. `status` overrides the log's status
+    when the report is written just before the engine records it (the root's passing audit)."""
     path = Path(workspace) / REPORT_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(run_report(history), encoding="utf-8")
+    path.write_text(run_report(history, status), encoding="utf-8")
     return REPORT_PATH
+
