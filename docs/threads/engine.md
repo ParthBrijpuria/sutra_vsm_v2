@@ -308,14 +308,24 @@ startup check for the Claude CLI.
   - Tests: one-off sessions (fresh ids, never resumed, the unit pays, its own session untouched), a retry starting
     another one-off session, no wait on a busy role lock, review counts.
 
-- **Process kills (orchestrator's question, 15:35 UTC incident):** Engine never kills processes by name or by
-  a broad filter. No taskkill /IM, Stop-Process -Name, or sweep by command line, in code, tests or my shell
-  commands (checked: the code and this session's transcript).
-  - The only kill in Engine's files is `tests/e2e/live.py` `SutraServer.kill()`: `taskkill /F /T /PID <pid>` of
-    the `sutra` subprocess that test started (its own tree). It is skipped once that process has exited, and the
-    Popen handle keeps the PID from being reused while it is held.
-  - Deliverable runs and CLI turns go through Runtime's `kill_process_tree` (also by PID).
-  - Rule from now on: kill only process trees I started, by PID.
+- **Process-kill audit (orchestrator, re the 15:35–15:38 UTC deaths of the real s2 run and the :8790 demo
+  server).** Every kill command in my session transcript (all Bash/PowerShell calls searched for taskkill,
+  Stop-Process, kill, Get-Process, Get-NetTCPConnection):
+  - **12:56 UTC, one kill by port.** After smoke-testing `sutra` that I had started myself on port 8399:
+    `Get-NetTCPConnection -LocalPort 8399 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }`.
+    It targeted only my own server's port, but it was by port, not by a PID I had recorded, so it breaks the rule
+    below. Nothing else of anyone's listened on 8399.
+  - **Nothing else.** No taskkill, Stop-Process or kill by name, filter or command line, at any time; nothing at
+    all between 15:30 and 15:40.
+  - **What ran in that window:** two full `uv run pytest -q` runs (about 15:33:00–15:34:15 and 15:36:50–15:38:35),
+    which run every thread's tests. In Engine's own files the only kill is `tests/e2e/live.py`
+    `SutraServer.kill()`: `taskkill /F /T /PID <pid>` of the `sutra` subprocess that test started (scenario 8). It is
+    skipped if that process has exited, and the Popen handle keeps its PID from being reused. Other threads' tests
+    in the same runs start and kill processes too: Runtime's ProcessJob and kill-tree tests, VSM's e2e harness.
+    Also two `git worktree` test runs under %TEMP% at about 15:24 (no kills).
+  - **Rule adopted:** I kill only process trees I started, by the PID I recorded when I started them. Never by
+    name, port, image filter or command-line match. A background server I start for a smoke test gets its PID
+    written down at start (e.g. `$!` or `Start-Process -PassThru`) and is stopped by that PID.
 
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
