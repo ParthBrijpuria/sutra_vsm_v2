@@ -27,11 +27,10 @@ def test_bad_json_and_missing_file(tmp_path):
     assert read_manifest(tmp_path)[1][0].startswith(f"units/root/{MANIFEST_PATH} is not valid JSON")
 
 
-def test_the_root_folder_wins_and_the_workspace_location_is_transitional(tmp_path):
-    write(tmp_path, {"summary": "s", "items": [{"name": "R", "type": "document", "entry_point": "r.md"}]},
-          legacy=True)
-    (tmp_path / "r.md").write_text("x")
-    assert read_manifest(tmp_path)[1] == []  # legacy: entry points relative to the workspace
+def test_only_the_root_folder_counts_not_the_workspace_copy(tmp_path):
+    write(tmp_path, {"summary": "s", "items": [{"name": "R", "type": "document", "entry_point": "output/r.md"}]},
+          legacy=True)  # <workspace>/output/deliverable.json is the published copy, never read
+    assert read_manifest(tmp_path)[1][0].startswith(f"units/root/{MANIFEST_PATH} does not exist")
     write(tmp_path, {"summary": "s", "items": [{"name": "R", "type": "document", "entry_point": "output/r.md"}]})
     assert read_manifest(tmp_path)[1] == ["entry point of 'R' not found: output/r.md"]
     (tmp_path / "units/root/output/r.md").write_text("x")

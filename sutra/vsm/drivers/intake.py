@@ -28,7 +28,7 @@ from sutra.vsm import render
 from sutra.vsm.decisions import FirstStructure
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import has_child_identity, intake_questions
-from sutra.vsm.rubric import check_proposal, enforce_narrowing, normalise_proposal
+from sutra.vsm.rubric import check_proposal, enforce_narrowing, joint_criteria_in, normalise_proposal
 
 # ---------------------------------------------------------------- root contract requirements (Q45, Q50)
 MANIFEST_CRITERION = AcceptanceCriterion(
@@ -124,9 +124,15 @@ class S5Driver(BaseDriver):
 
     async def write_child_identity(self, view: UnitView, runner: UnitRunner, child_id: str,
                                    contract: Contract) -> list:
+        # Kept small (the s2 real run spent $0.23 on two of these): the parent's identity statement and the
+        # child's contract only. Parent rules and prohibitions are inherited in code (enforce_narrowing).
+        p = view.policy
+        inherited = (f"{len(p.rules)} rules and {len(p.forbidden)} prohibitions of this unit; connectors: "
+                     f"{', '.join(p.allowed_connectors) or 'none'}; outbound or irreversible actions "
+                     + ("need the human's approval" if p.outbound_requires_approval else "allowed"))
         proposed = await self.decide(runner, view, "child_identity", Policy, purpose="child identity",
-                                     identity=render.identity(view.identity), policy=render.policy(view.policy),
-                                     contract=render.contract(contract))
+                                     identity=view.identity.statement if view.identity else "(not formed yet)",
+                                     inherited=inherited, contract=render.contract(contract))
         policy = enforce_narrowing(proposed, view.policy, scope=contract.goal)
         return [ev.ChildIdentityWritten(**self.base(view, child_id), policy=policy, written_by=view.unit.id)]
 
@@ -165,8 +171,13 @@ class S3IntakeDriver(BaseDriver):
             proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path)
             return check_proposal(proposal, available)
 
+        def advise(fs: FirstStructure) -> list[str]:
+            if not (fs.split and fs.structure):
+                return []
+            return joint_criteria_in(normalise_proposal(fs.structure, view.unit.id, view.unit.path))
+
         fs = await self.decide(runner, view, "first_structure", FirstStructure, purpose="first structure",
-                               check=check, identity=render.identity(view.identity), analysis=render.doc(event.analysis),
+                               check=check, advise=advise, identity=render.identity(view.identity), analysis=render.doc(event.analysis),
                                budget=render.budget(available), max_depth=view.settings.max_depth,
                                root_requirements=root_requirements_text(), unit_id=view.unit.id)
         structure = normalise_proposal(fs.structure, view.unit.id, view.unit.path) if fs.split and fs.structure else None

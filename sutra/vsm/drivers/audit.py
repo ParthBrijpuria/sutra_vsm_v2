@@ -9,6 +9,7 @@ A failure is routed by the unit's S3 (ReworkDriver).
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -48,8 +49,11 @@ class AuditDriver(BaseDriver):
         manifest, manifest_problems = read_manifest(workspace, view.unit.path) if root else (None, [])
         code += [f"deliverable manifest: {p}" for p in manifest_problems]
         files = fingerprint(workspace, view.unit.path, list(event.paths), with_manifest=root)
+        key = hashlib.sha256((files + view.contract.model_dump_json(include={"acceptance"})).encode()).hexdigest()[:12]
 
-        reused = self._unchanged(view, me, files, code)
+        # Reuse a failed audit for the same files under the same contract: at a leaf whatever failed; at a viable
+        # unit only a code check (its children's rework can matter even when the integrated files look the same).
+        reused = self._unchanged(view, me, key, judged=not view.children)
         if reused is not None:
             return [ev.AuditCompleted(**self.base(view, me), result=reused)]
         if code:
@@ -86,8 +90,9 @@ class AuditDriver(BaseDriver):
             results = [r for r in results if r.criterion_id != MANIFEST_CRITERION.id]
             results.append(CriterionResult(criterion_id=MANIFEST_CRITERION.id, passed=False, evidence=evidence))
         passed = all(r.passed for r in results) and not code
-        summary = (f"{CODE_FAILED} (files {files}): " + "; ".join(code) + "\n" + result.summary) if code \
-            else result.summary
+        summary = (f"{CODE_FAILED}: " + "; ".join(code) + "\n" + result.summary) if code else result.summary
+        if not passed:
+            summary += f"\n{SEEN} {key}"
         result = result.model_copy(update={"unit_id": me, "level": level, "results": results, "passed": passed,
                                            "summary": summary, "rework_for": [] if passed else result.rework_for})
         out: list = [ev.AuditCompleted(**self.base(view, me), result=result)]
@@ -104,21 +109,22 @@ class AuditDriver(BaseDriver):
         return out
 
     @staticmethod
-    def _unchanged(view: UnitView, me: str, files: str, code: list[str]) -> AuditResult | None:
-        """Waste guard: the same files as the last audit, which failed a code check, still failing one: reuse
-        that result instead of another LLM audit."""
-        if not code:
-            return None
+    def _unchanged(view: UnitView, me: str, key: str, judged: bool) -> AuditResult | None:
+        """Waste guard: the same files under the same contract as the unit's last audit, which failed (a code
+        check or a judged criterion): reuse that result instead of another audit. Repeated failures of one
+        criterion then go to the parent's contract review (ReworkDriver)."""
         last = next((e.result for e in reversed(view.history)
                      if isinstance(e, ev.AuditCompleted) and e.result.unit_id == me), None)
-        if last is None or last.passed:
+        if last is None or last.passed or not (judged or last.summary.removeprefix(UNCHANGED).startswith(CODE_FAILED)):
             return None
-        m = _FILES.match(last.summary)
-        if m is None or m.group(1) != files:
+        m = _SEEN.search(last.summary)
+        if m is None or m.group(1) != key:
             return None
-        return last.model_copy(update={
-            "summary": f"{CODE_FAILED} (files {files}): unchanged since last audit: " + "; ".join(code)})
+        core = last.summary[:m.start()].rstrip().removeprefix(UNCHANGED)
+        return last.model_copy(update={"summary": f"{UNCHANGED}{core}\n{SEEN} {key}"})
 
 
 CODE_FAILED = "Sutra's code checks failed"
-_FILES = re.compile(re.escape(CODE_FAILED) + r" \(files ([0-9a-f]{12})\)")
+UNCHANGED = "Resubmitted unchanged (same files, same contract), so the last audit stands: "
+SEEN = "Sutra audited files and contract"
+_SEEN = re.compile(re.escape(SEEN) + r" ([0-9a-f]{12})\s*$")

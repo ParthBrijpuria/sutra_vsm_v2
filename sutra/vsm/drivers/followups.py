@@ -32,6 +32,7 @@ from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import Tree, unit_budget
 from sutra.vsm.lifecycle import basefn, working_events
 from sutra.vsm.report import write_run_report
+from sutra.vsm.rubric import joint_criteria, slug
 from sutra.vsm.summary import collect, project_summary
 
 
@@ -153,7 +154,14 @@ class ChangeDriver(BaseDriver):
                 problems.append(f"the budgets asked for exceed what this unit can carve ({render.budget(available)})")
             return problems
 
+        def advise(plan: ChangePlan) -> list[str]:
+            others = [(c.id.removeprefix("u-"), c.title) for c in view.children]
+            return [f"route {i + 1}: {p}" for i, r in enumerate(plan.routes) if r.new_child is not None
+                    for p in joint_criteria(r.new_child.key or slug(r.new_child.title), r.new_child.title,
+                                            r.new_child.acceptance, others)]
+
         plan = await self.decide(runner, view, "route_change", ChangePlan, purpose="route change", check=check,
+                                 advise=advise,
                                  change_request=change, analysis=render.doc(analysis), children=children,
                                  available=render.budget(available), unit_id=me)
         plan = fund_accepted_children(plan, tree, view.history, available,

@@ -65,19 +65,16 @@ def validation_errors(e: ValidationError) -> list[str]:
 
 
 def manifest_location(workspace: str | Path, unit_path: str = ROOT_DIR) -> tuple[Path, Path]:
-    """(manifest file, folder its entry points are relative to). The root unit's folder, unless only the
-    transitional `<workspace>/output/deliverable.json` exists."""
-    ws = Path(workspace)
-    base = ws / unit_path
-    if not (base / MANIFEST_PATH).is_file() and (ws / MANIFEST_PATH).is_file():
-        return ws / MANIFEST_PATH, ws
+    """(manifest file, folder its entry points are relative to): the root unit's folder. (The transitional
+    `<workspace>/output/deliverable.json` fallback is gone: every writer uses the root's folder now.)"""
+    base = Path(workspace) / unit_path
     return base / MANIFEST_PATH, base
 
 
 def read_manifest(workspace: str | Path, unit_path: str = ROOT_DIR) -> tuple[DeliverableManifest | None, list[str]]:
     """The manifest and the problems with it (missing file, bad JSON, wrong shape, entry points)."""
     path, base = manifest_location(workspace, unit_path)
-    shown = f"{unit_path}/{MANIFEST_PATH}" if base != Path(workspace) else MANIFEST_PATH
+    shown = f"{unit_path}/{MANIFEST_PATH}"
     if not path.is_file():
         return None, [f"{shown} does not exist (write it inside the root unit's folder, {Path(workspace) / unit_path})"]
     try:
@@ -91,7 +88,6 @@ def read_manifest(workspace: str | Path, unit_path: str = ROOT_DIR) -> tuple[Del
     problems = []
     if not manifest.items:
         problems.append(f"{shown} lists no deliverables")
-    legacy = base == Path(workspace)
     for item in manifest.items:
         # Windows cmd.exe stops at the first newline, so Engine's Run refuses multi-line commands.
         for field, value in (("run_command", item.run_command), ("serve_command", item.serve_command),
@@ -99,7 +95,7 @@ def read_manifest(workspace: str | Path, unit_path: str = ROOT_DIR) -> tuple[Del
             if "\n" in value.strip() or "\r" in value.strip():
                 problems.append(f"{field} of '{item.name}' must be a single line; put each step in setup_steps")
         entry = item.entry_point.replace("\\", "/").removeprefix("./")
-        if not legacy and not (entry == OUTPUT_DIR or entry.startswith(OUTPUT_DIR + "/")):
+        if not (entry == OUTPUT_DIR or entry.startswith(OUTPUT_DIR + "/")):
             problems.append(f"entry point of '{item.name}' must be inside {OUTPUT_DIR}/ (got {item.entry_point}); "
                             f"put the file under {OUTPUT_DIR}/ and point to it there")
         elif not (base / entry).exists():

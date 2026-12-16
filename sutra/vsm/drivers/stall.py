@@ -10,11 +10,13 @@ owes a deliverable and is waiting on nothing:
 
 - it submitted a deliverable since its latest assignment (start, rework, change, rejected split,
   or a human's answer to an escalation): fine;
-- a split proposal is pending, S2 blocks it on an input, or an approval it asked for is pending:
-  fine, something will wake it;
+- a split proposal is pending, S2 blocks it on an input, an approval it asked for is pending, or its
+  parent is reviewing its contract: fine, something will wake it;
 - otherwise it gets a `continue` turn that says plainly what's missing, up to LEAF_CONTINUES in a
-  row; after that, or as soon as the leaf reports it is blocked, an escalation approval goes to the
-  human with the leaf's own words. The human's answer (their note) comes back as a `guidance` turn.
+  row; after that, or as soon as the leaf reports it is blocked, its parent's S3 reviews its contract
+  (`review.py`: revise the criterion, guide the leaf or ask a human); at the root, or after the parent's
+  reviews run out, an escalation approval goes to the human with the leaf's own words. The human's
+  answer (their note) comes back as a `guidance` turn; "continue" with an empty note goes to the parent.
 
 "Missing outcome = done" holds only when a submission happened: the events decide, not the
 leaf's report. A unit is never left idle with nothing running and nothing waiting on the user.
@@ -29,21 +31,19 @@ from pydantic import ValidationError
 from sutra.core import events as ev
 from sutra.core.documents import Verdict
 from sutra.core.domain import ProjectStatus, Role, UnitKind
-from sutra.core.events import ApprovalKind
 from sutra.core.protocols import AgentResult
 from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm.decisions import LeafOutcome, LeafStatus
 from sutra.vsm.drivers.base import BaseDriver
+from sutra.vsm.drivers.escalation import OPTIONS, STUCK_PREFIX, WORDS_PREFIX, escalate, is_marker, marker_words
+from sutra.vsm.drivers.review import request_review, review_pending
 from sutra.vsm.manifest import manifest_help
 from sutra.vsm.situation import situation
 from sutra.vsm.structured import answer_of, schema_of
 
 LEAF_CONTINUES = 3
 OUTCOME_SCHEMA = schema_of(LeafOutcome)
-STUCK_PREFIX = "ap-stuck-"
 CONTINUE_PURPOSE = "continue work"
-WORDS_PREFIX = "Leaf's report: "
-OPTIONS = ["continue with my note", "stop this unit"]
 
 
 def leaf_situation(view: UnitView, cv=None) -> str:
@@ -75,31 +75,10 @@ def after_turn(driver: BaseDriver, view: UnitView, result: AgentResult) -> list:
     words = words_of(result, outcome)
     status = outcome.status.value if outcome is not None else "no report"
     out: list = []
-    if outcome is not None and outcome.status == LeafStatus.BLOCKED:
-        out += escalate(driver, view, f"It reports it is blocked: {words}")
+    if outcome is not None and outcome.status == LeafStatus.BLOCKED:  # its parent reviews first (a human at the root)
+        out += request_review(driver, view, f"It reports it is blocked: {words}")
     out.append(ev.ProgressReported(**driver.base(view, view.unit.id), text=f"{WORDS_PREFIX}[{status}] {words}"))
     return out
-
-
-def is_marker(event) -> bool:
-    return isinstance(event, ev.ProgressReported) and event.text.startswith(WORDS_PREFIX)
-
-
-def _words(marker_text: str) -> str:
-    rest = marker_text.removeprefix(WORDS_PREFIX)
-    return rest.split("] ", 1)[1] if rest.startswith("[") and "] " in rest else rest
-
-
-def escalate(driver: BaseDriver, view: UnitView, why: str) -> list:
-    me = view.unit.id
-    seq = view.history[-1].seq if view.history else 0
-    return [ev.ApprovalRequested(
-        **driver.base(view, me), approval_id=f"{STUCK_PREFIX}{me}-{seq}", kind=ApprovalKind.ESCALATION,
-        title=f"{view.unit.title} is stuck",
-        detail=(f"The unit \"{view.unit.title}\" hasn't delivered its work and can't go on by itself. {why}\n\n"
-                "Add a note with what it should do (for example the missing information), then continue; "
-                "or stop this unit."),
-        options=list(OPTIONS))]
 
 
 # ------------------------------------------------------------ reading the log
@@ -138,6 +117,8 @@ def waiting_on(history, me: str, since: int) -> str | None:
     resolved = {e.approval_id for e in history if isinstance(e, ev.ApprovalResolved)}
     if asked - resolved:
         return "approval pending"
+    if review_pending(history, me):
+        return "contract review pending"
     return None
 
 
@@ -162,6 +143,10 @@ class LeafWatchDriver(BaseDriver):
         if isinstance(event, ev.ApprovalResolved):
             if not event.approved or not event.approval_id.startswith(f"{STUCK_PREFIX}{me}-"):
                 return []  # "stop this unit": the human decided; nothing more from Sutra
+            if not (event.note or "").strip() and view.parent_id is not None:
+                # "continue" with nothing new would rerun the same thing: the parent decides instead
+                return request_review(self, view, "A human answered its escalation \"continue\" without a note, "
+                                                  "so its parent decides what changes.")
             result = await self.act(runner, view, "guidance", purpose="human guidance", schema=OUTCOME_SCHEMA,
                                     note=event.note or "(no note: try again)", situation=leaf_situation(view))
             return after_turn(self, view, result)
@@ -175,9 +160,9 @@ class LeafWatchDriver(BaseDriver):
             return []
         continues = [e for e in view.history if isinstance(e, ev.AgentCallStarted) and e.unit_id == me
                      and e.role == Role.LEAF and e.purpose == CONTINUE_PURPOSE and e.seq > assignment.seq]
-        last_words = _words(event.text)
+        last_words = marker_words(event.text)
         if len(continues) >= LEAF_CONTINUES:
-            return escalate(self, view, f"It ended {len(continues) + 1} turns in a row without submitting its "
+            return request_review(self, view, f"It ended {len(continues) + 1} turns in a row without submitting its "
                                         f"deliverable. Its last words: {last_words or '(none)'}")
         result = await self.act(
             runner, view, "continue", purpose=CONTINUE_PURPOSE, schema=OUTCOME_SCHEMA,
@@ -186,5 +171,5 @@ class LeafWatchDriver(BaseDriver):
         return after_turn(self, view, result)
 
 
-__all__ = ["is_marker", "LEAF_CONTINUES", "LeafWatchDriver", "OUTCOME_SCHEMA", "after_turn", "escalate", "leaf_situation",
+__all__ = ["OPTIONS", "STUCK_PREFIX", "WORDS_PREFIX", "is_marker", "LEAF_CONTINUES", "LeafWatchDriver", "OUTCOME_SCHEMA", "after_turn", "escalate", "leaf_situation",
            "waiting_on"]

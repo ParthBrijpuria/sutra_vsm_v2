@@ -25,7 +25,7 @@ from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm import render
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import unit_budget
-from sutra.vsm.rubric import check_proposal, check_verdict, normalise_proposal
+from sutra.vsm.rubric import check_proposal, check_verdict, joint_criteria_in, normalise_proposal
 
 
 class SplitJudgeDriver(BaseDriver):
@@ -66,12 +66,24 @@ class SplitJudgeDriver(BaseDriver):
                 v = v.model_copy(update={"counter": normalise_proposal(v.counter, proposer_id, proposer_path)})
             return check_verdict(v, available)
 
+        def advise(v: RubricVerdict) -> list[str]:
+            if v.counter is None:
+                return []
+            return [f"counter-proposal: {p}" for p in
+                    joint_criteria_in(normalise_proposal(v.counter, proposer_id, proposer_path))]
+
         problems = check_proposal(proposal, available)
+        joint = joint_criteria_in(proposal)
+        if joint:
+            notes_joint = ("\n\nCriteria that may not be checkable inside one child (if you approve, the children "
+                           "can't verify them; counter with them rewritten instead):\n" + "\n".join(f"- {p}" for p in joint))
+        else:
+            notes_joint = ""
         notes = ("\n\nProblems Sutra found in the proposal (a proposal with these can't be approved as it "
                  "stands):\n" + "\n".join(f"- {p}" for p in problems)) if problems else ""
         verdict = await self.decide(
-            runner, view, "judge_split", RubricVerdict, purpose="judge split", check=check,
-            proposal=render.doc(proposal) + notes, contract=render.contract(contract), analysis=render.doc(analysis),
+            runner, view, "judge_split", RubricVerdict, purpose="judge split", check=check, advise=advise,
+            proposal=render.doc(proposal) + notes + notes_joint, contract=render.contract(contract), analysis=render.doc(analysis),
             available=render.budget(available), child_depth=child_depth, max_depth=cap,
             mid_work=("yes: " + (proposal.keep_completed_work or "work already done is kept"))
             if event.mid_work else "no",

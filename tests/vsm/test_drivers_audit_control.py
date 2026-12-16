@@ -71,7 +71,7 @@ async def test_a_failed_code_check_is_told_to_s3_star_and_fails_the_audit_whatev
     prompt = r.calls[0].turn.prompt
     assert "FAILED. These are facts from Sutra's code checks" in prompt and "nope.txt" in prompt
     assert not done.result.passed
-    assert done.result.summary.startswith("Sutra's code checks failed (files ") and "nope.txt" in done.result.summary
+    assert done.result.summary.startswith("Sutra's code checks failed: ") and "nope.txt" in done.result.summary
 
 
 async def test_identical_files_after_a_failed_code_check_reuse_the_audit(tmp_path):
@@ -88,7 +88,7 @@ async def test_identical_files_after_a_failed_code_check_reuse_the_audit(tmp_pat
     (second,) = await d(AuditDriver).handle(again, make_view(BE, contract=contract("u-be"), history=h.events,
                                                              workspace=str(tmp_path)), r2)
     assert r2.calls == [] and not second.result.passed
-    assert "unchanged since last audit: submitted paths not found" in second.result.summary
+    assert second.result.summary.startswith("Resubmitted unchanged") and "submitted paths not found" in second.result.summary
     # a changed file means a fresh audit
     h.events.append(second.model_copy(update={"seq": len(h.events) + 1}))
     (tmp_path / "units/root/u-be/app.py").write_text("y")
@@ -154,8 +154,8 @@ async def test_root_pass_records_manifest_writes_report_and_finalises(tmp_path):
     for u in ("u-be", "u-fe"):
         h.state(u, UnitState.DELIVERED)
     sub = h.add(ev.DeliverableSubmitted, "u-root", summary="App wired", paths=[])
-    (tmp_path / "output/app").mkdir(parents=True)
-    (tmp_path / MANIFEST_PATH).write_text(json.dumps({"summary": "An app", "items": [
+    (tmp_path / "units/root/output/app").mkdir(parents=True)
+    (tmp_path / "units/root" / MANIFEST_PATH).write_text(json.dumps({"summary": "An app", "items": [
         {"name": "App", "type": "web_app", "entry_point": "output/app", "serve_command": "npm run dev"}]}))
     ids = ["c1", *[c.id for c in ROOT_REQUIREMENTS]]
     root_contract = contract("u-root", [*AC, *ROOT_REQUIREMENTS])

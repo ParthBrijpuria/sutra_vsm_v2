@@ -69,9 +69,12 @@ class BaseDriver:
 
     async def decide(self, runner: UnitRunner, view: UnitView, turn: str, model: type[M], *,
                      role: Role | None = None, purpose: str | None = None,
-                     check: Callable[[M], list[str]] | None = None, **values: Any) -> M:
+                     check: Callable[[M], list[str]] | None = None,
+                     advise: Callable[[M], list[str]] | None = None, **values: Any) -> M:
         """A decision turn through `--json-schema`. Validates the shape and, if given, `check`
-        (domain rules); on problems, sends one repair turn in the same session listing them."""
+        (domain rules); on problems, sends one repair turn in the same session listing them.
+        `advise` lists soft problems: they ask for a repair while one is left, and never fail the
+        decision (the model may keep its answer after hearing them)."""
         r = role or self.role
         system = self.system_prompt(view, r)
         prompt = self.turn_prompt(r, turn, **values)
@@ -88,6 +91,8 @@ class BaseDriver:
                 problems = [f"{'.'.join(str(p) for p in err['loc']) or '$'}: {err['msg']}" for err in e.errors()]
             else:
                 problems = check(value) if check else []
+                if advise is not None and attempt < REPAIR_ATTEMPTS:
+                    problems += advise(value)
                 if not problems:
                     return value
             if attempt < REPAIR_ATTEMPTS:

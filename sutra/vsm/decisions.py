@@ -97,3 +97,25 @@ class LeafOutcome(Model):
 
     status: LeafStatus
     note: str = Field(default="", description="One line: what is done, what is left, or what blocks you")
+
+
+class ReviewDecision(StrEnum):
+    REVISE = "revise"  # rewrite or waive the unit's criterion; the joint check moves to the parent's criteria
+    GUIDE = "guide"  # the criterion stands; tell the unit concretely how to meet it
+    ESCALATE = "escalate"  # a human must decide
+
+
+class CriterionReview(Model):
+    """The parent's S3 reviewing an operational unit's contract when the unit can't meet a criterion
+    (the 3-4 homeostat one level up, before a human is asked)."""
+
+    decision: ReviewDecision
+    criterion_id: str = Field(default="", description="The operational unit's criterion this is about")
+    revised_criterion: AcceptanceCriterion | None = Field(
+        default=None, description="For revise: the criterion rewritten so the unit can check it with its own files "
+        "and tools. Leave empty to waive it.")
+    parent_criterion: AcceptanceCriterion | None = Field(
+        default=None, description="For revise: the joint check, added to this unit's own acceptance criteria")
+    guidance: str = Field(default="", description="For guide: concrete instructions the unit receives. For "
+                          "escalate: what the human must decide")
+    reason: str

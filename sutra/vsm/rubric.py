@@ -110,6 +110,59 @@ def check_proposal(proposal: SplitProposal, available: BudgetBundle | None = Non
     return problems
 
 
+# ---------------------------------------------------------------- criteria a unit can check itself
+# A unit's acceptance criteria must be checkable inside that unit, with its own files and tools (the s2
+# real run: a frontend criterion needed a live browser run against the backend, which no frontend can do).
+# Checks that need several units working together belong to the parent's own criteria.
+_JOINT = [
+    (re.compile(r"\blive\b", re.I), "needs a live run"),
+    (re.compile(r"\bend[- ]to[- ]end\b", re.I), "is an end-to-end check"),
+    (re.compile(r"\b(backend|frontend|server|api|service|database|db)\b[^.;]{0,40}?\b(running|up and running|started)\b",
+                re.I), "needs {0} running"),
+    (re.compile(r"\b(?:with|against) (?:a |the )?(?:running |live )?(backend|frontend|server|api|service)\b", re.I),
+     "is checked against {0}"),
+]
+
+
+def _mentions(text: str, name: str) -> bool:
+    words = [w for w in re.split(r"[^a-z0-9]+", name.lower()) if w]
+    if not words or (len(words) == 1 and len(words[0]) < 3):
+        return False
+    return re.search(r"\b" + r"[\s_-]+".join(map(re.escape, words)) + r"\b", text.lower()) is not None
+
+
+def joint_criteria(key: str, title: str, criteria, others: list[tuple[str, str]]) -> list[str]:
+    """Criteria of unit `key` that look like checks it can't do alone: they name another unit (`others`
+    are (key, title) of its siblings) or need something live or running. Advice, not a hard rule."""
+    own = f"{key} {title}".lower()
+    problems: list[str] = []
+    for a in criteria:
+        text = f"{a.description} {a.check}"
+        why = ""
+        for ok, otitle in others:
+            if _mentions(text, ok) or (otitle and _mentions(text, otitle)):
+                why = f"names another operational unit ({otitle or ok})"
+                break
+        if not why:
+            for pattern, label in _JOINT:
+                m = pattern.search(text)
+                if m and not (m.groups() and m.group(1).lower() in own):
+                    why = label.format(*(f"the {g.lower()}" for g in m.groups()))
+                    break
+        if why:
+            problems.append(
+                f"{key!r} criterion {a.id!r} {why}. A unit's acceptance criteria must be checkable inside that "
+                "unit with its own files and tools. Rewrite it to check this unit's own work (for example against "
+                "the interface contract), and put the joint check in the parent's own acceptance criteria.")
+    return problems
+
+
+def joint_criteria_in(proposal: SplitProposal) -> list[str]:
+    kids = [(c.key, c.title) for c in proposal.children]
+    return [p for c in proposal.children
+            for p in joint_criteria(c.key, c.title, c.acceptance, [k for k in kids if k[0] != c.key])]
+
+
 def check_verdict(verdict: RubricVerdict, available: BudgetBundle | None = None) -> list[str]:
     problems: list[str] = []
     scored = [s.factor for s in verdict.scores]

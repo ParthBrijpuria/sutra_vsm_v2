@@ -7,6 +7,7 @@ from sutra.core.domain import ProjectStatus, Role, UnitKind
 from sutra.core.events import ApprovalKind
 from sutra.core.protocols import AgentResult
 from sutra.vsm.drivers.leaf import LeafDriver
+from sutra.vsm.drivers.review import DONE_PREFIX, MAX_REVIEWS, REQUEST_PREFIX
 from sutra.vsm.drivers.stall import LEAF_CONTINUES, STUCK_PREFIX, LeafWatchDriver
 
 from vsm_helpers import FIXED_TS, ROOT_POLICY, History, ScriptedRunner, budget, make_view, unit
@@ -71,28 +72,57 @@ async def test_needs_more_turns_keeps_the_leafs_words_for_the_next_continue():
     assert "What you last said: the CSV export is left" in r2.calls[0].turn.prompt
 
 
-async def test_after_the_continue_limit_a_human_is_asked_with_the_leafs_words():
+async def test_after_the_continue_limit_the_parent_reviews_then_a_human_is_asked_with_the_leafs_words():
     h = started()
     for _ in range(LEAF_CONTINUES):
         done = leaf_call(h, "continue work", words="[needs_more_turns] I can't find the manifest schema")
     r = ScriptedRunner()
-    (ask,) = await d(LeafWatchDriver).handle(done, view(h), r)
+    (req,) = await d(LeafWatchDriver).handle(done, view(h), r)
     assert r.calls == []
+    assert isinstance(req, ev.ProgressReported) and req.unit_id == "u-fe"
+    assert req.text.startswith(REQUEST_PREFIX) and "I can't find the manifest schema" in req.text
+    # once the parent has reviewed it MAX_REVIEWS times, a human is asked with the leaf's own words
+    for i in range(MAX_REVIEWS):
+        h.add(ev.ProgressReported, "u-fe", text=f"{DONE_PREFIX}[guide] try {i}")
+    (ask,) = await d(LeafWatchDriver).handle(done, view(h), r)
     assert isinstance(ask, ev.ApprovalRequested) and ask.kind == ApprovalKind.ESCALATION
     assert ask.approval_id.startswith(f"{STUCK_PREFIX}u-fe-") and ask.unit_id == "u-fe"
     assert "I can't find the manifest schema" in ask.detail and "Frontend" in ask.title
     assert ask.options == ["continue with my note", "stop this unit"]
 
 
-async def test_a_leaf_that_reports_blocked_is_escalated_at_once():
+async def test_a_blocked_leaf_goes_to_its_parent_and_the_root_leaf_to_a_human():
     h = started()
     r = ScriptedRunner().add("start work", {"status": "blocked", "note": "I need the API key for the maps service"})
     out = await d(LeafDriver).handle(h.events[-1], view(h), r)
-    assert [type(e) for e in out] == [ev.ApprovalRequested, ev.ProgressReported]
-    assert "API key" in out[0].detail and out[1].text.startswith("Leaf's report: [blocked]")
-    # the watcher then sees the pending approval and leaves the leaf alone
+    assert [type(e) for e in out] == [ev.ProgressReported, ev.ProgressReported]
+    assert out[0].text.startswith(REQUEST_PREFIX) and "API key" in out[0].text
+    assert out[1].text.startswith("Leaf's report: [blocked]")
+    # the watcher then sees the pending review and leaves the leaf alone
     h.events += [e.model_copy(update={"seq": len(h.events) + 1 + i}) for i, e in enumerate(out)]
     assert await d(LeafWatchDriver).handle(h.events[-1], view(h), ScriptedRunner()) == []
+
+    # the root has no parent: a human is asked at once
+    root = unit("u-root", title="Root")
+    hr = History()
+    hr.unit(root)
+    r = ScriptedRunner().add("start work", {"status": "blocked", "note": "I need the API key for the maps service"})
+    out = await d(LeafDriver).handle(hr.events[-1], make_view(root, history=hr.events), r)
+    assert [type(e) for e in out] == [ev.ApprovalRequested, ev.ProgressReported]
+    assert "API key" in out[0].detail
+    hr.events += [e.model_copy(update={"seq": len(hr.events) + 1 + i}) for i, e in enumerate(out)]
+    assert await d(LeafWatchDriver).handle(hr.events[-1], make_view(root, history=hr.events), ScriptedRunner()) == []
+
+
+async def test_continue_with_an_empty_note_goes_to_the_parent_not_a_rerun():
+    h = started()
+    h.add(ev.ApprovalRequested, "u-fe", approval_id=f"{STUCK_PREFIX}u-fe-9", kind=ApprovalKind.ESCALATION,
+          title="Frontend is stuck", detail="d", options=["continue with my note", "stop this unit"])
+    yes = h.add(ev.ApprovalResolved, None, approval_id=f"{STUCK_PREFIX}u-fe-9", approved=True,
+                choice="continue with my note", note="  ")
+    r = ScriptedRunner()  # no leaf turn
+    (req,) = await d(LeafWatchDriver).handle(yes, view(h), r)
+    assert r.calls == [] and req.text.startswith(REQUEST_PREFIX) and "without a note" in req.text
 
 
 async def test_nothing_to_do_when_it_submitted_or_waits_on_something():

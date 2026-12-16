@@ -3,7 +3,8 @@ and decisions on conflicts S2 escalated (Q37c).
 
 - A child became Delivered and all children are Delivered or better: integrate their work, then
   submit the integrated deliverable to this unit's S3* (IntegrationCompleted + DeliverableSubmitted).
-- This unit's audit failed: a leaf unit reworks itself (ReworkRouted to itself); a viable unit's S3
+- This unit's audit failed: a leaf unit reworks itself (ReworkRouted to itself), unless the same
+  criterion failed twice in a row, when its parent's S3 reviews the contract (`review.py`); a viable unit's S3
   picks the direct children that own the problem (S4 advises after two failures in a row) or fixes
   the integration itself.
 - A rework arrived from the parent at a viable unit: route it one level further down the same way.
@@ -21,6 +22,7 @@ from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm import render
 from sutra.vsm.decisions import IntegrationReport, ReworkPlan, Ruling
 from sutra.vsm.drivers.base import BaseDriver
+from sutra.vsm.drivers.review import repeated_criterion, request_review
 from sutra.vsm.drivers.s2 import RESOLUTION_TAG
 from sutra.vsm.history import Tree
 from sutra.vsm.lifecycle import basefn, ready_to_integrate, rework_events
@@ -94,6 +96,10 @@ class ReworkDriver(BaseDriver):
             case ev.AuditCompleted(result=result) if not result.passed and result.unit_id == me:
                 text = _failure_text(result)
                 if not view.children:
+                    stuck = repeated_criterion(view.history, me) if view.parent_id is not None else None
+                    if stuck is not None:  # the same criterion failed twice: its parent reviews the contract
+                        return request_review(self, view, f"Its audit failed criterion [{stuck}] twice in a row. "
+                                                          f"Latest audit: {text}", criterion_id=stuck)
                     return rework_events(tree, me, me, text, base)
                 return await self.route(view, runner, tree, text, hint=result.rework_for)
             case ev.ReworkRouted() if event.to_unit_id == me and event.from_unit_id != me and view.children:
