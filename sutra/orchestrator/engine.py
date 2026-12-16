@@ -253,6 +253,10 @@ class ProjectOrchestrator:
         self._fail_lock = asyncio.Lock()
         self._jobs: dict[asyncio.Task, Job] = {}
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
+        # CLI sessions this process has started (or found already in use). With `state.sessions`
+        # (from replay) it decides start or resume; it is updated the moment a call returns, before
+        # the session lock is released, so the next turn never reads a stale projection.
+        self.started_sessions: set[tuple[str, str]] = set()
         self._processing = False
         self._side_tasks: set[asyncio.Task] = set()
         self._workspace: WorkspaceManager | None = None
@@ -316,6 +320,13 @@ class ProjectOrchestrator:
         await self.store.close()
 
     # ------------------------------------------------------------ appending and waiting
+    def has_session(self, unit_id: str, role: str) -> bool:
+        return (unit_id, role) in self.started_sessions or (unit_id, role) in self.state.sessions
+
+    def session_lock(self, unit_id: str, role: str) -> asyncio.Lock:
+        """One turn at a time per CLI session (unit, role); shared with the job locks."""
+        return self._locks.setdefault((unit_id, role), asyncio.Lock())
+
     async def append(self, *events: e.EventBase) -> list[e.EventBase]:
         if not events:
             return []
@@ -411,7 +422,7 @@ class ProjectOrchestrator:
         task.add_done_callback(lambda t: self._jobs.pop(t, None))
 
     async def _run_job(self, job: Job) -> None:
-        lock = self._locks.setdefault(job.key, asyncio.Lock())
+        lock = self.session_lock(*job.key)
         error = ""
         any_time = job.event.type in ANY_TIME_EVENTS
         try:

@@ -858,3 +858,90 @@ async def test_superseded_board_decisions_leave_the_views(make_engine, new_proje
     await orch.idle()
     assert [x.id for x in unit_view(orch.state, a, orch.settings).board] == ["b2"]
     assert [x.id for x in unit_view(orch.state, "u-root", orch.settings).own_board] == ["b2"]
+
+
+# ------------------------------------------------------------------ sessions (VSM scenario 3)
+async def test_back_to_back_jobs_resume_the_session_they_share(make_engine, new_project):
+    from sutra.runner.fake import FakeRunner
+
+    async def one_call(event, view, runner_):
+        r = await call(view, runner_, Role.S5, "child identity")
+        return [ev(e.DeliverableSubmitted, view, summary=f"ok={r.ok} {r.error}")] if not r.ok else []
+
+    fake = FakeRunner([{"match": {"role": "s5"}, "result": {"ok": True, "turns": 1, "cost_usd": 0.01},
+                        "repeat": True}])  # checks sessions: a second fresh start is refused
+    engine = make_engine([FnDriver(Role.S5, ["progress_reported"], one_call)], runner_=fake)
+    orch = await new_project(engine)
+    for i in range(4):  # one batch: each job starts the moment the previous one releases the session
+        await orch.append(*[e.ProgressReported(ts=orch.now(), project_id="p-test", unit_id="u-root", text=f"{i}{j}")
+                            for j in range(3)])
+    await orch.idle()
+    assert orch.errors == [] and not orch.state.submissions
+    assert [c.resume for c in fake.calls] == [False] + [True] * 11
+    assert all(c.result.ok for c in fake.calls)
+
+
+async def test_a_call_to_another_role_waits_for_that_session(make_engine, new_project, runner):
+    async def s4_work(event, view, runner_):
+        await call(view, runner_, Role.S4, "s4 own")
+
+    async def s3_asks_s4(event, view, runner_):
+        await call(view, runner_, Role.S4, "s3 asks s4")
+
+    engine = make_engine([FnDriver(Role.S4, ["progress_reported"], s4_work),
+                          FnDriver(Role.S3, ["deliverable_submitted"], s3_asks_s4)])
+    orch = await new_project(engine)
+    runner.hold(("u-root", Role.S4))
+    await poke(orch, "u-root")
+    await until(lambda: len(runner.calls) == 1)
+    await orch.append(e.DeliverableSubmitted(ts=orch.now(), project_id="p-test", unit_id="u-root", summary="x"))
+    await asyncio.sleep(0.05)
+    assert len(runner.calls) == 1  # S3's call into the S4 session waits for the S4 turn in progress
+    runner.release(("u-root", Role.S4))
+    await orch.idle()
+    assert [c[1].purpose for c in runner.calls] == ["s4 own", "s3 asks s4"]
+    assert [c[2] for c in runner.calls] == [False, True]
+
+
+async def test_session_already_in_use_is_retried_as_a_resume(make_engine, new_project, runner):
+    async def work(event, view, runner_):
+        r = await call(view, runner_, Role.LEAF)
+        return [ev(e.DeliverableSubmitted, view, summary=f"ok={r.ok}")]
+
+    engine = make_engine([FnDriver(Role.LEAF, ["progress_reported"], work)])
+    orch = await new_project(engine)
+    in_use = AgentResult(ok=False, session_id="", error_kind=RunErrorKind.CRASH,
+                         error="Session ID 123 is already in use")
+    runner.script("u-root", Role.LEAF, in_use, ok())
+    await poke(orch, "u-root")
+    await orch.idle()
+    assert [c[2] for c in runner.calls] == [False, True]
+    assert submissions(orch) == {"u-root": "ok=True"}
+
+
+async def test_raw_mid_work_split_is_applied_well_formed(make_engine, new_project):
+    engine = make_engine()
+    orch = await new_project(engine)
+    await running(orch)
+    [k] = await spawn_children(orch, 1, budget=3.0)
+    s = orch.state
+    ac = [d.AcceptanceCriterion(id="a", description="a")]
+    small = BudgetBundle(cost_usd=0.5, turns=10, seconds=200)
+    raw = d.SplitProposal(  # as the propose_split tool writes it: titles, a bare file name, no provides
+        unit_id=k, reason="two parts", driver=d.ComplexityDriver.TECHNOLOGY,
+        children=[d.ProposedChild(title="Quiz", goal="questions", acceptance=ac, budget=small),
+                  d.ProposedChild(title="Answer key", goal="answers", acceptance=ac, budget=small)],
+        interfaces=[d.InterfaceSpec(id="i-q", name="Questions", description="json", path="out\\questions.json",
+                                    provider="child:Quiz", consumers=["Answer key"])])
+    verdict = d.RubricVerdict(scores=[d.FactorScore(factor=f, score=4, note="ok") for f in d.RubricFactor],
+                              verdict=d.Verdict.APPROVE, reason="fine")
+    await orch.append(e.SplitProposed(ts=orch.now(), project_id="p-test", unit_id=k, proposal=raw, mid_work=True),
+                      e.SplitDecided(ts=orch.now(), project_id="p-test", unit_id=k, verdict=verdict,
+                                     decided_by="u-root"))
+    await orch.idle()
+    assert orch.errors == []
+    spec = s.interfaces["i-q"].spec
+    assert spec.path == f"{s.units[k].path}/_interfaces/i-q/questions.json"
+    assert spec.provider == "u-quiz" and spec.consumers == ["u-answer-key"]
+    assert s.contracts["u-quiz"].provides == ["i-q"] and s.contracts["u-answer-key"].consumes == ["i-q"]
+    assert s.units["u-quiz"].path == f"{s.units[k].path}/u-quiz"

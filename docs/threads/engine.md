@@ -182,6 +182,32 @@ startup check for the Claude CLI.
     `test_scenario_8_crash.py` (fine, the content is mine). I now check paths before writing and stage and commit in
     one command with a pathspec.
 
+- **Session race and mid-work split paths** (from VSM's scenario 3; full suite: 465 passed, 14 skipped, 2 xfailed).
+  - Resume was decided from `state.sessions`, which is only updated when the consumer applies `AgentCallFinished`,
+    so a back-to-back turn in the same session could start fresh ("Session ID … is already in use"). Fixes:
+    - (a) `ProjectOrchestrator.started_sessions` records each session the moment its call returns; resume is
+      decided from it plus the replayed `state.sessions`. `MeteredRunner` also waits until its own
+      `AgentCallFinished` is applied before returning.
+    - (b) A call into another role's session (S3 asking S4) takes that session's lock for the call. The job lock
+      stays on the driver's own session, and both use the same lock table.
+    - (c) "already in use" is retried at once as a resume (once, not counted as a retry). A resume that finds no
+      conversation still falls back to a fresh start.
+    Tests: `test_back_to_back_jobs_resume_the_session_they_share` (FakeRunner with session checks, 12 turns),
+    `test_a_call_to_another_role_waits_for_that_session`, `test_session_already_in_use_is_retried_as_a_resume`.
+  - The race fix exposed a second engine bug in scenario 3: an approved mid-work split was applied from the raw
+    `SplitProposed` proposal, which VSM normalises only for judging. Its interface was registered at `questions.json`,
+    so the publish was invalid and the consumer stayed blocked. `splits.split_events` now applies the proposal
+    well-formed:
+    - interface paths go to `<parent folder>/_interfaces/<id>/<file>`;
+    - providers and consumers named by key, title or `child:<title>` become unit ids;
+    - contracts get their provides and consumes.
+    This is idempotent for already-normalised proposals. Test: `test_raw_mid_work_split_is_applied_well_formed`.
+  - Scenario 3 still needs a one-line fix in VSM's script (`tests/e2e/scenarios.py`): `S3_QUESTIONS` should be
+    `units/root/u-practice/_interfaces/i-questions/questions.json`. Unit folders are `<parent>/<unit id>`, as in
+    the fixtures. With that change and these engine fixes, scenario 3 runs to Ready, uses its whole script and
+    passes its check (verified locally with a patched copy). Its strict xfail will then report XPASS and can be
+    removed.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =
@@ -281,6 +307,12 @@ that function. Drivers may define `target_unit(event, state)` (see Notes).
 "activities and complexity drivers", but the driver now sends "activities", so a bare `sutra --fake` stops at
 intake with `NoScriptedStep`. Please update it, or make VSM's gate script the default (for example, copy
 `tests/orchestrator/test_gate_e2e.py`'s `FULL` script there as JSON). The `--fake` default name is easy to change.
+
+### Q-E10: carry the judged proposal in `SplitDecided`
+VSM normalises a split proposal before judging it, but `SplitDecided` doesn't carry it, so the engine applies the
+raw `SplitProposed` proposal and has to make it well-formed again itself (it does now). Cleaner: add
+`SplitDecided.proposal: SplitProposal | None` (the normalised proposal that was approved). The engine would apply
+it when present, and there would be one source of truth.
 
 ### Q-E9: an `e2e` marker
 I can't edit `pyproject.toml` or the shared `tests/e2e/conftest.py`, so the live tests use `[fake]` and `[real]`

@@ -51,7 +51,9 @@ class MeteredRunner:
     async def run_turn(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool) -> AgentResult:
         o, engine = self.orch, self.orch.engine
         uid = spec.unit_id
+        key = (uid, str(spec.role))
         attempts = 0
+        fixed_start = False
         while True:
             if not await o.wait_gate(uid, any_time=self.any_time, job=self.job):
                 return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
@@ -87,6 +89,7 @@ class MeteredRunner:
                 try:
                     result = await self.inner.run_turn(spec, capped, resume=resume)
                 except asyncio.CancelledError:
+                    o.started_sessions.add(key)  # it may have been created: resume it (or start if not)
                     why = "interrupted: Sutra stopped" if o.closed else "cancelled"
                     await o.append(self._finished(spec, call_id, AgentResult(
                         ok=False, session_id=spec.session_id, error=why), 0))
@@ -100,6 +103,9 @@ class MeteredRunner:
                 ledger.charge(o.project_id, uid, spec.role, cost_usd=result.cost_usd, turns=result.turns,
                               duration_ms=duration, ts=engine.clock.now()),
             )
+            if result.ok or result.turns > 0:
+                o.started_sessions.add(key)
+            await o.wait_applied(charged[-1].seq)  # the next turn of this session sees this one applied
             if result.ok:
                 return result
             if result.error_kind == RunErrorKind.RATE_LIMIT:
@@ -107,7 +113,6 @@ class MeteredRunner:
                                               result.error or "Rate limited")
                 continue  # rate limits don't use up retries
             if result.error_kind == RunErrorKind.BUDGET and not self.any_time:
-                await o.wait_applied(charged[-1].seq)
                 await o.settled()  # the check below must see this call's charge and any signal it raised
             if result.error_kind == RunErrorKind.BUDGET and not self.any_time and ledger.exhausted(
                     o.state, uid, engine.clock.now()) is not None:
@@ -116,13 +121,18 @@ class MeteredRunner:
                 continue  # the call used up the unit's budget: ask the human, or fail the project
             if result.error_kind in (RunErrorKind.AUTH, RunErrorKind.BUDGET):
                 return result
+            if not resume and not fixed_start and "already in use" in (result.error or "").lower():
+                o.started_sessions.add(key)  # the session exists after all: resume it, at once
+                resume = fixed_start = True
+                continue
             attempts += 1
             if attempts > engine.settings.call_retries:
                 return result
             await engine.clock.sleep(backoff(attempts))
             if result.turns > 0:
                 resume = True  # the session exists now
-            elif resume and "session" in result.error.lower():
+            elif resume and "session" in result.error.lower() and "already in use" not in result.error.lower():
+                o.started_sessions.discard(key)
                 resume = False  # the session we meant to resume was never created: start it
 
     def _finished(self, spec: AgentSessionSpec, call_id: str, result: AgentResult, duration: int) -> e.AgentCallFinished:
@@ -169,5 +179,17 @@ class EngineUnitRunner:
         connectors = await o.engine.connectors()
         spec = build_spec(o.state, self.unit_id, role, system_prompt, o.settings, connectors)
         Path(spec.cwd).mkdir(parents=True, exist_ok=True)  # a session's cwd must exist and never change
-        resume = (self.unit_id, str(role)) in o.state.sessions
-        return await self.metered.run_turn(spec, turn, resume=resume)
+        key = (self.unit_id, str(role))
+        job = self.metered.job
+        if job is not None and getattr(job, "key", None) == key:
+            return await self.metered.run_turn(spec, turn, resume=o.has_session(*key))
+        # A call into another role's session (S3 asking S4): one turn at a time in that session too.
+        # Taken per call, never held across calls, so drivers calling each other's roles can't deadlock
+        # unless two calls cross at the same moment in opposite directions (no driver does that).
+        lock = o.session_lock(*key)
+        if job is not None:
+            job.parked = True
+        async with lock:
+            if job is not None:
+                job.parked = False
+            return await self.metered.run_turn(spec, turn, resume=o.has_session(*key))
