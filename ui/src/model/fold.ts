@@ -149,14 +149,14 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       break
     case 'design_proposed':
       s.intake.analysis = e.analysis
-      s.intake.structure = e.structure
+      s.intake.contract = e.contract
+      s.intake.structure = e.structure ?? null
       s.intake.designSeq = e.seq
       break
     case 'design_decided':
       s.intake.decision = { approved: e.approved, editNotes: e.edit_notes ?? '', seq: e.seq }
       if (!e.approved && e.edit_notes) {
-        // A redesign was requested: the next proposal replaces this one.
-        s.intake.structure = null
+        // A redesign was requested: the next design_proposed replaces this one.
         s.intake.designSeq = null
       }
       break
@@ -177,6 +177,12 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
         const p = unit(s, u.parentId, e)
         if (!p.children.includes(u.id)) p.children.push(u.id)
       } else if (!s.project.rootUnitId) s.project.rootUnitId = u.id
+      break
+    }
+    case 'child_identity_written': {
+      unit(s, e.unit_id!, e).policy = e.policy
+      markActive(s, e.written_by, 's5', e.seq)
+      touch(s, e.written_by, e)
       break
     }
     case 'unit_kind_changed':
@@ -502,6 +508,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
         followUpId: e.follow_up_id,
         text: e.text,
         position: e.position,
+        edited: false,
         status: 'queued',
         queuedSeq: e.seq,
         queuedTs: e.ts,
@@ -516,6 +523,19 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       s.changeRequestOrder.push(e.change_request_id)
       const f = s.followUps[e.follow_up_id]
       if (f) f.changeRequestId = e.change_request_id
+      break
+    }
+    case 'change_request_edited': {
+      const cr = s.changeRequests[e.change_request_id]
+      if (cr) {
+        cr.text = e.text
+        cr.edited = true
+      }
+      break
+    }
+    case 'change_request_withdrawn': {
+      const cr = s.changeRequests[e.change_request_id]
+      if (cr) cr.status = 'withdrawn'
       break
     }
     case 'change_request_started': {

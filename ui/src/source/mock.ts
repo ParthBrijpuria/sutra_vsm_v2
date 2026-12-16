@@ -443,9 +443,12 @@ export class MockSource implements SutraSource {
     } as SutraEvent)
   }
 
-  // No events exist for editing or removing a queued change request yet; the store keeps a local overlay.
-  async editChangeRequest() {}
-  async removeChangeRequest() {}
+  async editChangeRequest(projectId: string, changeRequestId: string, text: string) {
+    this.player(projectId).emit({ type: 'change_request_edited', unit_id: null, change_request_id: changeRequestId, text } as SutraEvent)
+  }
+  async removeChangeRequest(projectId: string, changeRequestId: string) {
+    this.player(projectId).emit({ type: 'change_request_withdrawn', unit_id: null, change_request_id: changeRequestId } as SutraEvent)
+  }
 
   async control(projectId: string, req: { action: 'pause' | 'resume' | 'cancel'; unit_id?: string | null }) {
     const p = this.player(projectId)

@@ -30,7 +30,10 @@ describe('fold: small', () => {
     expect(s.intake.identity?.statement).toMatch(/one-page report/)
     expect(s.intake.decision?.approved).toBe(true)
     expect(s.units['u-root'].budget.allocated.cost_usd).toBe(2)
-    expect(s.totals.spent.cost_usd).toBeCloseTo(0.52, 5)
+    expect(s.totals.spent.cost_usd).toBeCloseTo(0.54, 5)
+    expect(s.intake.contract?.goal).toBe('Write the report')
+    expect(s.intake.structure).toBeNull()
+    expect(s.approvals['ap-design'].status).toBe('approved')
     expect(s.manifest?.items[0].name).toBe('Report')
     expect(s.snapshots.map((x) => x.label)).toEqual(['intake approved', 'final'])
   })
@@ -114,5 +117,26 @@ describe('Replayer', () => {
     r.push(...FIXTURES.small.slice(0, 10))
     r.push(...FIXTURES.small.slice(5, 20))
     expect(r.length).toBe(20)
+  })
+})
+
+describe('fold: contract additions', () => {
+  it('applies child identities and edits or withdraws queued change requests', () => {
+    const base = FIXTURES.split.slice(0, 160)
+    let seq = base[base.length - 1].seq
+    const ts = base[base.length - 1].ts
+    const extra = [
+      { type: 'child_identity_written', unit_id: 'u-fe', policy: { kind: 'child_identity', forbidden: ['Spend money', 'Deploy'] }, written_by: 'u-root' },
+      { type: 'follow_up_received', unit_id: null, follow_up_id: 'fx', text: 'Add charts' },
+      { type: 'change_request_queued', unit_id: null, change_request_id: 'crx', follow_up_id: 'fx', text: 'Add charts', position: 1 },
+      { type: 'change_request_edited', unit_id: null, change_request_id: 'crx', text: 'Add pie charts' },
+      { type: 'change_request_queued', unit_id: null, change_request_id: 'cry', follow_up_id: 'fx', text: 'Remove me', position: 2 },
+      { type: 'change_request_withdrawn', unit_id: null, change_request_id: 'cry' },
+    ].map((e) => ({ ...e, seq: ++seq, ts, project_id: 'p-split' })) as unknown as typeof base
+    const s = foldEvents([...base, ...extra])
+    expect(s.units['u-fe'].policy.forbidden).toContain('Deploy')
+    expect(s.changeRequests.crx.text).toBe('Add pie charts')
+    expect(s.changeRequests.crx.edited).toBe(true)
+    expect(s.changeRequests.cry.status).toBe('withdrawn')
   })
 })

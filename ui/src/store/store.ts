@@ -20,16 +20,12 @@ export interface ProjectEntry {
   unsubscribe: (() => void) | null
 }
 
-/** Edits to queued change requests made in this session (no events exist for them yet). */
-export type ChangeRequestOverlay = Record<string, { text?: string; removed?: boolean }>
-
 type Listener = () => void
 
 export class SutraStore {
   version = 0
   projects: Record<string, ProjectEntry> = {}
   summaries: Record<string, ProjectSummary> = {}
-  overlays: Record<string, ChangeRequestOverlay> = {}
   private listeners = new Set<Listener>()
   private raf: number | null = null
 
@@ -133,12 +129,6 @@ export class SutraStore {
     this.emit()
   }
 
-  overlay(projectId: string, crId: string, patch: { text?: string; removed?: boolean }) {
-    const o = (this.overlays[projectId] ??= {})
-    o[crId] = { ...o[crId], ...patch }
-    this.emit()
-  }
-
   stateOf(id: string): SutraState | null {
     const p = this.projects[id]
     if (!p) return null
@@ -210,8 +200,8 @@ export function pendingForUser(s: SutraState): number {
 export function designReady(s: SutraState): boolean {
   if (s.intake.decision?.approved) return false
   if (s.intake.decision && !s.intake.decision.approved && s.intake.decision.seq >= (s.intake.designSeq ?? 0)) return false
-  const root = s.project.rootUnitId ? s.units[s.project.rootUnitId] : null
-  return !!s.intake.identity && (!!s.intake.structure || !!root?.contract)
+  if (s.intake.designSeq === null) return false
+  return !!s.intake.identity && !!s.intake.contract
 }
 
 export function sidebarItem(id: string, s: SutraState | null, summary?: ProjectSummary): SidebarItem {

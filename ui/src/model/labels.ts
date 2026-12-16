@@ -77,7 +77,18 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
     case 'identity_proposed':
       return { text: 'Identity statement proposed', tone: 'info' }
     case 'design_proposed':
-      return { text: `First structure proposed: ${e.structure.children.map((c) => c.title).join(', ')}`, tone: 'info' }
+      return {
+        text: e.structure
+          ? `First structure proposed: ${e.structure.children.map((c) => c.title).join(', ')}`
+          : 'Design proposed: the root unit does the work itself',
+        tone: 'info',
+      }
+    case 'child_identity_written':
+      return { text: `${name(e.written_by)} S5 wrote ${name(e.unit_id)}'s identity`, tone: 'neutral' }
+    case 'change_request_edited':
+      return { text: `You edited a queued change request: ${e.text}`, tone: 'neutral' }
+    case 'change_request_withdrawn':
+      return { text: 'You withdrew a queued change request', tone: 'muted' }
     case 'design_decided':
       return {
         text: e.approved ? 'You approved the design' : e.edit_notes ? 'You asked for a redesign' : 'You cancelled the design',

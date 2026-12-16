@@ -155,12 +155,14 @@ export interface FollowUpModel {
   changeRequestId: string | null
 }
 
-export type ChangeRequestStatus = 'queued' | 'approved' | 'running' | 'completed' | 'denied'
+export type ChangeRequestStatus = 'queued' | 'approved' | 'running' | 'completed' | 'denied' | 'withdrawn'
 
 export interface ChangeRequestModel {
   id: string
   followUpId: string
   text: string
+  /** True once the user edited the text while it was queued. */
+  edited: boolean
   position: number
   status: ChangeRequestStatus
   queuedSeq: number
@@ -205,6 +207,9 @@ export interface IntakeModel {
   identity: IdentityStatement | null
   identitySeq: number | null
   analysis: S4Analysis | null
+  /** The root contract proposed with the design (shown on the identity card). */
+  contract: Contract | null
+  /** Root S3's first structure; null when the root does the work itself. */
   structure: SplitProposal | null
   designSeq: number | null
   decision: { approved: boolean; editNotes: string; seq: number } | null
@@ -268,6 +273,7 @@ export function emptyState(projectId = ''): SutraState {
       identity: null,
       identitySeq: null,
       analysis: null,
+      contract: null,
       structure: null,
       designSeq: null,
       decision: null,

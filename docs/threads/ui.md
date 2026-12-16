@@ -28,6 +28,8 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - Semantic zoom: far (big titles + budget bar), mid, near (adds the contract goal).
   - Replay scrubber: drag/keyboard (←/→, Shift for 10, Home/End, Space), milestone markers, hover preview, replay at recorded rhythm, Live button.
 
+- **Contract update** (0e7898c, d4cd7a0, 851eaa1): the fold handles `child_identity_written` (updates the unit's policy), `change_request_edited` and `change_request_withdrawn`; `design_proposed` stores the root contract for the identity card and accepts a null `structure` (root works alone). The session-only change-request overlay is gone; the mock source emits the new events. Fold tests re-checked against the regenerated fixtures.
+
 ## In progress
 
 - Milestone 3: unit detail, approvals, timeline, chat box with change-request cards, intake flow, failure view, deliverables, run report, diffs/rollback, Settings, component tests and the Playwright smoke test.
@@ -38,6 +40,6 @@ Nothing.
 
 ## Questions for the orchestrator
 
-1. **Editing or removing a queued change request has no event.** `PATCH/DELETE /api/projects/{id}/change-requests/{cid}` exist, but nothing in the event log records them, so the fold (and the replay scrubber) can't show the edit or the removal. Could we add `change_request_edited {change_request_id, text}` and `change_request_removed {change_request_id}`? Until then the UI keeps a session-only overlay.
+1. ~~Events for editing/removing a queued change request~~: resolved by `change_request_edited` / `change_request_withdrawn`.
 2. **Deliverable Run output has no stream.** `POST /deliverables/{index}/run` returns a `run_id`, but there's no event or WebSocket frame carrying the output lines. Proposal: `deliverable_run_output {run_id, index, stream: "stdout"|"stderr", text}` and `deliverable_run_finished {run_id, exit_code}` on the project stream.
 3. Minor: approvals for change requests and signals aren't linked by id (`approval_requested` has no `change_request_id` / `signal_id`). The fold links them by order today; an explicit optional field would be sturdier.
