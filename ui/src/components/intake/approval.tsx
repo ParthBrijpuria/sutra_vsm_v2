@@ -306,7 +306,6 @@ function FullContract({ state }: { state: SutraState }) {
             <section className="space-y-2">
               <h4 className="text-[11px] font-medium text-muted-foreground">Root contract</h4>
               <p>{intake.contract.goal}</p>
-              <Criteria criteria={intake.contract.acceptance} />
             </section>
           )}
           {intake.identity && (
