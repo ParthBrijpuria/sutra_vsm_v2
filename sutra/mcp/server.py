@@ -14,16 +14,20 @@ from __future__ import annotations
 import argparse
 import inspect
 import json
+import logging
 import sys
 from pathlib import Path
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
-from pydantic import Field
 from mcp.server.mcpserver.exceptions import ToolError as McpToolError
+from pydantic import Field
+from pydantic_core import to_jsonable_python
 
 from sutra.core.tools import PERMISSION_TOOL, TOOL_INPUTS
 from sutra.mcp.relay import RelayClient
+
+log = logging.getLogger("sutra.mcp.server")
 
 TOOL_DESCRIPTIONS: dict[str, str] = {
     "check_manifest": "Check the root's manifest, output/deliverable.json in the root unit's folder (schema and entry points), before you submit. Returns ok and a list of problems to fix.",
@@ -46,14 +50,25 @@ def _make_tool(name: str, client: RelayClient):
     kind = "permission" if name == PERMISSION_TOOL else "tool"
 
     async def fn(**kwargs: Any) -> dict[str, Any]:
-        args = {k: (v.model_dump(mode="json") if hasattr(v, "model_dump") else v) for k, v in kwargs.items()}
+        # Any exception other than the SDK's ToolError reaches the model only as the bare "Error executing
+        # tool <name>" (the SDK hides crash text). So every failure becomes a ToolError with its real
+        # message, and the traceback is logged here (the session's mcp-server.log).
         try:
-            reply = await client.request(kind, args, tool=name)
-        except OSError as exc:
-            raise McpToolError(f"Sutra is not reachable: {exc}") from exc
-        if not reply.get("ok"):
-            raise McpToolError(reply.get("error") or "Sutra rejected the call")
-        return reply.get("result") or {}
+            # Nested models too (a list of ProposedChild): model_dump on the top level alone left them
+            # as objects, and json.dumps raised TypeError (the real s3-midsplit propose_split failure).
+            args = to_jsonable_python(kwargs)
+            try:
+                reply = await client.request(kind, args, tool=name)
+            except OSError as exc:
+                raise McpToolError(f"Sutra is not reachable: {exc}") from exc
+            if not reply.get("ok"):
+                raise McpToolError(reply.get("error") or "Sutra rejected the call")
+            return reply.get("result") or {}
+        except McpToolError:
+            raise
+        except Exception as exc:
+            log.exception("tool %s failed", name)
+            raise McpToolError(f"{type(exc).__name__}: {exc}") from exc
 
     params = []
     for field_name, field in model.model_fields.items():
@@ -97,6 +112,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--config", required=True)
     ns = parser.parse_args(argv)
     cfg = load_config(ns.config)
+    # Tracebacks go next to the config (stdout is the MCP channel; stderr is the CLI's to keep or drop).
+    logging.basicConfig(filename=str(Path(ns.config).with_name("mcp-server.log")), level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s", encoding="utf-8")
     relay = cfg["relay"]
     client = RelayClient(relay["host"], int(relay["port"]), relay["token"])
     tools = list(cfg["tools"])

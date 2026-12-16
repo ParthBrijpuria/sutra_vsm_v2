@@ -143,6 +143,12 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
   - If VSM can't be imported, the signal is raised as before: it is never silently dropped.
   - Tests cover: declined while the same signal waits for the human, with nothing appended; another unit is not a repeat; a child's `repeated_audit_failure` goes to its parent first.
 
+- **URGENT fix: `propose_split` always failed in the real s3-midsplit run ("Error executing tool propose_split", 12 calls).**
+  - **Cause:** a bug in the MCP server's tool function (`sutra/mcp/server.py`), not in the handler. It turned only top-level pydantic models into dicts. `children` is a `list[ProposedChild]` (and `interfaces` a `list[InterfaceSpec]`), so the list items stayed objects. `json.dumps` in `RelayClient` then raised `TypeError: Object of type ProposedChild is not JSON serializable` before anything reached Sutra. The MCP SDK replaces the text of any exception other than its own `ToolError` with the bare "Error executing tool <name>", so the agent never saw the real message.
+  - **Why tests missed it:** handler tests pass plain dicts, and the server-process test called only tools with flat inputs. Every input shape was affected (minimal ones too), but only `propose_split` has a list of models.
+  - **Fix:** `pydantic_core.to_jsonable_python(kwargs)` converts nested models too. Every exception in a tool function now becomes an SDK `ToolError` with `"<Type>: <message>"`, so the model sees it. The traceback is logged to `<session dir>/mcp-server.log`. The relay logs a traceback for any non-`ToolError` failure on the engine side.
+  - **Regression test:** `tests/mcp/test_server_tools.py` uses the 8 distinct real inputs from the transcript (`tests/mcp/fixtures/propose_split_real_s3_midsplit.json`). They go through the server function as JSON, then end to end through the handlers for u-practice mid-work: all 8 give `split_proposed` with `mid_work=true`. Further tests check that failures carry their message. I confirmed 10 of these tests fail with the old conversion.
+
 ## In progress
 - **`check_manifest` (VSM Q16, orchestrator request 2026-12-16):**
   - A new MCP tool for the `leaf` and `s3` roles. Input `{}`, read-only (no event, no permission prompt).

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import secrets
 import socket
 from typing import Any
@@ -28,6 +29,8 @@ from sutra.mcp.permissions import PermissionBridge
 
 MAX_LINE = 16 * 1024 * 1024
 
+
+log = logging.getLogger("sutra.mcp.relay")
 
 class ToolRelay:
     def __init__(self, handlers: SutraToolHandlers, bridge: PermissionBridge, *, host: str = "127.0.0.1") -> None:
@@ -80,6 +83,8 @@ class ToolRelay:
         except ToolError as exc:
             return {"ok": False, "error": str(exc)}
         except Exception as exc:  # noqa: BLE001 - reported to the caller, never crashes the relay
+            log.exception("relay %s request for %s/%s (%s) failed", kind, ctx.project_id, ctx.unit_id,
+                          request.get("tool"))
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         return {"ok": False, "error": f"unknown request kind {kind!r}"}
 

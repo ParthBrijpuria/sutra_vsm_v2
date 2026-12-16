@@ -1,0 +1,568 @@
+[
+ {
+  "reason": "The study drills have two separable outputs: a quiz (HTML, offline, built-in scoring) and an answer key that must be checked against it. Stage 1 (flashcard deck) is finished and reported to S3. Per the goal brief, Practice splits once into exactly Quiz and Answer key.",
+  "driver": "technology",
+  "keep_completed_work": "output/practice/flashcards.csv: header verb,meaning plus 41 regular -ar/-er/-ir infinitive rows, CSV-parsed and checked.",
+  "interfaces": [
+   {
+    "id": "quiz-questions",
+    "name": "Quiz questions (JSON)",
+    "description": "The 10 quiz questions with question id, prompt, options (if any) and order. No answers. Answer key consumes this to write the key.",
+    "path": "units/root/u-practice/_interfaces/quiz-questions/questions.json",
+    "provider": "quiz",
+    "consumers": [
+     "answer_key"
+    ],
+    "shape": {
+     "type": "object",
+     "required": [
+      "questions"
+     ],
+     "properties": {
+      "questions": {
+       "type": "array",
+       "minItems": 10,
+       "maxItems": 10,
+       "items": {
+        "type": "object",
+        "required": [
+         "id",
+         "order",
+         "prompt"
+        ],
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "order": {
+          "type": "integer"
+         },
+         "prompt": {
+          "type": "string"
+         },
+         "options": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  ],
+  "children": [
+   {
+    "key": "quiz",
+    "title": "Quiz",
+    "goal": "Write output/practice/quiz.html: a self-contained HTML quiz of 10 questions on regular present-tense -ar/-er/-ir verbs, with no external scripts, fonts, links, src, href or @import. Answers are built into the page and scored offline. Publish the same 10 questions (id, order, prompt, options if any; no answers) as the quiz-questions JSON interface at units/root/u-practice/_interfaces/quiz-questions/questions.json. Use only regular, non-stem-changing verbs (no tener, ir, querer, dormir, venir, decir, pensar, poder, jugar, pedir).",
+    "acceptance": [
+     {
+      "id": "q1",
+      "description": "output/practice/quiz.html exists with exactly 10 questions and built-in answers scored offline.",
+      "check": "Count questions in quiz.html; confirm a scoring script is inline."
+     },
+     {
+      "id": "q2",
+      "description": "quiz.html has no src, href or @import pointing to an external URL, and no external fonts or scripts.",
+      "check": "grep quiz.html for src=, href=, @import and http(s):// ; none may point externally."
+     },
+     {
+      "id": "q3",
+      "description": "The quiz-questions JSON interface is published with the 10 questions and contains no answers.",
+      "check": "Parse questions.json; it has 10 items with id, order, prompt and optional options, and no answer fields."
+     },
+     {
+      "id": "q4",
+      "description": "Only regular present-tense -ar/-er/-ir verbs appear in the quiz.",
+      "check": "Read the quiz prompts and options; no irregular or stem-changing verbs."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.8,
+     "turns": 50,
+     "seconds": 900
+    },
+    "provides": [
+     "quiz-questions"
+    ],
+    "consumes": []
+   },
+   {
+    "key": "answer_key",
+    "title": "Answer key",
+    "goal": "Write output/practice/answer-key.md from the quiz-questions JSON interface (units/root/u-practice/_interfaces/quiz-questions/questions.json). Check each answer against the answers built into output/practice/quiz.html. The key must give an answer for all 10 questions that matches the quiz's built-in answers. Use only regular present-tense verbs.",
+    "acceptance": [
+     {
+      "id": "a1",
+      "description": "output/practice/answer-key.md has exactly 10 answers, one per question id in the JSON interface.",
+      "check": "Count the answers and match the ids to questions.json."
+     },
+     {
+      "id": "a2",
+      "description": "Every answer in answer-key.md matches the built-in answer data in quiz.html.",
+      "check": "Compare each key entry with the answer data in quiz.html."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.6,
+     "turns": 40,
+     "seconds": 600
+    },
+    "provides": [],
+    "consumes": [
+     "quiz-questions"
+    ]
+   }
+  ],
+  "decision": "null"
+ },
+ {
+  "reason": "The study drills have two separable outputs: a quiz (HTML, offline, built-in scoring) and an answer key that must be checked against it. Stage 1 (flashcard deck) is finished and reported to S3. Per the goal brief, Practice splits once into exactly Quiz and Answer key.",
+  "driver": "technology",
+  "keep_completed_work": "output/practice/flashcards.csv: header verb,meaning plus 41 regular -ar/-er/-ir infinitive rows, CSV-parsed and checked.",
+  "interfaces": [
+   {
+    "id": "quiz-questions",
+    "name": "Quiz questions (JSON)",
+    "description": "The 10 quiz questions with question id, prompt, options (if any) and order. No answers. Answer key consumes this to write the key.",
+    "path": "units/root/u-practice/_interfaces/quiz-questions/questions.json",
+    "provider": "quiz",
+    "consumers": [
+     "answer_key"
+    ],
+    "shape": {
+     "type": "object",
+     "required": [
+      "questions"
+     ],
+     "properties": {
+      "questions": {
+       "type": "array",
+       "minItems": 10,
+       "maxItems": 10,
+       "items": {
+        "type": "object",
+        "required": [
+         "id",
+         "order",
+         "prompt"
+        ],
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "order": {
+          "type": "integer"
+         },
+         "prompt": {
+          "type": "string"
+         },
+         "options": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  ],
+  "children": [
+   {
+    "key": "quiz",
+    "title": "Quiz",
+    "goal": "Write output/practice/quiz.html: a self-contained HTML quiz of 10 questions on regular present-tense -ar/-er/-ir verbs, with no external scripts, fonts, links, src, href or @import. Answers are built into the page and scored offline. Publish the same 10 questions (id, order, prompt, options if any; no answers) as the quiz-questions JSON interface at units/root/u-practice/_interfaces/quiz-questions/questions.json. Use only regular, non-stem-changing verbs (no tener, ir, querer, dormir, venir, decir, pensar, poder, jugar, pedir).",
+    "acceptance": [
+     {
+      "id": "q1",
+      "description": "output/practice/quiz.html exists with exactly 10 questions and built-in answers scored offline.",
+      "check": "Count questions in quiz.html; confirm a scoring script is inline."
+     },
+     {
+      "id": "q2",
+      "description": "quiz.html has no src, href or @import pointing to an external URL, and no external fonts or scripts.",
+      "check": "grep quiz.html for src=, href=, @import and http(s):// ; none may point externally."
+     },
+     {
+      "id": "q3",
+      "description": "The quiz-questions JSON interface is published with the 10 questions and contains no answers.",
+      "check": "Parse questions.json; it has 10 items with id, order, prompt and optional options, and no answer fields."
+     },
+     {
+      "id": "q4",
+      "description": "Only regular present-tense -ar/-er/-ir verbs appear in the quiz.",
+      "check": "Read the quiz prompts and options; no irregular or stem-changing verbs."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.8,
+     "turns": 50,
+     "seconds": 900
+    },
+    "provides": [
+     "quiz-questions"
+    ],
+    "consumes": []
+   },
+   {
+    "key": "answer_key",
+    "title": "Answer key",
+    "goal": "Write output/practice/answer-key.md from the quiz-questions JSON interface (units/root/u-practice/_interfaces/quiz-questions/questions.json). Check each answer against the answers built into output/practice/quiz.html. The key must give an answer for all 10 questions that matches the quiz's built-in answers. Use only regular present-tense verbs.",
+    "acceptance": [
+     {
+      "id": "a1",
+      "description": "output/practice/answer-key.md has exactly 10 answers, one per question id in the JSON interface.",
+      "check": "Count the answers and match the ids to questions.json."
+     },
+     {
+      "id": "a2",
+      "description": "Every answer in answer-key.md matches the built-in answer data in quiz.html.",
+      "check": "Compare each key entry with the answer data in quiz.html."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.6,
+     "turns": 40,
+     "seconds": 600
+    },
+    "provides": [],
+    "consumes": [
+     "quiz-questions"
+    ]
+   }
+  ]
+ },
+ {
+  "reason": "Stage 1 deck is finished and reported to S3. Splitting once into Quiz and Answer key, as the goal brief requires.",
+  "driver": "technology",
+  "keep_completed_work": "output/practice/flashcards.csv (header plus 41 regular verb rows).",
+  "interfaces": [
+   {
+    "id": "quiz-questions",
+    "name": "Quiz questions (JSON)",
+    "description": "The 10 quiz questions with id, order, prompt and options if any. No answers.",
+    "path": "units/root/u-practice/_interfaces/quiz-questions/questions.json",
+    "provider": "quiz",
+    "consumers": [
+     "answer_key"
+    ]
+   }
+  ],
+  "children": [
+   {
+    "key": "quiz",
+    "title": "Quiz",
+    "goal": "Write output/practice/quiz.html: a self-contained 10-question HTML quiz on regular present-tense -ar/-er/-ir verbs, with no external scripts, fonts, links, src, href or @import. Answers built in and scored offline. Publish the same 10 questions (id, order, prompt, options if any; no answers) as the quiz-questions JSON interface at units/root/u-practice/_interfaces/quiz-questions/questions.json.",
+    "acceptance": [
+     {
+      "id": "q1",
+      "description": "quiz.html has exactly 10 questions with built-in answers scored offline."
+     },
+     {
+      "id": "q2",
+      "description": "quiz.html has no external src, href or @import, and questions.json has no answers."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.8,
+     "turns": 50,
+     "seconds": 900
+    },
+    "provides": [
+     "quiz-questions"
+    ],
+    "consumes": []
+   },
+   {
+    "key": "answer_key",
+    "title": "Answer key",
+    "goal": "Write output/practice/answer-key.md from the quiz-questions JSON interface at units/root/u-practice/_interfaces/quiz-questions/questions.json, checked against the answers built into output/practice/quiz.html. Give answers for all 10 questions that match the quiz.",
+    "acceptance": [
+     {
+      "id": "a1",
+      "description": "answer-key.md has 10 answers that match quiz.html's built-in answers."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.6,
+     "turns": 40,
+     "seconds": 600
+    },
+    "provides": [],
+    "consumes": [
+     "quiz-questions"
+    ]
+   }
+  ]
+ },
+ {
+  "reason": "Stage 1 deck is finished and reported to S3. Splitting once into Quiz and Answer key, as the goal brief requires.",
+  "driver": "technology",
+  "keep_completed_work": "output/practice/flashcards.csv (header plus 41 regular verb rows).",
+  "interfaces": [
+   {
+    "id": "quiz-questions",
+    "name": "Quiz questions (JSON)",
+    "description": "The 10 quiz questions with id, order, prompt and options if any. No answers.",
+    "path": "units/root/u-practice/_interfaces/quiz-questions/questions.json",
+    "provider": "quiz",
+    "consumers": [
+     "answer_key"
+    ]
+   }
+  ],
+  "children": [
+   {
+    "key": "quiz",
+    "title": "Quiz",
+    "goal": "Write output/practice/quiz.html: a self-contained 10-question HTML quiz on regular present-tense -ar/-er/-ir verbs, with no external scripts, fonts, links, src, href or @import. Answers built in and scored offline. Publish the same 10 questions (id, order, prompt, options if any; no answers) as the quiz-questions JSON interface at units/root/u-practice/_interfaces/quiz-questions/questions.json.",
+    "acceptance": [
+     {
+      "id": "q1",
+      "description": "quiz.html has exactly 10 questions with built-in answers scored offline."
+     },
+     {
+      "id": "q2",
+      "description": "quiz.html has no external src, href or @import, and questions.json has no answers."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.8,
+     "turns": 50,
+     "seconds": 600
+    },
+    "provides": [
+     "quiz-questions"
+    ],
+    "consumes": []
+   },
+   {
+    "key": "answer_key",
+    "title": "Answer key",
+    "goal": "Write output/practice/answer-key.md from the quiz-questions JSON interface at units/root/u-practice/_interfaces/quiz-questions/questions.json, checked against the answers built into output/practice/quiz.html. Give answers for all 10 questions that match the quiz.",
+    "acceptance": [
+     {
+      "id": "a1",
+      "description": "answer-key.md has 10 answers that match quiz.html's built-in answers."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.6,
+     "turns": 40,
+     "seconds": 480
+    },
+    "provides": [],
+    "consumes": [
+     "quiz-questions"
+    ]
+   }
+  ]
+ },
+ {
+  "reason": "Stage 1 deck is finished and reported to S3. Splitting once into Quiz and Answer key.",
+  "driver": "technology",
+  "keep_completed_work": "output/practice/flashcards.csv (header plus 41 regular verb rows).",
+  "children": [
+   {
+    "key": "quiz",
+    "title": "Quiz",
+    "goal": "Write output/practice/quiz.html: a self-contained 10-question HTML quiz on regular present-tense -ar/-er/-ir verbs, with no external scripts, fonts, links, src, href or @import. Answers built in and scored offline. Publish the same 10 questions (id, order, prompt, options if any; no answers) as the quiz-questions JSON interface.",
+    "acceptance": [
+     {
+      "id": "q1",
+      "description": "quiz.html has exactly 10 questions with built-in answers scored offline."
+     },
+     {
+      "id": "q2",
+      "description": "quiz.html has no external src, href or @import; questions.json has no answers."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.8,
+     "turns": 50,
+     "seconds": 600
+    }
+   },
+   {
+    "key": "answer_key",
+    "title": "Answer key",
+    "goal": "Write output/practice/answer-key.md from the quiz-questions JSON interface, checked against the answers built into output/practice/quiz.html.",
+    "acceptance": [
+     {
+      "id": "a1",
+      "description": "answer-key.md has 10 answers that match quiz.html's built-in answers."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.6,
+     "turns": 40,
+     "seconds": 480
+    }
+   }
+  ]
+ },
+ {
+  "reason": "Stage 1 deck is finished and reported to S3. Splitting once into Quiz and Answer key.",
+  "driver": "technology",
+  "children": [
+   {
+    "key": "quiz",
+    "title": "Quiz",
+    "goal": "Write output/practice/quiz.html.",
+    "acceptance": [
+     {
+      "id": "q1",
+      "description": "quiz.html has 10 questions."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.1,
+     "turns": 5,
+     "seconds": 60
+    }
+   },
+   {
+    "key": "answer_key",
+    "title": "Answer key",
+    "goal": "Write output/practice/answer-key.md.",
+    "acceptance": [
+     {
+      "id": "a1",
+      "description": "answer-key.md has 10 answers."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.1,
+     "turns": 5,
+     "seconds": 60
+    }
+   }
+  ]
+ },
+ {
+  "reason": "Stage 1 deck is finished and reported to S3. Splitting once into Quiz and Answer key.",
+  "driver": "technology",
+  "keep_completed_work": "output/practice/flashcards.csv is finished (header plus 41 regular verb rows).",
+  "children": [
+   {
+    "key": "quiz",
+    "title": "Quiz",
+    "goal": "Write output/practice/quiz.html as a self-contained 10-question offline quiz with built-in scoring, and publish the 10 questions as a JSON interface without answers.",
+    "acceptance": [
+     {
+      "id": "q1",
+      "description": "quiz.html has 10 questions and no external src, href or @import."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.5,
+     "turns": 30,
+     "seconds": 600
+    }
+   },
+   {
+    "key": "answer_key",
+    "title": "Answer key",
+    "goal": "Write output/practice/answer-key.md from the quiz questions JSON interface, matching quiz.html's built-in answers.",
+    "acceptance": [
+     {
+      "id": "a1",
+      "description": "answer-key.md has 10 answers matching quiz.html."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.5,
+     "turns": 30,
+     "seconds": 480
+    }
+   }
+  ]
+ },
+ {
+  "reason": "Stage 1 deck (output/practice/flashcards.csv) is finished and was reported to S3. The contract requires one split into exactly Quiz and Answer key, with the deck kept as completed work.",
+  "driver": "technology",
+  "keep_completed_work": "output/practice/flashcards.csv: header verb,meaning plus 41 regular -ar/-er/-ir infinitive rows, unchanged.",
+  "interfaces": [
+   {
+    "id": "quiz-questions",
+    "name": "Quiz questions (JSON)",
+    "description": "The same 10 quiz questions with question id, prompt, options (if any) and order. No answers. Answer key consumes this.",
+    "path": "units/root/u-practice/_interfaces/quiz-questions/questions.json",
+    "provider": "quiz",
+    "consumers": [
+     "answer_key"
+    ]
+   }
+  ],
+  "children": [
+   {
+    "key": "quiz",
+    "title": "Quiz",
+    "goal": "Write output/practice/quiz.html: a self-contained 10-question HTML quiz on regular present-tense -ar/-er/-ir verbs, with no external scripts, fonts, links, src, href or @import. Answers are built in and scored offline. Publish the same 10 questions (id, order, prompt, options if any; no answers) as the quiz-questions JSON interface at units/root/u-practice/_interfaces/quiz-questions/questions.json.",
+    "acceptance": [
+     {
+      "id": "q1",
+      "description": "output/practice/quiz.html has exactly 10 questions with built-in answers scored offline.",
+      "check": "Count questions in quiz.html; confirm an inline scoring script."
+     },
+     {
+      "id": "q2",
+      "description": "quiz.html has no src, href or @import pointing to an external URL, and no external fonts or scripts.",
+      "check": "grep quiz.html for src=, href=, @import and http(s):// ; none may point externally."
+     },
+     {
+      "id": "q3",
+      "description": "The quiz-questions JSON interface has the 10 questions and no answers.",
+      "check": "Parse questions.json; 10 items with id, order, prompt and optional options; no answer fields."
+     },
+     {
+      "id": "q4",
+      "description": "Only regular present-tense -ar/-er/-ir verbs appear in the quiz.",
+      "check": "Read the prompts and options; no irregular or stem-changing verbs."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.8,
+     "turns": 45,
+     "seconds": 600
+    },
+    "provides": [
+     "quiz-questions"
+    ],
+    "consumes": []
+   },
+   {
+    "key": "answer_key",
+    "title": "Answer key",
+    "goal": "Write output/practice/answer-key.md from the quiz-questions JSON interface at units/root/u-practice/_interfaces/quiz-questions/questions.json. Check each answer against the answers built into output/practice/quiz.html. The key must give an answer for all 10 questions that matches the quiz's built-in answers. Use only regular present-tense verbs.",
+    "acceptance": [
+     {
+      "id": "a1",
+      "description": "output/practice/answer-key.md has exactly 10 answers, one per question id in the JSON interface.",
+      "check": "Count the answers and match the ids to questions.json."
+     },
+     {
+      "id": "a2",
+      "description": "Every answer in answer-key.md matches the built-in answer data in quiz.html.",
+      "check": "Compare each key entry with the answer data in quiz.html."
+     }
+    ],
+    "budget": {
+     "cost_usd": 0.5,
+     "turns": 35,
+     "seconds": 420
+    },
+    "provides": [],
+    "consumes": [
+     "quiz-questions"
+    ]
+   }
+  ]
+ }
+]
