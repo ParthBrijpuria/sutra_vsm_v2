@@ -1,0 +1,3 @@
+# Units do not know their siblings exist
+
+A unit's context contains only its contract, its policy, the inputs provided to it and the outputs expected from it. It never learns which sibling produced an input or will consume an output, and it cannot address another unit. All coordination goes through its parent's S2, and coordination between units under different parents goes through their nearest common ancestor. We chose this over direct links between agents so that units stay focused, can't negotiate behind S3's back, and the recursion stays clean: each meta-system manages only its own children. The cost is more routing through S2 and less shortcutting between agents that could have talked directly.
