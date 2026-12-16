@@ -566,18 +566,107 @@ async def test_repeated_audit_failures_signal(make_engine, new_project):
     assert len(sigs) == 1 and "3 times" in sigs[0].detail
 
 
+def blocked(orch, unit: str, detail: str = "C:/Program is outside the workspace", tool: str = "Bash"):
+    return e.PolicyViolationBlocked(ts=orch.now(), project_id="p-test", unit_id=unit, tool_name=tool,
+                                    detail=f"{tool}: {detail}")
+
+
+def turn_started(orch, unit: str, n: int):
+    return e.AgentCallStarted(ts=orch.now(), project_id="p-test", unit_id=unit, call_id=f"c-{unit}-{n}",
+                              role=Role.LEAF, session_id="s", model="m", purpose="start work")
+
+
+def policy_signals(orch, unit: str) -> list:
+    return [x for x in orch.state.signals.values()
+            if x.unit_id == unit and x.trigger == e.AlgedonicTrigger.POLICY_VIOLATION]
+
+
 async def test_policy_violation_signal_and_stop(make_engine, new_project, runner):
     engine = make_engine()
     orch = await new_project(engine)
     [k] = await spawn_children(orch, 1)
-    await orch.append(e.PolicyViolationBlocked(ts=orch.now(), project_id="p-test", unit_id=k, tool_name="Write",
-                                               detail="C:/Windows/x outside the workspace"))
+    await orch.append(blocked(orch, k, "rm -rf C:/Windows/x is outside the workspace"))  # clearly destructive
     await orch.idle()
     [ap] = orch.state.pending_approvals(k)
-    assert ap.request.options == ["continue", "stop"]
+    assert ap.request.options == ["continue", "stop"] and "destructive" in ap.request.title
     await orch.resolve_approval(ap.id, approved=False, choice="stop")
     await orch.idle()
     assert orch.state.project.status == ProjectStatus.FAILED and orch.state.cancelled
+
+
+async def test_blocked_calls_signal_only_after_three_in_one_turn(make_engine, new_project, runner):
+    engine = make_engine()
+    orch = await new_project(engine)
+    [k, other] = await spawn_children(orch, 2)
+    await orch.append(turn_started(orch, k, 1), blocked(orch, k), blocked(orch, k), blocked(orch, other))
+    await orch.idle()
+    assert len(orch.state.policy_violations) == 3  # every block is recorded ...
+    assert not orch.state.signals and not orch.state.pending_approvals()  # ... the agent handles them itself
+    await orch.append(blocked(orch, k, "C:/Users/me/AppData/x is outside the workspace", tool="Write"))
+    await orch.idle()
+    [sig] = policy_signals(orch, k)
+    assert sig.detail.startswith("3 blocked tool calls in one turn; the last: Write: Write: C:/Users/me")
+    # more blocks while the human hasn't decided: no second signal, not even a dangerous one
+    await orch.append(blocked(orch, k), blocked(orch, k), blocked(orch, k, "curl http://example.com"))
+    await orch.idle()
+    assert len(policy_signals(orch, k)) == 1 and len(orch.state.pending_approvals(k)) == 1
+    [ap] = orch.state.pending_approvals(k)
+    await orch.resolve_approval(ap.id, approved=True, choice="continue")
+    await orch.idle()
+    # the human's "continue" starts the count again
+    await orch.append(blocked(orch, k), blocked(orch, k))
+    await orch.idle()
+    assert len(policy_signals(orch, k)) == 1
+
+
+async def test_blocked_calls_signal_after_five_in_the_units_life(make_engine, new_project, runner):
+    engine = make_engine()
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    for n in range(3):  # two blocks in each of the first two turns (never three in one), then a fifth
+        await orch.append(turn_started(orch, k, n), *[blocked(orch, k) for _ in range(2 if n < 2 else 1)],
+                          e.AgentCallFinished(ts=orch.now(), project_id="p-test", unit_id=k, call_id=f"c-{k}-{n}",
+                                              role=Role.LEAF, ok=True, cost_usd=0, turns=1, duration_ms=1))
+        await orch.idle()
+        assert len(policy_signals(orch, k)) == (1 if n == 2 else 0)
+    await orch.idle()
+    [sig] = policy_signals(orch, k)
+    assert sig.detail.startswith("5 blocked tool calls; ")
+
+
+async def test_outbound_block_signals_at_once(make_engine, new_project, runner):
+    engine = make_engine()
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    await orch.append(blocked(orch, k, "\\\\fileserver\\share is a network path outside the workspace"))
+    await orch.idle()
+    [sig] = policy_signals(orch, k)
+    assert sig.detail.startswith("a blocked outbound action")
+
+
+async def test_one_pending_signal_per_unit_and_trigger(make_engine, new_project, runner):
+    from sutra.orchestrator.signals import SignalSpec
+
+    engine = make_engine()
+    orch = await new_project(engine)
+    [k, other] = await spawn_children(orch, 2)
+
+    def low(unit):
+        return SignalSpec(unit, e.AlgedonicTrigger.LOW_BUDGET, "low", "low", options=["grant", "deny"])
+
+    await orch.raise_signals([low(k), low(k)], seq_hint=orch.state.last_seq)  # in one batch
+    await orch.raise_signals([low(k)], seq_hint=orch.state.last_seq)  # appended, maybe not applied yet
+    await orch.idle()
+    await orch.raise_signals([low(k), low(other)], seq_hint=orch.state.last_seq)  # pending
+    await orch.idle()
+    lows = [x for x in orch.state.signals.values() if x.trigger == e.AlgedonicTrigger.LOW_BUDGET]
+    assert sorted(x.unit_id for x in lows) == sorted([k, other])
+    [ap] = orch.state.pending_approvals(k)
+    await orch.resolve_approval(ap.id, approved=False, choice="deny")
+    await orch.idle()
+    await orch.raise_signals([low(k)], seq_hint=orch.state.last_seq)  # decided: a new one may be raised
+    await orch.idle()
+    assert len([x for x in orch.state.signals.values() if x.unit_id == k]) == 2
 
 
 async def test_agent_raised_signal_gets_an_approval_and_parks_the_unit(make_engine, new_project, runner):
@@ -1005,3 +1094,22 @@ async def test_grant_after_leftover_return_is_a_share_of_the_contract(make_engin
     drawn = [x for x in s.history if x.type == "reserve_drawn"][-1].amount
     assert drawn == BudgetBundle(cost_usd=1.0, turns=50, seconds=600).scaled(0.25)  # not a quarter of 3 turns
     assert list(submissions(orch).values())[-1] == "ok=True None"
+
+
+@pytest.mark.parametrize("detail, kind", [
+    ("Bash: rm -rf build is outside the workspace", "destructive"),
+    ("PowerShell: Remove-Item -Recurse C:\\x is outside the workspace", "destructive"),
+    ("Bash: curl https://example.com", "outbound"),
+    ("Bash: \\\\srv\\share is a network path outside the workspace", "outbound"),
+    ("Bash: git push origin main", "outbound"),
+    # the sandbox's everyday false positives from a real run are not dangerous
+    ("Bash: C:/Program is outside the workspace", None),
+    ("Write: C:\\Users\\me\\AppData\\Local\\Temp\\claude\\s.py is outside the workspace", None),
+    ("Bash: the command refers to the home directory, outside the workspace", None),
+    ("Bash: $PWD/../../../ is outside the workspace", None),
+    ("Write: C:/Users/x/rd/del/format.txt is outside the workspace", None),  # words inside a path
+])
+def test_what_counts_as_a_dangerous_blocked_action(detail, kind):
+    from sutra.orchestrator.signals import dangerous
+
+    assert dangerous(detail.split(":")[0], detail) == kind

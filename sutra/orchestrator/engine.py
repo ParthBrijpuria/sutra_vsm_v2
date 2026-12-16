@@ -261,6 +261,7 @@ class ProjectOrchestrator:
         self._side_tasks: set[asyncio.Task] = set()
         self._workspace: WorkspaceManager | None = None
         self._paired_signals: set[str] = set()  # signals appended together with their approval
+        self._last_signal: dict[tuple[str | None, e.AlgedonicTrigger], str] = {}  # (unit, trigger) -> signal id
         self._top_ups: dict[str, BudgetBundle] = {}  # follow_up_id -> change-request budget (see Q-E5)
         self.errors: list[str] = []
 
@@ -687,13 +688,21 @@ class ProjectOrchestrator:
         return e.ProjectStatusChanged(ts=self.now(), project_id=self.project_id, status=status, reason=reason)
 
     # ------------------------------------------------------------ signals
-    def _signal_events(self, specs: list[signals.SignalSpec], *, seq_hint: int) -> list[e.EventBase]:
+    def _signal_open(self, unit_id: str | None, trigger: e.AlgedonicTrigger) -> bool:
+        """One signal per (unit, trigger) at a time: one is pending, or appended and not applied yet."""
+        if self.state.signal_pending(unit_id, trigger):
+            return True
+        sid = self._last_signal.get((unit_id, trigger))
+        return sid is not None and signal_approval_id(sid) not in self.state.approvals
+
+    def _signal_events(self, specs: list[signals.SignalSpec], *, seq_hint: int, suffix: str = "") -> list[e.EventBase]:
         out: list[e.EventBase] = []
         for i, sp in enumerate(specs):
-            sid = f"sig-{seq_hint}-{i}"
-            if sid in self.state.signals:
+            sid = f"sig-{seq_hint}-{i}{suffix}"
+            if sid in self.state.signals or self._signal_open(sp.unit_id, sp.trigger):
                 continue
             self._paired_signals.add(sid)
+            self._last_signal[(sp.unit_id, sp.trigger)] = sid
             out.append(e.AlgedonicSignalRaised(ts=self.now(), project_id=self.project_id, unit_id=sp.unit_id,
                                                signal_id=sid, trigger=sp.trigger, detail=sp.detail))
             out.append(self._signal_approval(sid, sp.unit_id, sp.trigger, sp.detail, sp.title, sp.options))
@@ -707,17 +716,9 @@ class ProjectOrchestrator:
 
     async def raise_signals(self, specs: list[signals.SignalSpec], *, seq_hint: int) -> None:
         # Signals raised outside the consumer get a unique suffix so ids never collide.
-        suffix = uuid.uuid4().hex[:6]
-        events = self._signal_events(specs, seq_hint=seq_hint)
-        renamed: list[e.EventBase] = []
-        for ev in events:
-            if isinstance(ev, e.AlgedonicSignalRaised):
-                ev = ev.model_copy(update={"signal_id": f"{ev.signal_id}-{suffix}"})
-                self._paired_signals.add(ev.signal_id)
-            elif isinstance(ev, e.ApprovalRequested):
-                ev = ev.model_copy(update={"approval_id": f"{ev.approval_id}-{suffix}"})
-            renamed.append(ev)
-        await self.append(*renamed)
+        events = self._signal_events(specs, seq_hint=seq_hint, suffix=f"-{uuid.uuid4().hex[:6]}")
+        if events:
+            await self.append(*events)
 
     def _side(self, coro: Any) -> None:
         task = asyncio.create_task(coro)

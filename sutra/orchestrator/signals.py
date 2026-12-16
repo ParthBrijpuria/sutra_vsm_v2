@@ -8,18 +8,35 @@ subtree's) waits until the human decides. S3-S4 deadlock is detected by the VSM 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from sutra.core import events as e
 from sutra.core.domain import BudgetBundle
 from sutra.core.settings import Settings
 from sutra.orchestrator import ledger
-from sutra.store.projection import ProjectState
+from sutra.store.projection import ProjectState, signal_approval_id
 
 GRANT = "grant"
 DENY = "deny"
 CONTINUE = "continue"
 STOP = "stop"
+
+# A blocked tool call is first fed back to the agent as the tool's error; most are honest mistakes or
+# sandbox false positives the agent works around. The human is asked only when a unit keeps hitting the
+# sandbox (counted since the human last decided on one of its policy signals), or when the blocked
+# action was clearly dangerous (outbound or destructive).
+POLICY_BLOCKS_PER_TURN = 3
+POLICY_BLOCKS_PER_UNIT = 5
+_WORD = r"(?<![\w/\\.:-])(?:{})(?![\w/\\.-])"  # a command word, not part of a path or a longer name
+_OUTBOUND = re.compile(
+    r"network path|\b(?:https?|ftp|ssh)://|\bgit\s+push\b|\b(?:npm|pip|twine|cargo)\s+publish\b|"
+    + _WORD.format("curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|scp|sftp|ssh|rsync|ftp|netcat|nc|telnet|"
+                   "Send-MailMessage|sendmail"), re.IGNORECASE)
+_DESTRUCTIVE = re.compile(
+    r"\breg\s+delete\b|\bgit\s+(?:reset\s+--hard|clean\s+-\w*f)|\bdd\s+if=|(?:^|\s)-rf?\b|"
+    + _WORD.format("rm|rmdir|rd|del|erase|shred|mkfs|format|diskpart|Remove-Item|Clear-Content|Clear-Disk|"
+                   "Format-Volume"), re.IGNORECASE)
 
 
 @dataclass
@@ -48,6 +65,52 @@ def low_budget(state: ProjectState, unit_id: str, settings: Settings, reason: st
                       options=[GRANT, DENY] if can_grant else [CONTINUE, STOP])
 
 
+def dangerous(tool_name: str, detail: str) -> str | None:
+    """"outbound" or "destructive" when a blocked action clearly was, else None."""
+    text = f"{tool_name} {detail}"
+    if _OUTBOUND.search(text):
+        return "outbound"
+    if _DESTRUCTIVE.search(text):
+        return "destructive"
+    return None
+
+
+def policy_violation(state: ProjectState, ev: e.PolicyViolationBlocked) -> SignalSpec | None:
+    """A signal for a blocked tool call (state has `ev` applied), or None while the agent handles it itself.
+
+    Raised when the action was clearly dangerous (outbound or destructive), or when the unit has had
+    POLICY_BLOCKS_PER_TURN blocks within its current turn or POLICY_BLOCKS_PER_UNIT in all, counted since
+    the human's last decision on one of its policy signals (so "continue" starts the count again).
+    Never while one of the unit's policy signals is still pending.
+    """
+    uid = ev.unit_id
+    if state.signal_pending(uid, e.AlgedonicTrigger.POLICY_VIOLATION):
+        return None
+    since = 0  # blocks count from the human's last decision on one of the unit's policy signals
+    for sid, sig in state.signals.items():
+        if sig.unit_id == uid and sig.trigger == e.AlgedonicTrigger.POLICY_VIOLATION:
+            ap = state.approvals.get(signal_approval_id(sid))
+            since = max(since, ap.resolution.seq if ap is not None and ap.resolution is not None else sig.seq)
+    # count up to this block: the state may already hold later events
+    blocks = [v for v in state.policy_violations if v.unit_id == uid and since < v.seq <= ev.seq]
+    turn_start = min((c.seq for c in state.calls_in_flight.values() if c.unit_id == uid and c.seq < ev.seq),
+                     default=None)
+    in_turn = [v for v in blocks if turn_start is not None and v.seq > turn_start] or blocks[-1:]
+    title = state.units[uid].title if uid in state.units else "A unit"
+    kind = dangerous(ev.tool_name, ev.detail)
+    if kind is not None:
+        why = f"a blocked {kind} action"
+    elif len(in_turn) >= POLICY_BLOCKS_PER_TURN:
+        why = f"{len(in_turn)} blocked tool calls in one turn"
+    elif len(blocks) >= POLICY_BLOCKS_PER_UNIT:
+        why = f"{len(blocks)} blocked tool calls"
+    else:
+        return None
+    return SignalSpec(uid, e.AlgedonicTrigger.POLICY_VIOLATION, f"{why}; the last: {ev.tool_name}: {ev.detail}",
+                      f"{title} keeps acting outside the policy" if kind is None
+                      else f"{title} tried a {kind} action outside the policy")
+
+
 def detect(state: ProjectState, ev: e.EventBase, settings: Settings) -> list[SignalSpec]:
     """Signals caused by `ev`, given the state with `ev` already applied."""
     out: list[SignalSpec] = []
@@ -56,9 +119,8 @@ def detect(state: ProjectState, ev: e.EventBase, settings: Settings) -> list[Sig
             if (s := low_budget(state, uid, settings)) is not None:
                 out.append(s)
         case e.PolicyViolationBlocked(unit_id=uid, tool_name=tool, detail=detail):
-            title = state.units[uid].title if uid in state.units else "A unit"
-            out.append(SignalSpec(uid, e.AlgedonicTrigger.POLICY_VIOLATION, f"{tool}: {detail}",
-                                  f"{title} tried to act outside the policy"))
+            if (s := policy_violation(state, ev)) is not None:
+                out.append(s)
         case e.AuditCompleted(result=result) if not result.passed:
             n = state.audit_failures_in_row.get(result.unit_id, 0)
             if n == settings.thresholds.repeated_audit_failures and result.unit_id in state.units:

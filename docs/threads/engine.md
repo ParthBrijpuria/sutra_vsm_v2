@@ -270,6 +270,25 @@ startup check for the Claude CLI.
   gate tests check the published `<workspace>/output/` copy. VSM was told in vsm.md that its transitional
   fallback can go.
 
+- **Fewer signals (from the real s2-webapp run: 13 policy and 4 low-budget approvals):**
+  - **Blocked tool calls:** every `PolicyViolationBlocked` is still recorded, and the block still reaches the
+    agent as the tool's error. A `policy_violation` signal is raised only when (`signals.policy_violation`):
+    - the unit has had 3 blocks within its current turn (the unit's oldest call in flight), or 5 in all; both
+      are counted from the human's last decision on one of its policy signals, so "continue" restarts the
+      count; or
+    - the blocked action is clearly dangerous: `signals.dangerous` finds an outbound action (network path,
+      URL, curl/wget/Invoke-WebRequest/ssh/scp, git push, publish) or a destructive one (rm/del/rmdir/
+      Remove-Item/format, `-rf`, reg delete, git reset --hard). It matches command words, not path segments.
+      None of the 13 blocks from the real run counts as dangerous.
+  - **One pending signal per (unit, trigger)**, for every trigger the engine raises, low_budget included
+    (`_signal_events`). That covers signals already appended but not yet applied, and duplicates in one batch.
+    Agent- or driver-raised `AlgedonicSignalRaised` events still get their approval.
+  - Tests: three blocks in one turn, five over a unit's life, outbound at once, nothing while one is
+    pending, the count restarting after "continue", one pending low_budget per unit, and the classifier.
+  - **The run's 4 low-budget signals were not concurrent:** each was granted before the next was raised. A
+    grant of 25% of the contract's budget was spent within a minute, and the unit went low again. De-dup
+    alone doesn't stop that (see Questions).
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =
@@ -369,6 +388,13 @@ that function. Drivers may define `target_unit(event, state)` (see Notes).
 "activities and complexity drivers", but the driver now sends "activities", so a bare `sutra --fake` stops at
 intake with `NoScriptedStep`. Please update it, or make VSM's gate script the default (for example, copy
 `tests/orchestrator/test_gate_e2e.py`'s `FULL` script there as JSON). The `--fake` default name is easy to change.
+
+### Q-E11: repeated low-budget asks after small grants
+In the real s2-webapp run, the frontend was granted 25% of its contract budget 3 times in about 90 s, and
+was asked a fourth time. Each grant was spent within a minute (the unit was in rework). Options: grant a larger
+share when the unit was already granted once (e.g. 50%); or, for the second and later asks within one turn,
+show the human the unit's spend rate and its rework count, so they can stop instead. I haven't changed it:
+the grant size is a policy decision.
 
 ### Q-E10: carry the judged proposal in `SplitDecided`
 VSM normalises a split proposal before judging it, but `SplitDecided` doesn't carry it, so the engine applies the

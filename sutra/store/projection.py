@@ -292,6 +292,15 @@ class ProjectState:
         return [a for a in self.approvals.values()
                 if a.pending and a.request.kind == e.ApprovalKind.SIGNAL and a.request.unit_id in chain]
 
+    def signal_pending(self, unit_id: str | None, trigger: e.AlgedonicTrigger) -> bool:
+        """A signal with this trigger on this unit still waits for the human's decision."""
+        for sid, sig in self.signals.items():
+            if sig.unit_id == unit_id and sig.trigger == trigger:
+                ap = self.approvals.get(signal_approval_id(sid))
+                if ap is not None and ap.pending:
+                    return True
+        return False
+
     def queued_change_requests(self) -> list[ChangeRequestView]:
         q = [c for c in self.change_requests.values() if c.status == ChangeRequestStatus.QUEUED]
         return sorted(q, key=lambda c: c.position)
