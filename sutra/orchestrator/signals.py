@@ -63,13 +63,35 @@ def low_budget(state: ProjectState, unit_id: str, settings: Settings, reason: st
     detail = reason or _low_text(unit.title, low)
     if can_grant:
         detail += f". Grant more from {state.units[unit.parent_id].title}'s reserve?"
-    options = [GRANT, DENY] if can_grant else [CONTINUE, STOP]
+        options = [GRANT, DENY]
+    elif unit.parent_id is None and (low is None or low.dimension != "cost") and (
+            low is not None or "turns" in reason.lower() or "deadline" in reason.lower()):
+        # the root, out of turns or time but not money (Q-E12): the human may give it more of both
+        grant = root_top_up(state)
+        detail += (f". Money is left: grant {grant.turns} more turns and {grant.seconds // 60} more minutes "
+                   "(cost stays as set)?")
+        options = [GRANT, CONTINUE, STOP]
+    else:
+        options = [CONTINUE, STOP]
     if (context := repeat_context(state, unit_id)) is not None:
         # a unit burning through grants (often in rework) is what the human should see: stop comes first
         detail += f" {context}"
         options = [STOP, *(o for o in options if o != STOP)]
     return SignalSpec(unit_id=unit_id, trigger=e.AlgedonicTrigger.LOW_BUDGET, detail=detail,
                       title=f"{unit.title} is low on budget", options=options)
+
+
+ROOT_TOP_UP_SHARE = 0.25  # a root grant adds this share of the root's first allocation's turns and seconds
+ROOT_TOP_UP_REASON = "root low on turns or time: granted"
+
+
+def root_top_up(state: ProjectState) -> BudgetBundle:
+    """What a granted root low-budget signal adds: turns and seconds only, never cost (Q-E12)."""
+    first = next((x.amount for x in state.history if isinstance(x, e.BudgetAllocated)
+                  and x.unit_id == state.project.root_unit_id and x.from_unit_id is None), None)
+    base = first or state.budgets[state.project.root_unit_id].allocated
+    return BudgetBundle(cost_usd=0.0, turns=max(1, int(base.turns * ROOT_TOP_UP_SHARE)),
+                        seconds=int(base.seconds * ROOT_TOP_UP_SHARE))
 
 
 def _low_text(title: str, low: ledger.Low | None) -> str:
@@ -98,7 +120,8 @@ def repeat_context(state: ProjectState, unit_id: str) -> str | None:
         return None
     now = state.history[-1].ts
     grants = [x for x in state.history
-              if isinstance(x, e.ReserveDrawn) and x.unit_id == unit_id and x.reason == GRANT_REASON]
+              if (isinstance(x, e.ReserveDrawn) and x.reason == GRANT_REASON
+                  or isinstance(x, e.BudgetToppedUp) and x.reason == ROOT_TOP_UP_REASON) and x.unit_id == unit_id]
     if not grants or now - grants[-1].ts > REPEAT_WINDOW:
         return None
     last = grants[-1]

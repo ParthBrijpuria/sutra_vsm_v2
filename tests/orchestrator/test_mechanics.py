@@ -1333,3 +1333,33 @@ async def test_a_grant_leaves_the_parent_half_its_reserve_and_the_parent_is_chec
     # the grant left the root itself low (its pool counts the reserve it gave away): it is asked at once
     [root_ask] = s.pending_approvals("u-root")
     assert root_ask.request.detail.startswith("Root has"), root_ask.request.detail
+
+
+async def test_root_low_on_turns_but_not_money_can_be_granted_turns_and_time(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    s = orch.state
+    runner.script("u-root", Role.LEAF, ok(cost=0.01, turns=560))  # 40 of 600 turns left, $9.99 of $10
+    await poke(orch, "u-root")
+    await orch.idle()
+    [ap] = s.pending_approvals("u-root")
+    assert ap.request.options == ["grant", "continue", "stop"]
+    assert "grant 150 more turns and 30 more minutes (cost stays as set)" in ap.request.detail, ap.request.detail
+    before = s.budgets["u-root"].allocated
+    await orch.resolve_approval(ap.id, approved=True, choice="grant")
+    await orch.idle()
+    [top] = [x for x in s.history if x.type == "budget_topped_up"]
+    assert top.change_request_id is None and top.reason
+    after = s.budgets["u-root"].allocated
+    assert (after.turns - before.turns, after.seconds - before.seconds) == (150, 1800)
+    assert after.cost_usd == before.cost_usd  # never money
+
+
+async def test_root_low_on_money_still_only_continues_or_stops(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    runner.script("u-root", Role.LEAF, ok(cost=9.5, turns=5))
+    await poke(orch, "u-root")
+    await orch.idle()
+    [ap] = orch.state.pending_approvals("u-root")
+    assert ap.request.options == ["continue", "stop"]
