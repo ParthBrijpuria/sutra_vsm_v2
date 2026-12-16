@@ -191,6 +191,21 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - The role panel takes its calls from one function, so routes can feed it later.
 - **Tests:** stage c adds 12 mock e2e: contract, submission, audit fail, rework, audit pass, split asked, split approved, alarm, approval, a Coordinator conflict inside Practice, no pulses for a jump plus no dot under reduced motion, and the hover card. Stage b adds 4 mock e2e (drill and crumbs, mini-map click, scrub-back fallback, 50 units on the mini-map). Planned: vitest for layout, role state and the pulse map; mock e2e per interaction (contract, submission, audit pass and fail, rework, split, alarm, approval), drill-in, mini-map and the 50-unit organisation. Checked in light, dark and at phone width.
 
+**Intake redesign (docs/intake-redesign.md), UI items 1–3.** Done (build check only, per the user). Runtime owns item 4 (the dropdown pattern elsewhere).
+- 6395020, intake cards:
+  - Each question is a card with option chips; the default is pre-selected and marked. "Other…", and an ⓘ for why we ask.
+  - "Skip, use defaults" sends `""` for each answer. A collapsed "Anything else?" box sends `notes`.
+  - Once answered, it shows as a question → answer list.
+  - Questions without `options` fall back to a free-text box.
+- 55d4618, one-screen approval (`components/intake/approval.tsx`):
+  - What we'll build (identity `summary`, falling back to the first sentence).
+  - The structure editor: do it itself / split, add, remove, rename, one-line goals. Approving sends `structure` only if it was edited.
+  - Warnings beside the structure with quick fixes. Read loosely from `design_proposed.warnings` (strings or `{message, fixes:[{label, kind?, units?, budget?}]}`), plus local checks.
+  - The budget, which a quick fix can raise. It is sent as `budget` on the decision.
+  - "Done when": up to 6 criterion titles, each opening the description and "How it's checked" in normal text.
+  - "Show full contract" opens the rest. The footer is fixed below the scroll area.
+- Open questions for VSM/Engine: the warnings' exact shape and whether `DesignDecisionRequest` takes `budget`. The UI only sends `budget` when a budget fix was clicked.
+
 ## Waiting on others (not blocking)
 
 Nothing.
