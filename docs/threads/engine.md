@@ -110,10 +110,35 @@ startup check for the Claude CLI.
     (`shutil.which` + `claude --version`) and a login, refuses to start otherwise, wires `ClaudeCodeRunner(engine.hub)`,
     `GitWorkspaceManager`, deliverable hosting/runner and the VSM drivers, then opens the browser.
 
+- **Phase 1 gate requests** (`uv run pytest tests/store tests/orchestrator tests/api`: 84 passed, 2 xfailed).
+  - VSM Q8: `target_unit` may return `str | list[str] | None`; one job per listed unit (deduped, unknown units
+    skipped). Test: `test_target_unit_may_wake_several_units`.
+  - `ConflictResolved.replaces`: the projection drops those decision ids from every board, so `UnitView.board` and
+    `own_board` no longer show superseded decisions. Test: `test_superseded_board_decisions_leave_the_views`.
+  - **Gate e2e done** (`tests/orchestrator/test_gate_e2e.py`): the real `Engine` + `sutra.vsm.drivers.default_drivers()`
+    + Runtime's `FakeRunner`, with tool calls going through `SutraToolHandlers(engine.hub)` and the real
+    `publish_interface` check. Passing: intake questions → answers → identity → S4 activities → S3 first structure
+    → design approval (snapshot "intake approved") → split into `u-backend`/`u-frontend` with interface `i-api`
+    (keys rewritten) → parent S5 writes both child identities (narrowing) → S2 blocks the frontend → backend
+    publishes the interface (valid) → frontend unblocked → both leaves `submit_deliverable`. The test also checks
+    that sessions start fresh once and resume afterwards, and that every call is metered to its unit. The script is
+    used up exactly.
+  - xfail until VSM milestone 3 lands (each test carries its full script; S3*/S3 turns are matched by role and unit
+    only, since their purposes aren't fixed yet):
+    - `test_gate_audits_integration_ready`: S3* unit audits, parent S3 integration, root audit,
+      Working → Delivered → Accepted → Final, Ready, "final" snapshot. Today the project stays Running after the
+      two submissions, because nothing reacts to `deliverable_submitted`.
+    - `test_gate_rework_path`: failed audit → `ReworkRouted` → leaf "rework" turn → resubmit → re-audit → Ready.
+  - Missing VSM milestone 3 pieces the gate needs: the S3* audit driver (unit, parent and root levels, `AuditResult`),
+    parent S3 integration (`integrate`), the unit state machine events (Delivered/Accepted/Final), rework routing
+    (`route_rework` → `ReworkRouted`), and (not in the gate) follow-up/change routing, failure analysis and the run
+    report. When they land, VSM may need to adjust the audit step shapes in `AUDITS_AND_INTEGRATION`.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
-  A driver may define `target_unit(event, state) -> unit_id | None` (state = `sutra.store.ProjectState`) to pick
-  another unit, e.g. the parent for `split_proposed` or `unit_state_changed`; `None` skips the event.
+  A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =
+  `sutra.store.ProjectState`) to pick another unit, e.g. the parent for `split_proposed`, or every recipient of a
+  routed `S2MessagePosted` (one job each); `None` skips the event. `LeafDriver` can now return `delivered_to`.
 - **VSM, what the engine does so drivers don't:** applies approved splits/counters and the approved design (don't emit
   `UnitCreated`/`BudgetAllocated` for them), routes `ChangeRouted(new_child)` into a new unit, opens approvals for
   signals and the design, sets Running/Ready, runs the change-request queue, draws reserves for rework and grants.
@@ -125,8 +150,7 @@ startup check for the Claude CLI.
 - A second `BudgetAllocated` to the same unit adds to its allocation and its reserve.
 
 ## In progress
-- All three milestones done. Next: wire VSM's real drivers once `default_drivers()` exists, and a FakeRunner-script
-  end-to-end run through the real engine for the Phase 1 gate.
+- Nothing. Gate e2e done; the two xfail gate tests wait on VSM milestone 3.
 
 ## Blocked on
 - Nothing.
@@ -197,7 +221,7 @@ preset. Proposal: add `budget: BudgetBundle | None = None` to `FollowUpReceived`
 no stream message). Proposal: a `GET /api/runs/{run_id}` WebSocket (or SSE) streaming `{line}` frames and a final
 `{exit_code}`. Runtime's `RunHandle.lines()` already provides the lines.
 
-### Q-E7: VSM's driver list
+### Q-E7 (resolved: VSM's `default_drivers()` exists and is used by the CLI and the gate test): VSM's driver list
 `sutra.cli` loads `sutra.vsm.drivers.default_drivers()` (falls back to none, with a warning). Please ask VSM to expose
 that function. Drivers may define `target_unit(event, state)` (see Notes).
 
