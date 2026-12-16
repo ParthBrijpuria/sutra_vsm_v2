@@ -54,6 +54,8 @@ sutra_vsm_2/
 6. **Tests come with the code.** `uv run pytest tests/<area>` (or `npm test` in `ui/`) must pass before every commit.
 7. **Use the glossary words** in code names, UI text and logs (unit, leaf unit, contract, budget bundle, change request…).
 8. **Nothing from FUTURE_FEATURES.md.** If something seems necessary, raise it instead.
+9. **Saving Claude usage:** purely mechanical work may go to the Antigravity CLI (`agy`) under the rules in [docs/agy.md](docs/agy.md). **All logical work is done by Opus** (the user's rule), and every line agy writes is reviewed and committed by the thread itself.
+10. **Never `git stash`, `git reset` or `git checkout -- .`** in this shared folder: it would take other threads' uncommitted work with it.
 
 ---
 
