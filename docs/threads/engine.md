@@ -308,6 +308,15 @@ startup check for the Claude CLI.
   - Tests: one-off sessions (fresh ids, never resumed, the unit pays, its own session untouched), a retry starting
     another one-off session, no wait on a busy role lock, review counts.
 
+- **Process kills (orchestrator's question, 15:35 UTC incident):** Engine never kills processes by name or by
+  a broad filter. No taskkill /IM, Stop-Process -Name, or sweep by command line, in code, tests or my shell
+  commands (checked: the code and this session's transcript).
+  - The only kill in Engine's files is `tests/e2e/live.py` `SutraServer.kill()`: `taskkill /F /T /PID <pid>` of
+    the `sutra` subprocess that test started (its own tree). It is skipped once that process has exited, and the
+    Popen handle keeps the PID from being reused while it is held.
+  - Deliverable runs and CLI turns go through Runtime's `kill_process_tree` (also by PID).
+  - Rule from now on: kill only process trees I started, by PID.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =
