@@ -17,7 +17,7 @@ REST (all JSON, prefix /api):
   POST   /api/projects/{id}/rollback         {"to_commit": str}
   POST   /api/projects/{id}/deliverables/{index}/open   -> {"url": str | None}
   POST   /api/projects/{id}/deliverables/{index}/reveal (show in folder)
-  POST   /api/projects/{id}/deliverables/{index}/run    -> {"run_id": str}
+  POST   /api/projects/{id}/deliverables/{index}/run    -> {"run_id": str, "kind": "run"|"serve", "url": str | None}
   POST   /api/projects/{id}/deliverables/runs/{run_id}/stop
   GET    /api/projects/{id}/deliverables/runs/{run_id}/log -> {"text": str}
   GET    /api/projects/{id}/units/{uid}/transcript      -> {"lines": list[dict]}
