@@ -199,9 +199,16 @@ export const RoleNode = memo(function RoleNode({ data }: NodeProps<RoleNodeT>) {
           <div className="flex min-w-0 pl-4">
             <RoleLine v={v} purpose={info.purpose} />
           </div>
-          {step && (
-            <div className="truncate pl-4 font-mono text-[10.5px] text-faint" data-testid="role-step">
-              {step.summary}
+          {step && v.status === 'working' && (
+            <div
+              className={cn('flex min-w-0 items-baseline gap-1.5 pl-4 font-mono text-[10.5px] text-muted-foreground', step.ok === false && 'text-[var(--state-failed)]')}
+              data-testid="role-step"
+              data-kind={step.kind}
+              title={step.summary}
+            >
+              <span className="text-faint" aria-hidden>{step.kind === 'text' ? '“' : step.kind === 'result' ? (step.ok === false ? '✗' : '↳') : '›'}</span>
+              <span className="min-w-0 truncate">{step.summary}</span>
+              <span className="tabular ml-auto shrink-0 text-faint">{elapsed(now - Date.parse(step.ts))}</span>
             </div>
           )}
         </div>

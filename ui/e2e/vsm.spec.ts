@@ -289,3 +289,31 @@ test('hovering a line shows its recent messages in full', async ({ page }) => {
   await page.mouse.move(5, 5)
   await expect(card).toBeHidden()
 })
+
+// ---------------------------------------------------------------- the live step line (d)
+
+test('the step line shows the newest streamed step at the replay position', async ({ page }) => {
+  await finished(page, 'p-vsm', '/at/u-notes')
+  const ids = await (await w(page)).evaluate((s) => {
+    const all = s.projects['p-vsm'].replayer.all
+    const start = all.find((e) => e.type === 'agent_call_started' && e.unit_id === 'u-notes' && e.role === 'leaf')!
+    const resolved = all.find((e) => e.type === 'approval_resolved' && e.approval_id === 'ap-fetch')!
+    const base = { project_id: 'p-vsm', unit_id: 'u-notes', role: 'leaf', call_id: start.call_id as string }
+    const store = s as unknown as { steps: Record<string, unknown[]>; emit(): void }
+    store.steps[base.call_id] = [
+      { ...base, ts: start.ts, kind: 'text', summary: 'Reading the syllabus first', index: 0 },
+      { ...base, ts: resolved.ts, kind: 'tool', tool: 'WebFetch', summary: 'WebFetch https://www.aqa.org.uk/', index: 1 },
+    ]
+    store.emit()
+    return { start: all.indexOf(start) + 1, resolved: all.indexOf(resolved) + 1 }
+  })
+  await (await w(page)).evaluate((s, n) => s.setCursor('p-vsm', n), ids.start)
+  const line = page.getByTestId('role-leaf').getByTestId('role-step')
+  await expect(line).toContainText('Reading the syllabus first')
+  await expect(line).toHaveAttribute('data-kind', 'text')
+  await (await w(page)).evaluate((s, n) => s.setCursor('p-vsm', n), ids.resolved)
+  await expect(line).toContainText('WebFetch https://www.aqa.org.uk/')
+  // Once the call finishes, the line goes.
+  await (await w(page)).evaluate((s) => s.setCursor('p-vsm', null))
+  await expect(page.getByTestId('role-leaf').getByTestId('role-step')).toHaveCount(0)
+})

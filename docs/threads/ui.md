@@ -177,6 +177,9 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - Motion only on change, skipped while scrubbing fast. A change means 1–12 new events, either live or as a replay step at least 250 ms after the last animated one. Jumps, going backwards and drilling animate nothing. Under prefers-reduced-motion the label appears without the moving dot.
   - `vsm/pulses.tsx`: a layer above the nodes where a dot and a short streak run along the edge. The label sits at the middle of the line for 2.2 s, one per edge, and the target node flashes on arrival.
   - `vsm/edge-card.tsx`: each edge has a 14px invisible hover target, and the card shows the edge's last 6 messages in full with times (`edgeHistory`).
+- **d. The live step line** (UI part; the role panel is Runtime's). **Done.**
+  - A working role node shows its call's newest step: a mark for the kind (› tool, ↳ result, ✗ failed result, “ narration), the summary, and its age. `vsm/steps.ts` merges steps streamed into the store (`agent_step`) with the call's stored steps. Those are fetched once per call through `source.callSteps` when the source has it, keyed by project and call. The line picks the newest step at or before the event clock, so replay shows what live showed then.
+  - `playwright.config.ts` reads `E2E_PORT` (default 5287), so several checkouts can run the mock e2e at once.
 - **Seams for d–e:**
   - `StreamHandlers.onAgentStep` and the live `agent_step` frame go into a per-call step store; role nodes show the latest step if one exists.
   - The role panel takes its calls from one function, so routes can feed it later.

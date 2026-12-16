@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const PORT = 5287
+// E2E_PORT lets several checkouts run the mock e2e at once.
+const PORT = Number(process.env.E2E_PORT ?? 5287)
 
 /**
  * Smoke test on the recorded fixtures. It runs against a production build served by `vite preview`

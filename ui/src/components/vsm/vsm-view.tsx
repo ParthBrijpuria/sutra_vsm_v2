@@ -16,7 +16,6 @@ import { Maximize, Minus, Plus } from 'lucide-react'
 import type { Role } from '@/contracts/types'
 import type { SutraEvent } from '@/model/events'
 import type { SutraState } from '@/model/state'
-import { useStore } from '@/store/store'
 import { cn } from '@/lib/utils'
 import { VsmContext, type VsmContextValue } from './context'
 import { diagramPulses } from '@/model/vsm'
@@ -25,6 +24,7 @@ import { EdgeCard, type EdgeHover } from './edge-card'
 import { layoutDiagram, type Diagram, type DiagramEdge } from './layout'
 import { nodeTypes as roleNodeTypes } from './nodes'
 import { PulsesNode } from './pulses'
+import { useStepLine } from './steps'
 
 export interface VsmViewProps {
   state: SutraState
@@ -120,7 +120,6 @@ const FAST_SCRUB_MS = 250
 function View({ state, events, at, selectedRole = null, onRole = noop, onChild = noop, onYou = noop, highlight, live = false, receivedAt = null, preview = false, children, className }: VsmViewProps) {
   const bus = useMemo(() => new EffectBus(), [])
   const container = useRef<HTMLDivElement>(null)
-  const steps = useStore((s) => s.steps)
 
   // ---------------------------------------------------------------- layout
   const shapeKey = `${at}|${state.units[at]?.children.join(',') ?? ''}|${Object.keys(state.interfaces).length}`
@@ -169,6 +168,7 @@ function View({ state, events, at, selectedRole = null, onRole = noop, onChild =
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const now = useMemo(() => lastTs + (live && receivedAt ? Math.max(0, Date.now() - receivedAt) : 0), [lastTs, live, receivedAt, tick])
 
+  const lastStep = useStepLine(state, at, now)
   const highlightSet = useMemo(() => new Set(highlight ?? []), [highlight])
   const ctx: VsmContextValue = {
     state,
@@ -178,7 +178,7 @@ function View({ state, events, at, selectedRole = null, onRole = noop, onChild =
     preview,
     selectedRole,
     highlight: highlightSet,
-    lastStep: (id) => steps[id]?.at(-1) ?? null,
+    lastStep,
     onRole,
     onChild,
     onYou,
