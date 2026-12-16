@@ -140,6 +140,7 @@ def create_children(view: UnitView, kids: list[tuple[str, d.ProposedChild]]) -> 
                       reserve=BudgetBundle.zero()))  # the guard sets the real reserve
         out.append(ev(e.ContractSigned, view, uid, contract=d.Contract(
             id=f"k-{uid}", unit_id=uid, goal=pc.goal, acceptance=pc.acceptance, budget=pc.budget)))
+        out.append(ev(e.ChildIdentityWritten, view, uid, policy=child_policy(), written_by=parent.id))
     return out
 
 
@@ -172,7 +173,9 @@ def mini_vsm(children: tuple[str, ...] = ("A", "B")) -> list[FnDriver]:
                                     provider=kids[0].key, consumers=[kids[1].key])
             structure = d.SplitProposal(unit_id=view.unit.id, reason="two skills",
                                         driver=d.ComplexityDriver.TECHNOLOGY, children=kids, interfaces=[iface])
-            return [ev(e.DesignProposed, view, analysis=analysis, structure=structure)]
+            contract = d.Contract(id="k-root", unit_id=view.unit.id, goal=view.project.goal, acceptance=crit(),
+                                  budget=view.budget.allocated)
+            return [ev(e.DesignProposed, view, analysis=analysis, contract=contract, structure=structure)]
         if event.type == "change_request_started":
             target = view.children[0].id
             text = next(x.text for x in view.history
@@ -231,6 +234,14 @@ def mini_vsm(children: tuple[str, ...] = ("A", "B")) -> list[FnDriver]:
             return [ev(e.QuestionAnswered, view, None, follow_up_id=event.follow_up_id, answer="Because.")]
         return []
 
+    async def s5_child_identity(event, view, runner):
+        if event.parent_id is None:
+            return []
+        await call(view, runner, Role.S5, "child identity")
+        return [ev(e.ChildIdentityWritten, view, event.unit_id, written_by=view.unit.id,
+                   policy=view.policy.model_copy(update={"kind": d.PolicyLayerKind.CHILD_IDENTITY,
+                                                         "rules": [*view.policy.rules, "stay in scope"]}))]
+
     def parent_target(event, state):
         return state.units[event.unit_id].parent_id if event.unit_id in state.units else None
 
@@ -243,4 +254,5 @@ def mini_vsm(children: tuple[str, ...] = ("A", "B")) -> list[FnDriver]:
         FnDriver(Role.S3_STAR, ["deliverable_submitted"], audit),
         FnDriver(Role.S3, ["unit_state_changed"], integrate, target=parent_target),
         FnDriver(Role.S5, ["follow_up_received", "follow_up_classified"], follow_ups),
+        FnDriver(Role.S5, ["unit_created"], s5_child_identity, target=parent_target),
     ]

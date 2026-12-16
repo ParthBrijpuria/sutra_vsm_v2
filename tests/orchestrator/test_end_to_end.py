@@ -43,7 +43,10 @@ async def test_scripted_project_end_to_end(make_engine, new_project, runner, wor
     await orch.idle()
     assert orch.errors == []
     assert s.project.status == ProjectStatus.READY
-    assert s.root.kind == UnitKind.VIABLE
+    assert s.root.kind == UnitKind.VIABLE and s.contracts["u-root"].id == "k-root"
+    assert s.identity_written == {"u-a", "u-b"} and "stay in scope" in s.policies["u-a"].rules
+    iface = s.interfaces["i-api"].spec
+    assert iface.provider == "u-a" and iface.consumers == ["u-b"]  # proposal keys rewritten to unit ids
     assert set(s.units) == {"u-root", "u-a", "u-b"}
     assert all(u.state == UnitState.FINAL for u in s.units.values())
     assert workspace.labels == ["intake approved", "final"]

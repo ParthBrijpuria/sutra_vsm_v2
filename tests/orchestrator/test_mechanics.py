@@ -641,3 +641,72 @@ async def test_open_unknown_project_is_refused(tmp_path, runner, clock):
     with pytest.raises(EngineError):
         await engine.open_project(str(tmp_path / "nothing"), "p-x")
     await engine.close()
+
+
+# ------------------------------------------------------------------ child identity (Q11) and design
+async def test_leaf_turn_waits_for_child_identity(make_engine, new_project, runner):
+    from sutra.orchestrator.context import unit_view
+
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    view = unit_view(orch.state, "u-root", orch.settings)
+    events = [x for x in create_children(view, [("u-k", proposed("K"))]) if x.type != "child_identity_written"]
+    await orch.submit(events)
+    await poke(orch, "u-k")
+    await orch.idle()
+    assert runner.calls == [] and orch.state.awaiting_identity("u-k")
+    narrower = orch.state.policies["u-root"].model_copy(update={"kind": d.PolicyLayerKind.CHILD_IDENTITY,
+                                                                "forbidden": ["Delete files"]})
+    await orch.submit([e.ChildIdentityWritten(ts=orch.now(), project_id="p-test", unit_id="u-k", policy=narrower,
+                                              written_by="u-root")])
+    await orch.idle()
+    assert len(runner.calls) == 1
+    assert orch.state.policies["u-k"].forbidden == ["Delete files"]
+
+
+async def test_widening_child_identity_is_refused(make_engine, new_project):
+    engine = make_engine()
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    wide = d.Policy(kind=d.PolicyLayerKind.CHILD_IDENTITY, allowed_connectors=["claude.ai Slack"])
+    base = dict(ts=orch.now(), project_id="p-test", unit_id=k)
+    await orch.submit([e.ChildIdentityWritten(**base, policy=wide, written_by="u-root"),
+                       e.ChildIdentityWritten(**base, policy=d.Policy(kind=d.PolicyLayerKind.CHILD_IDENTITY),
+                                              written_by=k)])  # not its parent
+    await orch.idle()
+    assert orch.state.policies[k].allowed_connectors == []
+    assert [x.trigger for x in orch.state.signals.values()] == [e.AlgedonicTrigger.POLICY_VIOLATION]
+    assert len([x for x in orch.errors if x.startswith("refused child_identity_written")]) == 2
+
+
+async def test_design_without_structure_signs_root_contract_and_stays_leaf(make_engine, new_project, workspace):
+    engine = make_engine()
+    orch = await new_project(engine)
+    contract = d.Contract(id="k-root", unit_id="u-root", goal="Write it", acceptance=[], budget=orch.state.budgets[
+        "u-root"].allocated)
+    analysis = d.S4Analysis(activities=[], drivers=[d.ComplexityDriver.TECHNOLOGY])
+    await orch.append(e.DesignProposed(ts=orch.now(), project_id="p-test", unit_id="u-root", analysis=analysis,
+                                       contract=contract, structure=None))
+    await orch.idle()
+    [ap] = orch.state.pending_approvals()
+    assert ap.request.kind == e.ApprovalKind.DESIGN and ap.request.detail == "The root unit does the work itself"
+    await orch.resolve_approval(ap.id, approved=True)
+    await orch.idle()
+    s = orch.state
+    assert s.project.status == ProjectStatus.RUNNING and s.contracts["u-root"].id == "k-root"
+    assert s.root.kind.value == "leaf" and s.children["u-root"] == []
+    assert workspace.labels == ["intake approved"]
+
+
+async def test_design_cancel_fails_the_project(make_engine, new_project):
+    engine = make_engine()
+    orch = await new_project(engine)
+    with pytest.raises(EngineError):
+        await orch.decide_design(True)  # nothing proposed yet
+    contract = d.Contract(id="k", unit_id="u-root", goal="g", acceptance=[], budget=BudgetBundle.zero())
+    await orch.append(e.DesignProposed(ts=orch.now(), project_id="p-test", unit_id="u-root", contract=contract,
+                                       analysis=d.S4Analysis(activities=[], drivers=[]), structure=None))
+    await orch.idle()
+    await orch.decide_design(False)
+    await orch.idle()
+    assert orch.state.project.status == ProjectStatus.FAILED and orch.state.pending_approvals() == []

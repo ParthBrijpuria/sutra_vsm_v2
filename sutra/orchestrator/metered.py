@@ -142,6 +142,12 @@ class EngineUnitRunner:
         from sutra.orchestrator.sessions import build_spec
 
         o = self.orch
+        if role == Role.LEAF and o.state.awaiting_identity(self.unit_id):
+            # Q11: no leaf work before the parent's S5 has written this child's identity.
+            if not await o.wait_until(lambda: not o.state.awaiting_identity(self.unit_id), self.unit_id,
+                                      job=self.metered.job):
+                return AgentResult(ok=False, session_id="", error_kind=RunErrorKind.CRASH,
+                                   error="cancelled by the user")
         connectors = await o.engine.connectors()
         spec = build_spec(o.state, self.unit_id, role, system_prompt, o.settings, connectors)
         Path(spec.cwd).mkdir(parents=True, exist_ok=True)  # a session's cwd must exist and never change

@@ -465,6 +465,19 @@ class ProjectOrchestrator:
             return "waiting for a signal decision"
         return None
 
+    async def wait_until(self, pred: Callable[[], bool], unit_id: str, *, job: Job | None = None) -> bool:
+        """Wait (parked) until `pred()` holds. False if the unit is cancelled or the project closes first."""
+        async with self._cond:
+            while not pred():
+                if self.closed or self.state.is_cancelled(unit_id):
+                    return False
+                if job:
+                    job.parked = True
+                await self._cond.wait()
+            if job:
+                job.parked = False
+            return True
+
     async def wait_gate(self, unit_id: str, *, any_time: bool = False, job: Job | None = None) -> bool:
         """Wait while the unit can't work. False if it was cancelled (or the project closed)."""
         async with self._cond:
@@ -495,17 +508,24 @@ class ProjectOrchestrator:
                                                      options=[signals.CONTINUE, signals.STOP]))
             case e.DesignProposed(unit_id=uid):
                 if not any(a.pending and a.request.kind == e.ApprovalKind.DESIGN for a in s.approvals.values()):
-                    n = len(ev.structure.children)
-                    titles = ", ".join(c.title for c in ev.structure.children)
+                    if ev.structure is not None:
+                        kids = ev.structure.children
+                        detail = f"{len(kids)} units: " + ", ".join(c.title for c in kids)
+                    else:
+                        detail = "The root unit does the work itself"
                     out.append(e.ApprovalRequested(
                         ts=now, project_id=self.project_id, unit_id=uid, approval_id=f"ap-design-{ev.seq}",
                         kind=e.ApprovalKind.DESIGN, title="Approve identity and first structure",
-                        detail=f"{n} units: {titles}", options=["approve", "edit", "cancel"]))
+                        detail=detail, options=["approve", "edit", "cancel"]))
             case e.DesignDecided(approved=True) if s.project.status == ProjectStatus.INTAKE:
                 out += await self._snapshot("intake approved")
                 out.append(self._status(ProjectStatus.RUNNING))
                 if s.design is not None:
-                    out += self._guarded(splits.split_events(s, s.design.structure, now))
+                    root = s.project.root_unit_id
+                    contract = s.design.contract.model_copy(update={"unit_id": root})
+                    out.append(e.ContractSigned(ts=now, project_id=self.project_id, unit_id=root, contract=contract))
+                    if s.design.structure is not None:  # None: the root stays a leaf unit and does the work
+                        out += self._guarded(splits.split_events(s, s.design.structure, now))
             case e.SplitDecided(unit_id=uid, verdict=verdict) if uid in s.units:
                 proposal = None
                 if verdict.verdict == Verdict.APPROVE:

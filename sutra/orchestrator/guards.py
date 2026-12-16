@@ -73,6 +73,21 @@ def check(state: ProjectState, events: list[e.EventBase], settings: Settings) ->
                 depth[uid] = depth[pid] + 1
                 parents[uid] = pid
                 policies[uid] = policy
+            case e.ChildIdentityWritten(unit_id=uid, policy=policy, written_by=writer):
+                pid = parents.get(uid)
+                if uid not in depth or pid is None:
+                    refuse(ev, "a child identity needs an existing child unit", None)
+                    continue
+                if writer != pid:
+                    refuse(ev, f"only {pid}'s S5 writes {uid}'s identity", None)
+                    continue
+                if not policy.narrows(policies[pid]):
+                    refuse(ev, "child identity widens its parent's policy", SignalSpec(
+                        pid, e.AlgedonicTrigger.POLICY_VIOLATION,
+                        f"The identity written for {state.units[uid].title if uid in state.units else uid} "
+                        "grants more than its parent's policy", "A child identity widens the policy"))
+                    continue
+                policies[uid] = policy
             case e.BudgetAllocated(unit_id=uid, from_unit_id=pid, amount=amount):
                 if pid is None:
                     refuse(ev, "only the engine allocates the project's top-level budget", None)

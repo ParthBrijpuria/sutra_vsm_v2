@@ -101,7 +101,8 @@ async def test_small_project(tmp_path):
     approx_bundle(b.reserve, 0.3, 22, 270)
     assert b.delegated == BudgetBundle.zero()
     assert b.spent == spent_of(events, "u-root")
-    assert s.approvals == {} and s.signals == {}
+    assert list(s.approvals) == ["ap-design"] and s.pending_approvals() == [] and s.signals == {}
+    assert s.design.structure is None and s.design_decision.approved
     assert s.identity is not None and s.intake_answers == ["University students in India"]
     assert s.manifest.items[0].entry_point == "output/report.md"
     assert [x.label for x in s.snapshots] == ["intake approved", "final"]

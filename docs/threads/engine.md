@@ -88,6 +88,11 @@ startup check for the Claude CLI.
   - `store`: `StoreHub` is a full `EventStore` routed by project, for `ClaudeCodeRunner(engine.hub)`; appends are
     shielded from cancellation.
 
+- **Contract follow-ups** (66 passed): `ChildIdentityWritten` is projected after the guard re-checks `narrows()`
+  against the parent and that `written_by` is the parent (else refused, POLICY_VIOLATION signal); a child's leaf
+  calls wait (parked) until it exists. Every `DesignProposed` gets a design approval; on approval the engine signs
+  `ContractSigned(u-root, design.contract)` and applies the structure only when it is set.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | None` (state = `sutra.store.ProjectState`) to pick

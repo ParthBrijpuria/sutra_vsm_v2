@@ -149,6 +149,7 @@ class ProjectState:
         self.units: dict[str, Unit] = {}
         self.children: dict[str, list[str]] = {}
         self.policies: dict[str, Policy] = {}
+        self.identity_written: set[str] = set()  # children whose parent's S5 wrote their identity (Q11)
         self.contracts: dict[str, Contract] = {}
         self.analyses: dict[str, S4Analysis] = {}
         self.pending_splits: dict[str, e.SplitProposed] = {}
@@ -247,6 +248,10 @@ class ProjectState:
         if unit_id is None:
             return False
         return any(self.units[u].paused for u in [unit_id, *self.ancestors(unit_id)])
+
+    def awaiting_identity(self, unit_id: str) -> bool:
+        """A child unit can't take its first leaf turn until its parent's S5 has written its identity."""
+        return self.units[unit_id].parent_id is not None and unit_id not in self.identity_written
 
     def is_cancelled(self, unit_id: str | None = None) -> bool:
         if self.cancelled:
@@ -353,6 +358,11 @@ class ProjectState:
             self._project().root_unit_id = uid
         else:
             self.children[ev.parent_id].append(uid)
+
+    def _on_child_identity_written(self, ev: e.ChildIdentityWritten) -> None:
+        uid = self._unit_id(ev)
+        self.policies[uid] = ev.policy
+        self.identity_written.add(uid)
 
     def _on_unit_kind_changed(self, ev: e.UnitKindChanged) -> None:
         self.units[self._unit_id(ev)].kind = ev.kind
