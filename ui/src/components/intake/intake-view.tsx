@@ -36,7 +36,7 @@ export function IntakeView({ state, projectId }: { state: SutraState; projectId:
   return (
     <div className="flex h-full flex-col" data-testid="intake">
     <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-[760px] space-y-6 px-6 pt-10 pb-10">
+      <div className="mx-auto max-w-[760px] space-y-6 px-6 pt-10 pb-40">
         <motion.div {...appear} className="space-y-1.5 text-center">
           <div className="text-[11.5px] font-medium text-muted-foreground">Intake</div>
           <h2 className="text-[22px] font-semibold tracking-[-0.02em]">Designing the organisation</h2>
