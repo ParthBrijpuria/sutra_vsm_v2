@@ -103,7 +103,8 @@ class Engine:
         runner: AgentRunner,
         drivers: Iterable[RoleDriver] = (),
         clock: Clock | None = None,
-        workspace_factory: Callable[[str], WorkspaceManager | None] | None = None,
+        workspace_factory: Callable[[str, str], WorkspaceManager | None] | None = None,
+        hub: StoreHub | None = None,
     ) -> None:
         self.settings = settings or Settings()
         self.runner = runner
@@ -111,7 +112,7 @@ class Engine:
         self.clock: Clock = clock or SystemClock()
         self.workspace_factory = workspace_factory
         self.limiter = Limiter(self.settings.max_concurrent_calls)
-        self.hub = StoreHub()
+        self.hub = hub or StoreHub()
         self.projects: dict[str, ProjectOrchestrator] = {}
         self.rate_limited = False
         self._rate_limit_done: asyncio.Event | None = None
@@ -139,6 +140,9 @@ class Engine:
             await store.close()
             raise EngineError(f"project {project_id} already exists in {workspace}")
         orch = await self._open(store, project_id)
+        ws = orch.workspace()
+        if ws is not None:
+            await ws.ensure_layout()
         now = self.clock.now()
         org = self.settings.organisation_policy
         await orch.append(
@@ -250,6 +254,7 @@ class ProjectOrchestrator:
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._processing = False
         self._side_tasks: set[asyncio.Task] = set()
+        self._workspace: WorkspaceManager | None = None
         self._paired_signals: set[str] = set()  # signals appended together with their approval
         self._top_ups: dict[str, BudgetBundle] = {}  # follow_up_id -> change-request budget (see Q-E5)
         self.errors: list[str] = []
@@ -569,7 +574,7 @@ class ProjectOrchestrator:
                     out.append(e.ChangeRequestQueued(ts=now, project_id=self.project_id, change_request_id=cid,
                                                      follow_up_id=fid, text=f.text,
                                                      position=len(s.change_requests) + 1))
-            case e.ChangeRequestQueued():
+            case e.ChangeRequestQueued() | e.ChangeRequestWithdrawn():
                 if s.project.status == ProjectStatus.READY:
                     out += self._next_change_request()
             case e.ProjectCancelled(unit_id=uid):
@@ -633,9 +638,15 @@ class ProjectOrchestrator:
                                     approval_id=aid, kind=e.ApprovalKind.CHANGE_REQUEST,
                                     title="Approve change request", detail=cr.text, options=["approve", "deny"])]
 
+    def workspace(self) -> WorkspaceManager | None:
+        """This project's workspace manager (Runtime's), if the engine was given a factory."""
+        if self._workspace is None and self.engine.workspace_factory is not None:
+            folder = self.state.project.workspace if self.state.project else str(Path(self.store.path).parents[1])
+            self._workspace = self.engine.workspace_factory(folder, self.project_id)
+        return self._workspace
+
     async def _snapshot(self, label: str) -> list[e.EventBase]:
-        factory = self.engine.workspace_factory
-        ws = factory(self.state.project.workspace) if factory else None
+        ws = self.workspace()
         if ws is None:
             return []
         try:
@@ -726,6 +737,30 @@ class ProjectOrchestrator:
         await self.append(e.FollowUpClassified(
             ts=self.now(), project_id=self.project_id, follow_up_id=follow_up_id, overridden_by_user=True,
             classification=FollowUpClassification(kind=kind, reason="Changed by the user")))
+
+    def _queued(self, change_request_id: str):
+        cr = self.state.change_requests.get(change_request_id)
+        if cr is None:
+            raise EngineError(f"unknown change request {change_request_id}")
+        if cr.status != ChangeRequestStatus.QUEUED:
+            raise EngineError(f"change request {change_request_id} is {cr.status.value}; only queued ones can change")
+        return cr
+
+    async def edit_change_request(self, change_request_id: str, text: str) -> None:
+        self._queued(change_request_id)
+        await self.append(e.ChangeRequestEdited(ts=self.now(), project_id=self.project_id,
+                                                change_request_id=change_request_id, text=text))
+
+    async def withdraw_change_request(self, change_request_id: str) -> None:
+        cr = self._queued(change_request_id)
+        out: list[e.EventBase] = []
+        ap = self.state.approvals.get(change_request_approval_id(cr.id))
+        if ap is not None and ap.pending:
+            out.append(e.ApprovalResolved(ts=self.now(), project_id=self.project_id, unit_id=ap.request.unit_id,
+                                          approval_id=ap.id, approved=False, note="Withdrawn by the user"))
+        out.append(e.ChangeRequestWithdrawn(ts=self.now(), project_id=self.project_id,
+                                            change_request_id=change_request_id))
+        await self.append(*out)
 
     async def control(self, action: str, unit_id: str | None = None) -> None:
         s = self.state

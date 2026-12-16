@@ -1,0 +1,328 @@
+"""FastAPI REST + WebSocket API, exactly as specified in `sutra/core/api.py`, plus the built UI.
+
+`create_app(services)` takes everything it needs from `Services`, so tests can pass fakes.
+Every request is turned into an engine call; the engine appends the events and the UI
+rebuilds its state from the event stream.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
+
+from sutra.core import events as e
+from sutra.core.api import (
+    ApprovalDecisionRequest,
+    ControlRequest,
+    DesignDecisionRequest,
+    EditChangeRequest,
+    FollowUpRequest,
+    HealthStatus,
+    IntakeAnswersRequest,
+    NewProjectRequest,
+    ProjectSummary,
+    ReclassifyRequest,
+    StreamMessage,
+)
+from sutra.core.domain import Role
+from sutra.core.settings import Settings
+from sutra.api.health import check_claude_cli
+from sutra.api.home import ProjectEntry, ProjectRegistry, save_settings
+from sutra.orchestrator import Engine, EngineError, ProjectOrchestrator
+from sutra.orchestrator.sessions import session_id
+
+log = logging.getLogger("sutra.api")
+
+
+@dataclass
+class Services:
+    engine: Engine
+    registry: ProjectRegistry
+    home: Path
+    ui_dir: Path | None = None
+    hosting: Any = None  # sutra.workspace.deliverables.DeliverableHosting
+    deliverable_runner: Any = None  # sutra.workspace.deliverables.DeliverableRunner
+    show_in_folder: Callable[[Path], None] | None = None
+    health: Callable[[], Any] = check_claude_cli
+    claude_projects_dir: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")
+    runs: dict[str, Any] = field(default_factory=dict)
+    on_shutdown: list[Callable[[], Any]] = field(default_factory=list)
+
+
+class RollbackRequest(BaseModel):
+    to_commit: str
+
+
+def summary(orch: ProjectOrchestrator) -> ProjectSummary:
+    s = orch.state
+    return ProjectSummary(id=s.project.id, name=s.project.name, goal=s.project.goal, workspace=s.project.workspace,
+                          status=s.project.status, needs_approval=len(s.pending_approvals()),
+                          created_at=s.project.created_at.isoformat(), last_event_seq=s.last_seq)
+
+
+def event_json(ev: e.EventBase) -> dict:
+    return json.loads(ev.model_dump_json())
+
+
+def create_app(services: Services) -> FastAPI:
+    engine = services.engine
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        for entry in list(services.registry.entries.values()):
+            try:
+                await engine.open_project(entry.workspace, entry.id)
+            except Exception as exc:  # a moved or deleted workspace must not stop Sutra starting
+                log.warning("could not open project %s at %s: %s", entry.id, entry.workspace, exc)
+        try:
+            yield
+        finally:
+            for fn in services.on_shutdown:
+                res = fn()
+                if hasattr(res, "__await__"):
+                    await res
+            await engine.close()
+
+    app = FastAPI(title="Sutra", lifespan=lifespan)
+
+    @app.exception_handler(EngineError)
+    async def engine_error(_, exc: EngineError):
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    def project(pid: str) -> ProjectOrchestrator:
+        orch = engine.projects.get(pid)
+        if orch is None:
+            raise HTTPException(404, f"unknown project {pid}")
+        return orch
+
+    # ------------------------------------------------------------ projects
+    @app.get("/api/projects", response_model=list[ProjectSummary])
+    async def list_projects():
+        return sorted((summary(o) for o in engine.projects.values()), key=lambda p: p.created_at, reverse=True)
+
+    @app.post("/api/projects", response_model=ProjectSummary)
+    async def new_project(req: NewProjectRequest):
+        folder = Path(req.workspace).expanduser().resolve()
+        for entry in services.registry.entries.values():
+            if Path(entry.workspace).resolve() == folder:
+                raise HTTPException(409, f"{folder} already holds project {entry.name!r}")
+        if (folder / ".sutra" / "sutra.db").exists():
+            raise HTTPException(409, f"{folder} already holds a Sutra project")
+        pid = f"p-{uuid.uuid4().hex[:8]}"
+        orch = await engine.create_project(name=req.name, goal=req.goal, workspace=str(folder), budget=req.budget,
+                                           goal_brief=req.goal_brief, project_id=pid)
+        services.registry.add(ProjectEntry(id=pid, name=req.name, workspace=str(folder)))
+        return summary(orch)
+
+    @app.get("/api/projects/{pid}", response_model=ProjectSummary)
+    async def get_project(pid: str):
+        return summary(project(pid))
+
+    @app.get("/api/projects/{pid}/events")
+    async def get_events(pid: str, after: int = 0):
+        orch = project(pid)
+        return [event_json(ev) for ev in await orch.store.read(pid, after_seq=after)]
+
+    # ------------------------------------------------------------ intake and follow-ups
+    @app.post("/api/projects/{pid}/intake/answers")
+    async def intake_answers(pid: str, req: IntakeAnswersRequest):
+        await project(pid).answer_intake(req.answers)
+        return {"ok": True}
+
+    @app.post("/api/projects/{pid}/design")
+    async def design(pid: str, req: DesignDecisionRequest):
+        await project(pid).decide_design(req.approved, req.edit_notes)
+        return {"ok": True}
+
+    @app.post("/api/projects/{pid}/follow-ups")
+    async def follow_up(pid: str, req: FollowUpRequest):
+        return {"follow_up_id": await project(pid).follow_up(req.text, req.budget)}
+
+    @app.post("/api/projects/{pid}/follow-ups/{fid}/reclassify")
+    async def reclassify(pid: str, fid: str, req: ReclassifyRequest):
+        await project(pid).reclassify(fid, req.kind)
+        return {"ok": True}
+
+    @app.patch("/api/projects/{pid}/change-requests/{cid}")
+    async def edit_change_request(pid: str, cid: str, req: EditChangeRequest):
+        await project(pid).edit_change_request(cid, req.text)
+        return {"ok": True}
+
+    @app.delete("/api/projects/{pid}/change-requests/{cid}")
+    async def withdraw_change_request(pid: str, cid: str):
+        await project(pid).withdraw_change_request(cid)
+        return {"ok": True}
+
+    # ------------------------------------------------------------ control and approvals
+    @app.post("/api/projects/{pid}/control")
+    async def control(pid: str, req: ControlRequest):
+        await project(pid).control(req.action, req.unit_id)
+        return {"ok": True}
+
+    @app.post("/api/approvals/{approval_id}")
+    async def decide_approval(approval_id: str, req: ApprovalDecisionRequest):
+        for orch in engine.projects.values():
+            if approval_id in orch.state.approvals:
+                await orch.resolve_approval(approval_id, approved=req.approved, scope=req.scope, choice=req.choice,
+                                            note=req.note)
+                return {"ok": True}
+        raise HTTPException(404, f"unknown approval {approval_id}")
+
+    # ------------------------------------------------------------ workspace versions (Q60)
+    def workspace(orch: ProjectOrchestrator):
+        ws = orch.workspace()
+        if ws is None:
+            raise HTTPException(501, "no workspace manager configured")
+        return ws
+
+    @app.get("/api/projects/{pid}/diff")
+    async def diff(pid: str, from_: str = Query(alias="from"), to: str = Query()):
+        return {"diff": await workspace(project(pid)).diff(from_, to)}
+
+    @app.post("/api/projects/{pid}/rollback")
+    async def rollback(pid: str, req: RollbackRequest):
+        orch = project(pid)
+        if req.to_commit not in {s.commit for s in orch.state.snapshots}:
+            raise HTTPException(404, f"{req.to_commit} is not one of this project's snapshots")
+        await workspace(orch).rollback(req.to_commit)
+        await orch.append(e.WorkspaceRolledBack(ts=orch.now(), project_id=pid, to_commit=req.to_commit))
+        return {"ok": True}
+
+    # ------------------------------------------------------------ deliverables (Q45, Q50-52, Q65)
+    def deliverable(orch: ProjectOrchestrator, index: int):
+        manifest = orch.state.manifest
+        if manifest is None or not 0 <= index < len(manifest.items):
+            raise HTTPException(404, "no such deliverable")
+        return manifest.items[index]
+
+    @app.post("/api/projects/{pid}/deliverables/{index}/open")
+    async def open_deliverable(pid: str, index: int):
+        orch = project(pid)
+        item = deliverable(orch, index)
+        if services.hosting is None or not services.hosting.can_host(orch.state.project.workspace, item):
+            return {"url": None}
+        return {"url": services.hosting.host(orch.state.project.workspace, item)}
+
+    @app.post("/api/projects/{pid}/deliverables/{index}/reveal")
+    async def reveal_deliverable(pid: str, index: int):
+        orch = project(pid)
+        item = deliverable(orch, index)
+        if services.show_in_folder is None:
+            raise HTTPException(501, "show in folder is not available")
+        root = Path(orch.state.project.workspace).resolve()
+        target = (root / item.entry_point).resolve()
+        if not target.is_relative_to(root):
+            raise HTTPException(409, "the deliverable's entry point is outside the workspace")
+        services.show_in_folder(target)
+        return {"ok": True}
+
+    @app.post("/api/projects/{pid}/deliverables/{index}/run")
+    async def run_deliverable(pid: str, index: int):
+        orch = project(pid)
+        item = deliverable(orch, index)
+        if services.deliverable_runner is None:
+            raise HTTPException(501, "running deliverables is not available")
+        try:  # only this route, behind the user's click, runs a deliverable (Q65)
+            handle = await services.deliverable_runner.start(orch.state.project.workspace, item, user_initiated=True)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        run_id = f"run-{uuid.uuid4().hex[:8]}"
+        services.runs[run_id] = handle
+        return {"run_id": run_id}
+
+    # ------------------------------------------------------------ transcripts and report
+    @app.get("/api/projects/{pid}/units/{uid}/transcript")
+    async def transcript(pid: str, uid: str):
+        orch = project(pid)
+        if uid not in orch.state.units:
+            raise HTTPException(404, f"unknown unit {uid}")
+        lines: list[dict] = []
+        for role in Role:
+            sid = session_id(pid, uid, role)
+            for path in services.claude_projects_dir.glob(f"*/{sid}.jsonl"):
+                for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                    try:
+                        lines.append({"role": role.value, **json.loads(raw)})
+                    except json.JSONDecodeError:
+                        continue
+        return {"lines": lines}
+
+    @app.get("/api/projects/{pid}/report")
+    async def report(pid: str):
+        orch = project(pid)
+        rel = orch.state.run_report_path
+        if rel is None:
+            raise HTTPException(404, "no run report yet")
+        path = (Path(orch.state.project.workspace) / rel).resolve()
+        if not path.is_relative_to(Path(orch.state.project.workspace).resolve()) or not path.exists():
+            raise HTTPException(404, "run report not found in the workspace")
+        return {"markdown": path.read_text(encoding="utf-8", errors="replace")}
+
+    # ------------------------------------------------------------ settings, connectors, health
+    @app.get("/api/settings", response_model=Settings)
+    async def get_settings():
+        return engine.settings
+
+    @app.put("/api/settings", response_model=Settings)
+    async def put_settings(settings: Settings):
+        save_settings(settings, services.home)
+        await engine.update_settings(settings)
+        return settings
+
+    @app.get("/api/connectors", response_model=list[str])
+    async def connectors():
+        return await engine.connectors()
+
+    @app.get("/api/health", response_model=HealthStatus)
+    async def health():
+        return await services.health()
+
+    # ------------------------------------------------------------ live stream
+    @app.websocket("/api/stream")
+    async def stream(ws: WebSocket, project: str | None = None, after: int = 0):
+        await ws.accept()
+        if project is not None and project not in engine.projects:
+            await ws.close(code=4404, reason=f"unknown project {project}")
+            return
+        sub = engine.hub.subscribe(project)  # before the backlog: no gap
+        try:
+            last: dict[str, int] = {}
+            if project is not None:
+                for ev in await engine.hub.read(project, after_seq=after):
+                    last[project] = ev.seq
+                    await ws.send_text(StreamMessage(kind="event", event=ev).model_dump_json())
+            await ws.send_text(StreamMessage(kind="backlog_done").model_dump_json())
+            async for ev in sub:
+                if ev.seq <= last.get(ev.project_id, after if project else 0):
+                    continue
+                last[ev.project_id] = ev.seq
+                await ws.send_text(StreamMessage(kind="event", event=ev).model_dump_json())
+        except WebSocketDisconnect:
+            pass
+        finally:
+            sub.close()
+
+    # ------------------------------------------------------------ the built UI
+    if services.ui_dir is not None and (services.ui_dir / "index.html").exists():
+        ui_root = services.ui_dir.resolve()
+
+        @app.get("/{path:path}", include_in_schema=False)
+        async def ui(path: str):
+            if path.startswith("api/"):
+                raise HTTPException(404)
+            target = (ui_root / path).resolve()
+            if path and target.is_file() and target.is_relative_to(ui_root):
+                return FileResponse(target)
+            return FileResponse(ui_root / "index.html")  # single-page app: every other path is the app
+
+    return app

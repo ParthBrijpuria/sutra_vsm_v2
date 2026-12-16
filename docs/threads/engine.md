@@ -93,6 +93,23 @@ startup check for the Claude CLI.
   calls wait (parked) until it exists. Every `DesignProposed` gets a design approval; on approval the engine signs
   `ContractSigned(u-root, design.contract)` and applies the structure only when it is set.
 
+- **Milestone 3** (`uv run pytest tests/store tests/orchestrator tests/api`: 81 passed; real `sutra` smoke-run OK).
+  - `api/app.py`: `create_app(Services)` with every route in `sutra/core/api.py`; engine refusals → 409, unknown ids →
+    404, missing optional services → 501. `POST /api/projects` refuses a workspace that already holds a project.
+    PATCH/DELETE change requests → `ChangeRequestEdited`/`ChangeRequestWithdrawn` (queued only; withdrawing closes
+    its pending approval). Rollback only to one of the project's snapshots (+ `WorkspaceRolledBack`). Deliverables:
+    open (Runtime's localhost hosting), reveal (entry point must stay inside the workspace), run (only this route,
+    `user_initiated=True`). Transcript = the CLI's session files for the unit's (deterministic) session ids. Report =
+    the run report file inside the workspace. Settings PUT persists and updates the live concurrency cap.
+  - WebSocket `/api/stream?project=&after=`: subscribe, send the backlog, `backlog_done`, then live events (no gap,
+    no duplicate); unknown project → close 4404; no project → live events of every project.
+  - Serves the built UI (`sutra/api/static` when packaged, else `ui/dist`) with single-page-app fallback.
+  - `api/home.py`: `~/.sutra/settings.json` and `~/.sutra/projects.json` (atomic writes; `SUTRA_HOME` overrides).
+    Registered projects are reopened (replay + recovery) at startup.
+  - `api/health.py` + `cli.py`: `sutra [--host] [--port 8321] [--no-browser] [--skip-check]`: checks the CLI
+    (`shutil.which` + `claude --version`) and a login, refuses to start otherwise, wires `ClaudeCodeRunner(engine.hub)`,
+    `GitWorkspaceManager`, deliverable hosting/runner and the VSM drivers, then opens the browser.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | None` (state = `sutra.store.ProjectState`) to pick
@@ -108,7 +125,8 @@ startup check for the Claude CLI.
 - A second `BudgetAllocated` to the same unit adds to its allocation and its reserve.
 
 ## In progress
-- Milestone 3: API + WebSocket, settings and projects registry in `~/.sutra/`, the `sutra` command.
+- All three milestones done. Next: wire VSM's real drivers once `default_drivers()` exists, and a FakeRunner-script
+  end-to-end run through the real engine for the Phase 1 gate.
 
 ## Blocked on
 - Nothing.
@@ -173,3 +191,17 @@ catalog has no event for either. Proposal: `ChangeRequestEdited(change_request_i
 `FollowUpRequest.budget` (the top-up, Q59) arrives with the follow-up, but `FollowUpReceived` has no field for it,
 so the engine keeps it in memory until the change request is approved; after a restart it falls back to the Small
 preset. Proposal: add `budget: BudgetBundle | None = None` to `FollowUpReceived`.
+
+### Q-E6: streaming a deliverable's Run output
+`POST /deliverables/{index}/run` returns a `run_id`, but the contract has no way to get the output (no route, no event,
+no stream message). Proposal: a `GET /api/runs/{run_id}` WebSocket (or SSE) streaming `{line}` frames and a final
+`{exit_code}`. Runtime's `RunHandle.lines()` already provides the lines.
+
+### Q-E7: VSM's driver list
+`sutra.cli` loads `sutra.vsm.drivers.default_drivers()` (falls back to none, with a warning). Please ask VSM to expose
+that function. Drivers may define `target_unit(event, state)` (see Notes).
+
+### Note: the "logged in" check is a heuristic
+No free, verified CLI status command, so `health.py` checks `~/.claude/.credentials.json`, `~/.claude.json` or
+`ANTHROPIC_API_KEY`/`CLAUDE_CODE_OAUTH_TOKEN`. An auth error on a real call is still classified by the runner.
+Worth adding a verified check to `docs/cli-facts.md` if one exists.
