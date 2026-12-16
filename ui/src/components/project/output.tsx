@@ -18,7 +18,7 @@ import {
 import type { DeliverableItem } from '@/contracts/types'
 import type { SutraState } from '@/model/state'
 import type { RunStart } from '@/source/types'
-import { errorText } from '@/lib/toast'
+import { errorText, toast } from '@/lib/toast'
 import { getStore, useProjectEntry, useStore } from '@/store/store'
 import { navigate } from '@/hooks/use-route'
 import { BUDGET_PRESETS } from '@/lib/presets'
@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Chip, Empty, Mono, Section } from '@/components/common/bits'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
+import { FileChip } from '@/components/common/file-chip'
 
 export function OutputPanel({ state, projectId }: { state: SutraState; projectId: string }) {
   const failed = state.project.status === 'failed'
@@ -179,8 +180,10 @@ function DeliverableCard({ item, index, state, projectId }: { item: DeliverableI
   const open = async () => {
     setOpening(true)
     try {
-      const url = await src.openDeliverable(projectId, index)
-      if (url) window.open(url, '_blank', 'noopener')
+      const r = await src.openDeliverable(projectId, index)
+      if (r.url) window.open(r.url, '_blank', 'noopener')
+      else if (r.opened) toast({ title: `Opened ${item.name} in its default app`, tone: 'info' }, 2500)
+      else toast({ title: `Couldn't open ${item.name}`, detail: "This Sutra server can't open files in other apps. Use Show in folder." })
     } finally {
       setOpening(false)
     }
@@ -198,7 +201,7 @@ function DeliverableCard({ item, index, state, projectId }: { item: DeliverableI
             <Chip>{TYPE_LABEL[item.type]}</Chip>
           </div>
           {item.description && <p className="mt-0.5 text-[12px] text-muted-foreground">{item.description}</p>}
-          <Mono className="mt-1 inline-block">{item.entry_point}</Mono>
+          <FileChip className="mt-1" projectId={projectId} unitId={state.project.rootUnitId} path={item.entry_point} />
         </div>
       </div>
       <div className="flex flex-wrap gap-1.5 px-3.5 pb-3">
@@ -208,9 +211,10 @@ function DeliverableCard({ item, index, state, projectId }: { item: DeliverableI
               <ExternalLink /> Open <span className="font-mono text-[11.5px] opacity-80">{servedUrl.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span>
             </a>
           </Button>
-        ) : (web || item.type === 'document') && (
-          <Button size="sm" onClick={() => void open()} disabled={opening}>
-            <ExternalLink /> {web ? 'Open' : 'Open'}
+        ) : item.type !== 'script' && (
+          // Web items open in the browser; the rest in their default app (the server opens those itself).
+          <Button size="sm" variant={runnable && !web ? 'outline' : 'default'} onClick={() => void open()} disabled={opening} data-testid="deliverable-open">
+            <ExternalLink /> Open
           </Button>
         )}
         <Button size="sm" variant="outline" onClick={() => void src.revealDeliverable(projectId, index)}>

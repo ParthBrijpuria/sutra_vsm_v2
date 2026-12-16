@@ -1,7 +1,7 @@
 import type { ProjectSummary, Settings, StreamMessage } from '@/contracts/types'
 import { API_BASE } from '@/config'
 import { parseEvent, type SutraEvent } from '@/model/events'
-import type { StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
+import type { OpenResult, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
 import { ApiError } from '@/lib/toast'
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -134,8 +134,12 @@ export class LiveSource implements SutraSource {
   diff = async (p: string, from: string, to: string) =>
     (await call<{ diff: string }>('GET', `/projects/${p}/diff?from=${from}&to=${to}`)).diff
   rollback: SutraSource['rollback'] = (p, to_commit) => call('POST', `/projects/${p}/rollback`, { to_commit })
-  openDeliverable = async (p: string, i: number) =>
-    (await call<{ url: string | null }>('POST', `/projects/${p}/deliverables/${i}/open`)).url
+  openDeliverable = async (p: string, i: number): Promise<OpenResult> => {
+    const r = await call<{ url?: string | null; opened?: boolean } | undefined>('POST', `/projects/${p}/deliverables/${i}/open`)
+    return { url: r?.url ?? null, opened: !!r?.opened }
+  }
+  openFile: SutraSource['openFile'] = (p, path, unitId) => call('POST', `/projects/${p}/files/open`, { path, unit_id: unitId ?? null })
+  revealFile: SutraSource['revealFile'] = (p, path, unitId) => call('POST', `/projects/${p}/files/reveal`, { path, unit_id: unitId ?? null })
   revealDeliverable: SutraSource['revealDeliverable'] = (p, i) => call('POST', `/projects/${p}/deliverables/${i}/reveal`)
   runDeliverable = async (p: string, i: number): Promise<RunStart> => {
     const r = await call<{ run_id: string; kind?: 'run' | 'serve'; url?: string | null }>('POST', `/projects/${p}/deliverables/${i}/run`)

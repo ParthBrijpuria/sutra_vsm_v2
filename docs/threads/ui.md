@@ -144,6 +144,14 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - Timeline: "Backend is waiting for your note: …", then "You sent Backend a note: …", "You stopped Backend" or "Backend picked up new work and carries on". Scrubber markers "Waiting for your note" and "Unit stopped".
   - Source: `sendUnitNote` → `POST /units/{uid}/note {note}` and `stopUnit` → `POST /units/{uid}/stop`, with toasts on failure. Engine's routes landed in c937897: note is trimmed, 422 if blank; both return 409 unless the unit is held, and 404 for an unknown unit. The paths match. The mock mirrors them: it emits `unit_released` and refuses an empty note or a unit that isn't held. There's no live e2e, because `sutra --fake` never holds a unit; the mock tests cover it.
   - 48 vitest tests; mock e2e 5/5, live e2e 5/5. Checked in light and dark. The screenshot script spawned `vite preview` itself and killed that child.
+- **Open output files** (Engine a267677):
+  - `FileChip` (`components/common/file-chip.tsx`): click opens the file in its default app (`POST /files/open {path, unit_id}`). A `…` menu offers Open, Show in folder (`/files/reveal`) and Copy path. A check mark flashes after Open or Copy.
+  - Used for each submitted path in a unit's Outputs tab (relative to that unit) and for a deliverable card's entry point (relative to the root unit, since `entry_point` is relative to the root unit's folder). Overview lists interfaces by name only, so it has no paths to make clickable.
+  - Errors are toasts in the server's words. A 409 "this file would run, not open" offers a Show in folder button in the toast. Other 409s (outside the workspace, `.sutra`) don't, because reveal refuses those too. A 404 reads "<name> isn't there". Toasts can now carry one action.
+  - Copy path copies the path as shown (relative), because the contract doesn't give the unit's folder.
+  - Deliverable cards: Open now shows for every type except scripts. `{url: null, opened: true}` shows "Opened <name> in its default app". `{url: null, opened: false}` (no opener configured) says so and points to Show in folder.
+  - The mock records every call in `MockSource.fileCalls` and mirrors the server's rules and words (422 empty, 409 outside or `.sutra` or would run).
+  - 51 vitest tests (3 new); mock e2e 8/8 (3 new, `e2e/files.spec.ts`: chip click, menu, refusal toast with Show in folder, deliverable `opened`); live e2e 5/5. No live e2e for opening files, because it would open real apps on this machine. Checked in light and dark.
 
 ## In progress
 

@@ -4,6 +4,8 @@ export interface Toast {
   title: string
   detail?: string
   tone: 'error' | 'info'
+  /** One follow-up the user can take from the toast (e.g. Show in folder after a refused Open). */
+  action?: { label: string; run: () => void }
 }
 
 type Listener = () => void
@@ -14,7 +16,7 @@ const notify = () => listeners.forEach((l) => l())
 
 export function toast(t: Omit<Toast, 'id' | 'tone'> & { tone?: Toast['tone'] }, ms = 6000) {
   // The same message twice in a row (a retry loop, a double click) stays one toast.
-  const dup = toasts.find((x) => x.title === t.title && x.detail === t.detail)
+  const dup = toasts.find((x) => x.title === t.title && x.detail === t.detail && x.action?.label === t.action?.label)
   if (dup) return dup.id
   const id = next++
   toasts = [...toasts.slice(-3), { tone: 'error', ...t, id }]

@@ -6,6 +6,7 @@ import type {
 } from '@/contracts/types'
 import { type EventOf, type SutraEvent, parseJsonl } from '@/model/events'
 import type { StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
+import { ApiError } from '@/lib/toast'
 
 const raw = import.meta.glob('../../../fixtures/events/*.jsonl', {
   query: '?raw',
@@ -239,6 +240,17 @@ const DEFAULT_SETTINGS: Settings = {
   },
   question_budget: { cost_usd: 0.5, turns: 20, seconds: 300 },
   call_retries: 2,
+}
+
+/** Files the server won't open in the default app, because opening them would run them. */
+const WOULD_RUN = /\.(sh|bash|bat|cmd|ps1|exe|msi|com|scr|vbs|js|mjs|py|command|app|jar)$/i
+
+/** The server's path rules and words (sutra/api/app.py). */
+function checkPath(path: string) {
+  if (!path.trim()) throw new ApiError(422, 'the path is empty', 'POST files')
+  const parts = path.split(/[\\/]/)
+  if (/^([a-z]:|[\\/])/i.test(path) || parts.includes('..')) throw new ApiError(409, 'the file is outside the workspace', 'POST files')
+  if (parts[0] === '.sutra') throw new ApiError(409, "the file is in Sutra's own files (.sutra), which can't be opened", 'POST files')
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -526,10 +538,35 @@ export class MockSource implements SutraSource {
     this.player(projectId).emit({ type: 'workspace_rolled_back', unit_id: null, to_commit: toCommit } as SutraEvent)
   }
 
-  async openDeliverable() {
-    return 'http://127.0.0.1:5173'
+  /** Every file and deliverable Open / Show in folder, in order (tests read these; nothing is opened). */
+  readonly fileCalls: { action: 'open' | 'reveal' | 'open-deliverable' | 'reveal-deliverable'; projectId: string; path?: string; unitId?: string | null; index?: number }[] = []
+
+  /** Like the server: a web item opens in the browser; anything else in the default app. */
+  async openDeliverable(projectId: string, index: number) {
+    this.fileCalls.push({ action: 'open-deliverable', projectId, index })
+    const item = this.manifestItem(projectId, index)
+    const web = item?.type === 'web_app' || item?.type === 'static_site'
+    return web ? { url: 'http://127.0.0.1:5173', opened: false } : { url: null, opened: true }
   }
-  async revealDeliverable() {}
+  async revealDeliverable(projectId: string, index: number) {
+    this.fileCalls.push({ action: 'reveal-deliverable', projectId, index })
+  }
+  /** Mirrors the server's rules: refuses paths outside the workspace and files that would run (409), records the rest. */
+  async openFile(projectId: string, path: string, unitId?: string | null) {
+    checkPath(path)
+    if (WOULD_RUN.test(path)) throw new ApiError(409, 'this file would run, not open; use Show in folder or Run', 'POST files/open')
+    this.fileCalls.push({ action: 'open', projectId, path, unitId: unitId ?? null })
+  }
+  async revealFile(projectId: string, path: string, unitId?: string | null) {
+    checkPath(path)
+    this.fileCalls.push({ action: 'reveal', projectId, path, unitId: unitId ?? null })
+  }
+  private manifestItem(projectId: string, index: number) {
+    const manifest = [...this.player(projectId).emitted].reverse().find((e) => e.type === 'deliverable_manifest_written') as
+      | EventOf<'deliverable_manifest_written'>
+      | undefined
+    return manifest?.manifest.items[index]
+  }
   private runs = new Map<string, { timers: ReturnType<typeof setTimeout>[]; log: string[]; player: Player }>()
 
   /** Simulate a deliverable run: a started event, output frames, then a finished event. */

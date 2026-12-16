@@ -13,6 +13,7 @@ import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { STATE_COLOR } from '@/components/graph/colors'
 import { Timeline } from './timeline'
 import { HeldCard } from './held'
+import { FileChip } from '@/components/common/file-chip'
 import { AuditBody, ContractChanges, ContractReviews, RevisedBadge, openReviewOf } from './contract-parts'
 
 const TABS = ['Overview', 'Events', 'Outputs', 'Transcript'] as const
@@ -79,7 +80,7 @@ export function UnitDetail({ state, projectId, unit, onClose }: { state: SutraSt
       <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
         {tab === 'Overview' && <Overview state={state} unit={unit} projectId={projectId} />}
         {tab === 'Events' && <Timeline state={state} projectId={projectId} unitSeqs={unit.eventSeqs} />}
-        {tab === 'Outputs' && <Outputs unit={unit} state={state} />}
+        {tab === 'Outputs' && <Outputs unit={unit} state={state} projectId={projectId} />}
         {tab === 'Transcript' && <Transcript projectId={projectId} unit={unit} version={unit.callCount} />}
       </div>
       <ConfirmDialog
@@ -290,7 +291,7 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
   )
 }
 
-function Outputs({ unit, state }: { unit: UnitModel; state: SutraState }) {
+function Outputs({ unit, state, projectId }: { unit: UnitModel; state: SutraState; projectId: string }) {
   const items = [
     ...unit.progress.map((x) => ({ seq: x.seq, ts: x.ts, kind: 'Progress', body: x.text, paths: [] as string[], tone: 'neutral' })),
     ...unit.submissions.map((x) => ({ seq: x.seq, ts: x.ts, kind: 'Submitted', body: x.summary, paths: x.paths, tone: 'info' })),
@@ -318,7 +319,7 @@ function Outputs({ unit, state }: { unit: UnitModel; state: SutraState }) {
           {it.paths.length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-1">
               {it.paths.map((p) => (
-                <Mono key={p}>{p}</Mono>
+                <FileChip key={p} projectId={projectId} unitId={unit.id} path={p} />
               ))}
             </div>
           )}

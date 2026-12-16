@@ -1,7 +1,10 @@
 import { ApiError, errorText, toast } from '@/lib/toast'
 import type { SutraSource } from './types'
 
-/** What the user was trying to do, for the toast title. Calls not listed here report errors where they're shown. */
+/**
+ * What the user was trying to do, for the toast title. Calls not listed here report errors where
+ * they're shown (`openFile` raises its own toast, with Show in folder for a file that would run).
+ */
 const ACTION: Partial<Record<keyof SutraSource, string>> = {
   answerIntake: "Couldn't send your answers",
   decideDesign: "Couldn't send your decision",
@@ -15,6 +18,7 @@ const ACTION: Partial<Record<keyof SutraSource, string>> = {
   rollback: "Couldn't roll back",
   openDeliverable: "Couldn't open the deliverable",
   revealDeliverable: "Couldn't show the folder",
+  revealFile: "Couldn't show the folder",
   stopDeliverableRun: "Couldn't stop the run",
   report: "Couldn't load the run report",
   retryUnit: "Couldn't retry",

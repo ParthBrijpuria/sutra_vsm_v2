@@ -24,6 +24,18 @@ export function Toaster() {
             <div className="min-w-0 flex-1">
               <div className={cn('text-[13px] font-medium')}>{t.title}</div>
               {t.detail && <div className="mt-0.5 text-[12px] leading-relaxed break-words text-muted-foreground">{t.detail}</div>}
+              {t.action && (
+                <button
+                  type="button"
+                  className="mt-1.5 rounded-md border px-2 py-0.5 text-[12px] font-medium hover:bg-accent"
+                  onClick={() => {
+                    t.action!.run()
+                    dismiss(t.id)
+                  }}
+                >
+                  {t.action.label}
+                </button>
+              )}
             </div>
             <button type="button" onClick={() => dismiss(t.id)} className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label="Dismiss">
               <X className="size-3.5" />

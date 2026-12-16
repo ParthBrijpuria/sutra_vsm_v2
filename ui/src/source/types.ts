@@ -49,8 +49,17 @@ export interface SutraSource {
 
   diff(projectId: string, from: string, to: string): Promise<string>
   rollback(projectId: string, toCommit: string): Promise<void>
-  openDeliverable(projectId: string, index: number): Promise<string | null>
+  /** Open a deliverable: a URL to open in the browser, or `opened` when the server opened it in the default app. */
+  openDeliverable(projectId: string, index: number): Promise<OpenResult>
   revealDeliverable(projectId: string, index: number): Promise<void>
+  /**
+   * Open a file in the user's default app. `path` is as shown: relative to the unit's folder when
+   * `unitId` is given, else to the workspace root. 409 (with the reason) for files that would run
+   * and for paths outside the workspace; 404 if it isn't there.
+   */
+  openFile(projectId: string, path: string, unitId?: string | null): Promise<void>
+  /** Show a file in its folder (Explorer / Finder). Same path rules as `openFile`. */
+  revealFile(projectId: string, path: string, unitId?: string | null): Promise<void>
   runDeliverable(projectId: string, index: number): Promise<RunStart>
   stopDeliverableRun(projectId: string, runId: string): Promise<void>
   deliverableRunLog(projectId: string, runId: string): Promise<string>
@@ -76,3 +85,6 @@ export function isMock(source: SutraSource): source is import('./mock').MockSour
 
 /** What Run started: the item's run command, or its serve command with the localhost URL it listens on (if known). */
 export type RunStart = { runId: string; kind: 'run' | 'serve'; url: string | null }
+
+/** What Open did: a URL for the browser, or the server opened the file in the default app itself. */
+export type OpenResult = { url: string | null; opened: boolean }
