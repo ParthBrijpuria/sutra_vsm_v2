@@ -22,12 +22,21 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
 
 ## Done
 - Read BLUEPRINT, DESIGN_DECISIONS (Q1–Q65, F1–F5), GLOSSARY, ADRs, cli-facts, `sutra/core`, split fixture.
+- **Milestone 1 complete.**
+  - `sutra/vsm/s2/`: `shape`, `graph` (cycle refused atomically, with the cycle path), `registry` (shape + path + provider checks, sha256 per version, change notices), `ownership` (unit folders, prefix-safe, overlap refused), `board` (authorless view, `decision` posts produce a `CheckRequest` for the Haiku check), `pubsub` (sender never in or named by a delivery), `coordinator` (rebuilt from events with `apply`, operations return events, `view_for(child)` is the only thing a leaf prompt may be built from). Replays `fixtures/events/split.jsonl` for `u-root` and `u-be`.
+  - Interfaces live at `<parent folder>/_interfaces/<interface-id>/…` (`neutral_interface_path`); the provider gets ownership of that path on registration. See question 5.
+  - `prompts/_common.md`, `s5.md`, `s4.md`, `s3.md` (includes the fixed 8-factor rubric), `s3_star.md`, `s2.md`, `leaf.md`, `README.md`; loader `sutra/vsm/prompts.py` (system section fixed per session, `turn:` sections per turn, missing placeholder = error).
+  - 61 tests in `tests/vsm` (`uv run pytest tests/vsm`).
 
 ## In progress
-- Milestone 1 (S2 code + prompt templates).
+- Milestone 2: role-driver base (prompt → `AgentRunner` → events), intake (S5 questions → identity → S4 activities → root S3 first structure → design approval), split proposal + rubric verdict + child identity with `Policy.narrows`. Using an in-test scripted runner until Runtime's `FakeRunner` lands.
 
 ## Blocked on
-- Nothing yet.
+- Nothing hard. Drivers are being written against my own `UnitContext` proposal (question 1) and will be adapted once the orchestrator fixes it in `sutra/core`.
 
 ## Questions for the orchestrator
-See bottom of file (kept up to date).
+1. **Shape of `context` in `RoleDriver.handle`.** What the drivers need, per unit: the `Project` (id, goal, workspace, status); the `Unit`; its signed `Contract`; its effective policy chain (organisation policy, goal brief, its own child identity); the project `IdentityStatement` (and the root's answers to intake questions); its `UnitBudget`; its parent id; its operational units as (`Unit`, `Contract`, latest `DeliverableSubmitted` summary + paths); `Settings` (max_depth, reserve_fraction, models); and the project's event history (S2 state is rebuilt from it by `Coordinator.from_events`, and follow-up answers read it). Proposal: a `UnitContext` model in `sutra/core/protocols.py` with exactly those fields plus `history: list[Event]`.
+2. **Who builds `AgentSessionSpec` and who emits `AgentCallStarted/Finished` + `BudgetConsumed`?** Proposal: VSM renders the system prompt and turn prompt and picks the json schema; the engine supplies the rest of the spec (session id, cwd, model, tools, sandbox) through the context — e.g. `context.session(role) -> (AgentSessionSpec without system_prompt, resume: bool)` — and **the engine wraps the runner** so call and budget events are emitted in one place for every role. Until told otherwise, drivers return only decision events.
+3. **Interfaces between children that don't exist yet.** `InterfaceSpec.provider/consumers` are `UnitId`s, but in a `SplitProposal` (and root S3's first structure) the children have no ids yet, and `ProposeSplitIn` has no `interfaces` field at all, so a leaf can't declare interfaces in its split. Proposal: add `key: str` to `ProposedChild`; in proposals `InterfaceSpec.provider/consumers` hold child keys and are rewritten to unit ids when the split is applied; add `interfaces: list[InterfaceSpec]` to `ProposeSplitIn`. For now the prompts use `"child:<title>"` placeholders.
+4. **VSM-internal decision documents.** Some LLM decisions have no model in `documents.py`: S2's decision check (conflicts?, which ids, description, proposed fix), S2's conflict resolution (resolution, decisions replaced, needs contract change), S3's rework routing (list of {unit id, reason} + fix-here flag), S3's conflict decision and S5's escalation ruling. Their results land in existing events (`ConflictRaised`, `ConflictResolved`, `ReworkRouted`…), so I plan to define these schemas inside `sutra/vsm/`. Say if you'd rather have them in `sutra/core`.
+5. **Interface paths leak siblings (ADR 0002).** `split.jsonl` puts `i-api` at `units/root/u-be/api.json`, inside the provider's folder, so the consumer learns the provider's folder name. I place interfaces at `<parent folder>/_interfaces/<interface-id>/<file>` instead. Runtime's workspace layout/sandbox should allow the provider to write there; the fixture could be updated to match. (The coordinator still accepts provider-folder paths, so the current fixture replays.)
