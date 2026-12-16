@@ -107,3 +107,52 @@ def test_too_many_approvals_in_one_run_fail_fast():
         for _ in range(100):
             p.tick()
     assert len([x for x, _ in api.posts if x.startswith("/api/approvals/")]) == 12
+
+
+class HoldingApi(LoopingApi):
+    """A stub server whose unit is held; a note releases it, and (optionally) it is held again."""
+
+    def __init__(self, again: bool = False) -> None:
+        self.again = again
+        super().__init__()
+
+    def ask(self) -> None:
+        self.n += 1
+        self.events.append(self.e.UnitHeld(ts=self.ts, project_id="p-loop", unit_id="u-frontend",
+                                           reason="I need the API key for the payment sandbox"))
+
+    def post(self, path: str, body=None):
+        self.posts.append((path, body))
+        if path.endswith("/note"):
+            self.events.append(self.e.UnitReleased(ts=self.ts, project_id="p-loop", unit_id="u-frontend",
+                                                   by="note", note=body["note"]))
+            if self.again:
+                self.ask()
+
+
+def test_a_held_unit_fails_the_run_unless_the_scenario_has_a_note():
+    from .live import UnitHeldFailure
+
+    api = HoldingApi()
+    p = looping_project(Approver(), api)
+    with pytest.raises(UnitHeldFailure, match="u-frontend is held .*'I need the API key for the payment sandbox'"):
+        p.tick()
+    assert api.posts == [("/api/projects/p-loop/control", {"action": "cancel"})]
+
+    api = HoldingApi()
+    p = looping_project(Approver(held_notes={"u-frontend": "use the test key in .env"}), api)
+    for _ in range(3):
+        p.tick()
+    assert api.posts == [("/api/projects/p-loop/units/u-frontend/note", {"note": "use the test key in .env"})]
+    assert not p.state.held
+
+
+def test_a_unit_held_again_and_again_is_a_loop():
+    from .live import ApprovalLoop
+
+    api = HoldingApi(again=True)
+    p = looping_project(Approver(held_note="go on"), api)
+    with pytest.raises(ApprovalLoop, match="u-frontend held 6 times"):
+        for _ in range(20):
+            p.tick()
+    assert len([x for x, _ in api.posts if x.endswith("/note")]) == 5

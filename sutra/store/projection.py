@@ -171,6 +171,7 @@ class ProjectState:
         # contract reviews by the parent's S3, per child (unit_id = the child)
         self.contract_review_requests: dict[str, list[e.ContractReviewRequested]] = {}
         self.contract_reviews: dict[str, list[e.ContractReviewed]] = {}
+        self.held: dict[str, e.UnitHeld] = {}  # units waiting on a human's note or stop
 
         # budget
         self.budgets: dict[str, UnitBudget] = {}
@@ -389,6 +390,16 @@ class ProjectState:
 
     def _on_contract_review_requested(self, ev: e.ContractReviewRequested) -> None:
         self.contract_review_requests.setdefault(self._unit_id(ev), []).append(ev)
+
+    def _on_unit_held(self, ev: e.UnitHeld) -> None:
+        self.held[self._unit_id(ev)] = ev
+
+    def _on_unit_released(self, ev: e.UnitReleased) -> None:
+        self.held.pop(self._unit_id(ev), None)
+
+    def needs_attention(self) -> int:
+        """What waits on the human: pending approvals plus held units (so the project never looks idle)."""
+        return len(self.pending_approvals()) + len(self.held)
 
     def _on_contract_reviewed(self, ev: e.ContractReviewed) -> None:
         self.contract_reviews.setdefault(self._unit_id(ev), []).append(ev)

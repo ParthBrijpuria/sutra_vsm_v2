@@ -839,6 +839,20 @@ class ProjectOrchestrator:
         else:
             raise EngineError(f"unknown action {action}")
 
+    async def release_unit(self, unit_id: str, by: str, note: str = "") -> e.UnitReleased:
+        """The human answers a held unit: a note ("note") or "stop". Refused unless the unit is held."""
+        if unit_id not in self.state.units:
+            raise EngineError(f"unknown unit {unit_id}")
+        if unit_id not in self.state.held:
+            raise EngineError(f"{unit_id} is not held")
+        note = note.strip()
+        if by == "note" and not note:
+            raise ValueError("the note is empty")
+        [stored] = await self.append(e.UnitReleased(ts=self.now(), project_id=self.project_id, unit_id=unit_id,
+                                                   by=by, note=note if by == "note" else ""))
+        await self.wait_applied(stored.seq)
+        return stored
+
     async def retry_driver(self, unit_id: str, failure_seq: int) -> None:
         """The user retries a failed driver: append DriverRetried and run the trigger event again for
         the driver(s) of that role whose job failed on it. Refused if already retried."""

@@ -412,3 +412,36 @@ def test_retry_route_refuses_what_is_not_a_driver_failure(env):
         r = client.post(f"/api/projects/{pid}/units/u-root/retry", json={"failure_seq": 2})
         assert r.status_code == 409 and "not a driver failure" in r.json()["detail"]
         assert client.post(f"/api/projects/{pid}/units/u-x/retry", json={"failure_seq": 2}).status_code == 404
+
+
+def test_held_unit_note_and_stop_routes(env):
+    tmp_path, home = env
+    app, services, _, _ = make_app(tmp_path, home)
+    with TestClient(app) as client:
+        pid = create(client, tmp_path)["id"]
+        url = f"/api/projects/{pid}/units/u-root"
+        assert client.post(f"{url}/note", json={"note": "try X"}).status_code == 409  # not held
+        assert client.post(f"{url}/stop").status_code == 409
+        assert client.post(f"/api/projects/{pid}/units/u-x/stop").status_code == 404
+        before = next(p for p in client.get("/api/projects").json() if p["id"] == pid)["needs_approval"]
+
+        def hold():
+            inject(client, services, pid, e.UnitHeld(**base(client, services, pid), unit_id="u-root",
+                                                     reason="I can't reach the payment API"))
+
+        hold()
+        orch = services.engine.projects[pid]
+        assert orch.state.held["u-root"].reason == "I can't reach the payment API"
+        listed = next(p for p in client.get("/api/projects").json() if p["id"] == pid)
+        assert listed["needs_approval"] == before + 1  # a held unit needs the human: the project isn't idle
+        assert client.post(f"{url}/note", json={"note": ""}).status_code == 422
+        assert client.post(f"{url}/note", json={"note": "   "}).status_code == 422
+        assert client.post(f"{url}/note", json={"note": " use the sandbox key "}).status_code == 200
+        released = orch.state.history[-1]
+        assert (released.type, released.by, released.note) == ("unit_released", "note", "use the sandbox key")
+        assert "u-root" not in orch.state.held
+        assert client.post(f"{url}/note", json={"note": "again"}).status_code == 409  # released already
+
+        hold()
+        assert client.post(f"{url}/stop").json()["ok"] is True
+        assert (orch.state.history[-1].by, orch.state.held) == ("stop", {})

@@ -340,6 +340,21 @@ startup check for the Claude CLI.
     counted, never replayed history. Tests: a self-feeding driver is held after about 50 events and can be
     stopped; a loop with an agent call each round and events spread over time are not flagged.
 
+- **Held units (core a941f96):**
+  - **Projection:** `held: dict[unit_id, UnitHeld]`, set on `unit_held`, popped on any `unit_released`.
+    `needs_attention()` = pending approvals + held units; `ProjectSummary.needs_approval` uses it, so a project
+    with a held unit doesn't look idle.
+  - **Routes:** `POST /api/projects/{id}/units/{uid}/note {note}` → `UnitReleased(by="note", note)` (the note is
+    trimmed; 422 if empty or blank). `POST .../units/{uid}/stop` → `UnitReleased(by="stop")`. Both give 409
+    unless the unit is held, and 404 for an unknown unit (`ProjectOrchestrator.release_unit`). The engine does
+    nothing else on a release; VSM's drivers react.
+  - **Harness:** a held unit fails the run at once with `UnitHeldFailure` and the unit's reason. The harness
+    never stops a unit. The exception is a scenario that gives a note (`Approver.held_notes[unit]` or
+    `held_note`): the harness sends it once per hold. A unit held more than `max_same` times for the same
+    reason is an `ApprovalLoop`.
+  - **DemoRunner:** no change. Its turns never get stuck, so it never causes a hold.
+  - Tests: the API (409, 422, note, stop, needs_approval); the harness (fail fast, a note sent once, a repeated hold).
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =

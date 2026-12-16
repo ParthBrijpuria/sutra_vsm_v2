@@ -80,6 +80,10 @@ class ApprovalLoop(AssertionError):
     """The run keeps asking the human the same thing: fail fast instead of answering forever."""
 
 
+class UnitHeldFailure(AssertionError):
+    """A unit is held waiting for a human's note and the scenario gave none: fail fast with its reason."""
+
+
 # ---------------------------------------------------------------- fake scripts
 def step(role: str, unit: str | None = None, purpose: str | None = None, *, structured: Any = None,
          tools: tuple = (), cost: float = 0.01, turns: int = 1, ok: bool = True, error_kind: str | None = None,
@@ -114,6 +118,8 @@ class Approver:
     - signals: `signals[trigger]` is the choice ("grant", "deny", "continue", "stop"); a trigger not
       listed uses `default_signal`; None leaves it pending
     - change requests: approve when `change_requests` is True
+    - held units (`UnitHeld`): sent `held_notes[unit_id]`, else `held_note`; with neither the run fails at
+      once (`UnitHeldFailure`, with the unit's reason). A held unit is never stopped by the harness
     - loop guard: more than `max_same` approvals of the same kind and title for one unit, or more than
       `max_total` in all, fail the run (`ApprovalLoop`, the project is cancelled) instead of answering forever
     """
@@ -124,6 +130,8 @@ class Approver:
     signals: dict[str, str | None] = field(default_factory=dict)
     default_signal: str | None = "continue"
     change_requests: bool | None = True
+    held_note: str | None = None
+    held_notes: dict[str, str] = field(default_factory=dict)
     max_same: int = 5
     max_total: int = 60
     decided: list[tuple[str, dict]] = field(default_factory=list)
@@ -330,6 +338,27 @@ class Project:
                     raise ApprovalLoop(f"approval loop: {loop}; last events: {last}")
             self.approver.decided.append((ap.id, decision))
             self.api.post(f"/api/approvals/{ap.id}", decision)
+        for uid, hold in list(s.held.items()):
+            if any(aid == f"held-{hold.seq}" for aid, _ in self.approver.decided):
+                continue  # this hold was answered; the release is on its way
+            note = self.approver.held_notes.get(uid, self.approver.held_note)
+            last = [f"{ev.seq} {ev.type} {ev.unit_id or ''}".rstrip() for ev in self.events[-12:]]
+            if note is None:
+                try:
+                    self.api.post(f"/api/projects/{self.id}/control", {"action": "cancel"})
+                finally:
+                    raise UnitHeldFailure(f"{uid} is held waiting for a human note: {hold.reason!r}; "
+                                          f"last events: {last}")
+            key = (uid, "held", hold.reason)
+            self.approver.asked[key] = self.approver.asked.get(key, 0) + 1
+            if self.approver.asked[key] > self.approver.max_same:
+                try:
+                    self.api.post(f"/api/projects/{self.id}/control", {"action": "cancel"})
+                finally:
+                    raise ApprovalLoop(f"approval loop: {uid} held {self.approver.asked[key]} times for "
+                                       f"{hold.reason!r}; last events: {last}")
+            self.approver.decided.append((f"held-{hold.seq}", {"note": note}))
+            self.api.post(f"/api/projects/{self.id}/units/{uid}/note", {"note": note})
 
     def wait_for(self, pred: Callable[[Project], bool], what: str, timeout: float) -> None:
         end = time.monotonic() + timeout

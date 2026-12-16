@@ -35,6 +35,7 @@ from sutra.core.api import (
     ProjectSummary,
     ReclassifyRequest,
     RetryRequest,
+    UnitNoteRequest,
     RunOutput,
     StreamMessage,
 )
@@ -115,7 +116,7 @@ def multi_line(item: Any, kind: str) -> str | None:
 def summary(orch: ProjectOrchestrator) -> ProjectSummary:
     s = orch.state
     return ProjectSummary(id=s.project.id, name=s.project.name, goal=s.project.goal, workspace=s.project.workspace,
-                          status=s.project.status, needs_approval=len(s.pending_approvals()),
+                          status=s.project.status, needs_approval=s.needs_attention(),
                           created_at=s.project.created_at.isoformat(), last_event_seq=s.last_seq)
 
 
@@ -324,6 +325,25 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(404, f"unknown unit {uid}")
         await orch.retry_driver(uid, req.failure_seq)
         return {"ok": True}
+
+    # ------------------------------------------------------------ held units (a human's note or stop)
+    async def release(pid: str, uid: str, by: str, note: str = ""):
+        orch = project(pid)
+        if uid not in orch.state.units:
+            raise HTTPException(404, f"unknown unit {uid}")
+        try:
+            stored = await orch.release_unit(uid, by, note)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"ok": True, "seq": stored.seq}
+
+    @app.post("/api/projects/{pid}/units/{uid}/note")
+    async def note_unit(pid: str, uid: str, req: UnitNoteRequest):
+        return await release(pid, uid, "note", req.note)
+
+    @app.post("/api/projects/{pid}/units/{uid}/stop")
+    async def stop_unit(pid: str, uid: str):
+        return await release(pid, uid, "stop")
 
     # ------------------------------------------------------------ transcripts and report
     @app.get("/api/projects/{pid}/units/{uid}/transcript")
