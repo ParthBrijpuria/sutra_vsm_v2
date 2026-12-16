@@ -176,19 +176,25 @@ class S3IntakeDriver(BaseDriver):
                 return problems + ["split is true but no structure was given"]
             if not fs.split:
                 return problems
-            proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path)
+            proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path, available=available)
             return problems + check_proposal(proposal, available) + process_criteria_in(proposal)
 
         def advise(fs: FirstStructure) -> list[str]:
             if not (fs.split and fs.structure):
                 return []
-            proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path)
+            proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path, available=available)
             return joint_criteria_in(proposal) + own_share_problems(proposal, available)
 
         fs = await self.decide(runner, view, "first_structure", FirstStructure, purpose="first structure",
                                check=check, advise=advise, identity=render.identity(view.identity), analysis=render.doc(event.analysis),
                                budget=render.budget(available), max_depth=view.settings.max_depth,
                                root_requirements=root_requirements_text(), unit_id=view.unit.id)
-        structure = normalise_proposal(fs.structure, view.unit.id, view.unit.path) if fs.split and fs.structure else None
-        return [ev.DesignProposed(**self.base(view, view.unit.id), analysis=event.analysis,
+        fixes: list[str] = []
+        structure = (normalise_proposal(fs.structure, view.unit.id, view.unit.path, available=available, fixes=fixes)
+                     if fs.split and fs.structure else None)
+        analysis = event.analysis
+        if fixes:  # what Sutra fixed itself, shown with the design
+            analysis = analysis.model_copy(update={"notes": (analysis.notes + "\n\nSutra fixed in the structure: "
+                                                             + "; ".join(fixes) + ".").strip()})
+        return [ev.DesignProposed(**self.base(view, view.unit.id), analysis=analysis,
                                   contract=root_contract(view, fs), structure=structure)]

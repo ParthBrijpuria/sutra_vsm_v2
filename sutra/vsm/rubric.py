@@ -31,13 +31,24 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "child"
 
 
-def normalise_proposal(proposal: SplitProposal, unit_id: str, unit_path: str) -> SplitProposal:
+def normalise_proposal(proposal: SplitProposal, unit_id: str, unit_path: str, *,
+                       available: BudgetBundle | None = None, fixes: list[str] | None = None) -> SplitProposal:
     """Deterministic clean-up, applied before checking:
     - `unit_id` is the splitting unit's (never trust the model with it);
     - every child gets a unique key (from its title when missing);
     - interface paths are moved under `<unit_path>/_interfaces/<id>/` (keeping the file name);
     - each child's provides/consumes are made consistent with the interfaces' provider/consumers.
+    Harmless structural slips are fixed here instead of costing a repair turn (real s8: two children's files for
+    the parent modelled as interfaces with no consumers failed the whole first structure). Each fix is described
+    in `fixes`, when given:
+    - consumers that are the provider itself, repeated or unknown are dropped;
+    - an interface left with no consumers is dropped: an output for the parent is the child's deliverable;
+    - a repeated interface id gets a suffix;
+    - with `available`, children's budgets that exceed it are scaled down to fit.
+    Real contradictions (an unknown provider, a cycle, a child without criteria, fewer than two children) stay
+    problems for `check_proposal`.
     """
+    notes = fixes if fixes is not None else []
     children: list[ProposedChild] = []
     used: set[str] = set()
     for c in proposal.children:
@@ -57,18 +68,63 @@ def normalise_proposal(proposal: SplitProposal, unit_id: str, unit_path: str) ->
         ref = ref.removeprefix("child:").strip()
         return original_keys.get(ref) or by_title.get(slug(ref)) or ref
 
+    keys = {c.key for c in children}
     interfaces: list[InterfaceSpec] = []
+    ids: set[str] = set()
     for spec in proposal.interfaces:
+        provider = resolve(spec.provider)
+        consumers: list[str] = []
+        for ref in spec.consumers:
+            c = resolve(ref)
+            if c == provider or c in consumers:
+                continue
+            if c not in keys:
+                notes.append(f"interface {spec.id!r}: dropped consumer {ref!r}, which is not one of the children")
+                continue
+            consumers.append(c)
+        if not consumers and provider in keys:
+            notes.append(f"interface {spec.id!r} had no consumers among the children, so it was dropped: an output for "
+                         f"the parent is the child's deliverable, not an interface")
+            continue
+        iid, n = spec.id, 1
+        while iid in ids:
+            n += 1
+            iid = f"{spec.id}-{n}"
+        if iid != spec.id:
+            notes.append(f"a second interface {spec.id!r} was renamed {iid!r}")
+        ids.add(iid)
         filename = posixpath.basename(spec.path.replace("\\", "/")) or "artifact"
         interfaces.append(spec.model_copy(update={
-            "provider": resolve(spec.provider),
-            "consumers": [resolve(c) for c in spec.consumers],
-            "path": neutral_interface_path(unit_path, spec.id, filename),
+            "id": iid, "provider": provider, "consumers": consumers,
+            "path": neutral_interface_path(unit_path, iid, filename),
         }))
     provides = {c.key: sorted({s.id for s in interfaces if s.provider == c.key}) for c in children}
     consumes = {c.key: sorted({s.id for s in interfaces if c.key in s.consumers}) for c in children}
     children = [c.model_copy(update={"provides": provides[c.key], "consumes": consumes[c.key]}) for c in children]
+    if available is not None:
+        children = _fit_budgets(children, available, notes)
     return proposal.model_copy(update={"unit_id": unit_id, "children": children, "interfaces": interfaces})
+
+
+def _fit_budgets(children: list[ProposedChild], available: BudgetBundle, notes: list[str]) -> list[ProposedChild]:
+    """Children asking for more than the unit can carve are scaled down so that, together, they leave the unit its
+    own share (see `own_share_problems`)."""
+    total = BudgetBundle.zero()
+    for c in children:
+        total = total + c.budget
+    if total.fits_within(available):
+        return children
+    target = (available.cost_usd * (1 - OWN_SHARE),
+              max(0, available.turns - max(OWN_MIN_TURNS, round(available.turns * OWN_SHARE))),
+              available.seconds * (1 - OWN_SHARE))
+    ratios = [a / t for a, t in zip(target, (total.cost_usd, total.turns, total.seconds), strict=True) if t > a]
+    factor = min(ratios) * (1 - 1e-9)  # float sums must still fit
+    out = [c.model_copy(update={"budget": BudgetBundle(cost_usd=c.budget.cost_usd * factor,
+                                                       turns=int(c.budget.turns * factor),
+                                                       seconds=int(c.budget.seconds * factor))}) for c in children]
+    notes.append(f"the children's budgets ({total.cost_usd:.2f} USD, {total.turns} turns, {total.seconds} s) exceeded "
+                 f"what this unit can carve, so each was scaled to {factor:.0%}, leaving this unit its own share")
+    return out
 
 
 def check_proposal(proposal: SplitProposal, available: BudgetBundle | None = None) -> list[str]:

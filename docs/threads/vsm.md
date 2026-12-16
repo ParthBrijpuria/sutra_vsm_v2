@@ -242,6 +242,16 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
     - An empty "continue" on a stuck escalation about approval runs the correction (up to two per unit) before the hold logic.
   - **S3 criteria:** "the human approved…", "approved by the human", "human-approved" are process criteria now (the run's contract had "ra-2: the first POST ran only after the human approved that exact outbound action").
   - Tests: `tests/e2e/test_approval_wait.py` (replay: waiting, then blocked; each corrected once, then Ready with no escalation, review or hold), plus unit tests in `test_drivers_stall.py`.
+- **Real s8: the first structure failed on interfaces with no consumers.** Each child's file for the root was modelled as an interface ("poem-file", "facts-file"); the repair turn kept them, so DriverFailed and the project stalled.
+  - **Harmless slips are now fixed in `normalise_proposal`** (with notes in `fixes=`):
+    - consumers that are the provider, repeated or unknown are dropped;
+    - an interface left with no consumers is dropped ("an output for the parent is the child's deliverable");
+    - a repeated interface id gets a suffix;
+    - with `available` (the first structure only), over-budget children are scaled down so they leave the unit its own share.
+  - **Still hard:** an unknown provider, cycles, a child without criteria, fewer than two children, process criteria and manifest field problems.
+  - **Where the fixes show:** in the first structure, the fixes go into the design's analysis notes ("Sutra fixed in the structure: …"). For a leaf's split proposal they go into S3's judge notes. Budgets aren't scaled there, because the engine applies an approved proposal as the leaf sent it.
+  - The s3 prompt says an interface joins children.
+  - Tests: `tests/vsm/test_structure_fixes.py` (the s8 case passes with no repair turn). `test_drivers_intake` over-budget now expects scaling, not a repair.
 
 ## From Engine
 - **Contract reviews and ephemeral turns (core 2e0d1bf):**

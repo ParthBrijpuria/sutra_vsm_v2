@@ -180,13 +180,17 @@ async def test_first_structure_with_split_is_normalised():
     assert s.children[0].provides == ["i-api"] and s.children[1].consumes == ["i-api"]
 
 
-async def test_first_structure_over_budget_is_repaired():
-    r = ScriptedRunner().add("first structure", first_structure_split(cost_each=50)) \
-        .add("first structure (repair)", first_structure_split())
+async def test_first_structure_over_budget_is_scaled_to_fit_without_a_repair_turn():
+    from sutra.vsm.rubric import check_proposal, own_share_problems
+
+    r = ScriptedRunner().add("first structure", first_structure_split(cost_each=50))
+    view = intake_view(identity=IDENTITY)
     (out,) = await driver(S3IntakeDriver).handle(ev.AnalysisRecorded(**base(unit_id="u-root"), analysis=ANALYSIS),
-                                                 intake_view(identity=IDENTITY), r)
-    assert "exceed what can be carved" in r.calls[1].turn.prompt
-    assert out.structure is not None
+                                                 view, r)
+    assert r.purposes() == ["first structure"]
+    available = view.budget.available
+    assert check_proposal(out.structure, available) == [] and own_share_problems(out.structure, available) == []
+    assert "budgets" in out.analysis.notes and "scaled to" in out.analysis.notes
 
 
 async def test_split_flag_without_structure_is_repaired():

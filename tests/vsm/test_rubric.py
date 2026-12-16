@@ -53,7 +53,7 @@ def test_check_proposal_finds_problems():
     problems = "\n".join(check_proposal(p, BudgetBundle(cost_usd=1.5, turns=500, seconds=5000)))
     assert "cycle" in problems
     assert "unknown child keys ['zz']" in problems
-    assert "'i4' has no consumers" in problems
+    assert "no consumers" not in problems  # normalise drops it (an output for the parent isn't an interface)
     assert "exceed what can be carved" in problems
 
 

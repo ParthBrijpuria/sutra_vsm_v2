@@ -48,7 +48,8 @@ class SplitJudgeDriver(BaseDriver):
         if proposer is None:
             return []
         proposer_path = proposer.path
-        proposal = normalise_proposal(event.proposal, proposer_id, proposer_path)
+        fixes: list[str] = []  # budgets aren't scaled here: an approval applies the proposal as the leaf sent it
+        proposal = normalise_proposal(event.proposal, proposer_id, proposer_path, fixes=fixes)
         child_depth = proposer.depth + 1
         cap = view.settings.max_depth
 
@@ -82,6 +83,8 @@ class SplitJudgeDriver(BaseDriver):
                            "can't verify them; counter with them rewritten instead):\n" + "\n".join(f"- {p}" for p in joint))
         else:
             notes_joint = ""
+        if fixes:
+            notes_joint += "\n\nSutra tidied the proposal: " + "; ".join(fixes) + "."
         notes = ("\n\nProblems Sutra found in the proposal (a proposal with these can't be approved as it "
                  "stands):\n" + "\n".join(f"- {p}" for p in problems)) if problems else ""
         verdict = await self.decide(
