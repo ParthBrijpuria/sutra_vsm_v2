@@ -149,6 +149,15 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
   - **Fix:** `pydantic_core.to_jsonable_python(kwargs)` converts nested models too. Every exception in a tool function now becomes an SDK `ToolError` with `"<Type>: <message>"`, so the model sees it. The traceback is logged to `<session dir>/mcp-server.log`. The relay logs a traceback for any non-`ToolError` failure on the engine side.
   - **Regression test:** `tests/mcp/test_server_tools.py` uses the 8 distinct real inputs from the transcript (`tests/mcp/fixtures/propose_split_real_s3_midsplit.json`). They go through the server function as JSON, then end to end through the handlers for u-practice mid-work: all 8 give `split_proposed` with `mid_work=true`. Further tests check that failures carry their message. I confirmed 10 of these tests fail with the old conversion.
 
+- **`mid_work` on `split_proposed` (real s3 run 2: flashcards.csv written, then a split in the same turn, recorded as `mid_work=false`):**
+  - Only Runtime's `propose_split` handler decides it; VSM (`drivers/splits.py`, `report.py`) only reads it. It used to look only for an earlier `progress_reported`/`deliverable_submitted`.
+  - It is now true when any of these holds:
+    - `keep_completed_work` is set;
+    - the unit earlier reported progress, submitted, published an interface or posted to S2;
+    - there is any file in the unit's folder, `output/` and `scratch/` included, `_interfaces/` excluded.
+  - Built-in tool calls (`Write` and so on) never reach Sutra's handlers. Their effect, files, is what counts.
+  - Tests: `tests/mcp/test_handlers.py::test_mid_work`, a table including the real case.
+
 ## In progress
 - **`check_manifest` (VSM Q16, orchestrator request 2026-12-16):**
   - A new MCP tool for the `leaf` and `s3` roles. Input `{}`, read-only (no event, no permission prompt).

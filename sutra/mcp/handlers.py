@@ -10,10 +10,12 @@ never to anything the model says. Inputs are validated against `sutra.core.tools
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
@@ -133,9 +135,25 @@ class SutraToolHandlers:
             )
         except ValidationError as exc:
             raise ToolError(f"Invalid split proposal: {_short_errors(exc)}") from exc
-        mid_work = any(e.type in ("progress_reported", "deliverable_submitted") for e in await self._unit_events(ctx))
+        mid_work = await self._has_done_work(ctx, proposal.keep_completed_work)
         await self._append(ev.SplitProposed(**self._base(ctx), proposal=proposal, mid_work=mid_work))
         return {"ok": True, "status": "submitted to your parent's S3 for a decision"}
+
+    async def _has_done_work(self, ctx: ToolContext, keep_completed_work: str) -> bool:
+        """Whether the unit has done any work before proposing this split (SplitProposed.mid_work): it kept
+        completed work, reported progress, submitted, published an interface or posted to S2, or there is
+        a file in its folder (its output/ included; `_interfaces/` excluded). Files count because a first
+        turn can write and then propose a split with no Sutra tool call in between (real s3 run 2)."""
+        if keep_completed_work.strip():
+            return True
+        events = await self.store.read(ctx.project_id)
+        if any(e.unit_id == ctx.unit_id and e.type in WORK_EVENTS for e in events):
+            return True
+        workspace = next((e.workspace for e in events if e.type == "project_created"), None)
+        folder = next((e.path for e in events if e.type == "unit_created" and e.unit_id == ctx.unit_id), None)
+        if not workspace or not folder:
+            return False
+        return await asyncio.to_thread(_has_files, Path(workspace) / folder)
 
     async def _t_check_manifest(self, ctx: ToolContext, _data: Any) -> dict[str, Any]:
         """Read-only (VSM Q16): the same checks and messages the root audit uses. No event."""
@@ -221,6 +239,20 @@ class SutraToolHandlers:
             )
         )
         return {"ok": True, "approval_id": approval_id, "status": "pending: the decision arrives in a later turn"}
+
+
+WORK_EVENTS = ("progress_reported", "deliverable_submitted", "interface_published", "s2_message_posted")
+
+
+def _has_files(folder: Path) -> bool:
+    """Any regular file under the unit's folder, skipping `_interfaces/` (published for others)."""
+    if not folder.is_dir():
+        return False
+    for dirpath, dirnames, filenames in os.walk(folder):
+        dirnames[:] = [d for d in dirnames if d != "_interfaces"]
+        if filenames:
+            return True
+    return False
 
 
 def _short_errors(exc: ValidationError) -> str:

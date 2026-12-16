@@ -225,3 +225,53 @@ async def test_raise_signal_repeated_audit_failure_goes_to_the_parent_first(env)
     out = await h.call(ctx(), "raise_signal", {"trigger": "repeated_audit_failure", "detail": "3 fails"})
     assert out["ok"] is False and out["declined"]
     assert len(store.all(P)) == before
+
+
+# ------------------------------------------------------------ mid_work (real s3 run 2: files written, then split, same turn)
+async def _project_with_workspace(store, ws):
+    from sutra.core.domain import BudgetBundle
+
+    await store.append(ev.ProjectCreated(
+        ts=T, project_id=P, unit_id=None, name="n", goal="g", workspace=str(ws),
+        budget=BudgetBundle(cost_usd=1, turns=1, seconds=1),
+        goal_brief=Policy(kind=PolicyLayerKind.GOAL_BRIEF), organisation_policy=Policy(kind=PolicyLayerKind.ORGANISATION)))
+
+
+SPLIT = {"reason": "big", "driver": "technology", "children": [child("x"), child("y")]}
+
+
+@pytest.mark.parametrize("setup,expected", [
+    ("nothing", False),
+    ("only an empty output folder", False),
+    ("only a published interface file", False),
+    ("a file in output/ (real run 2)", True),
+    ("a scratch file", True),
+    ("keep_completed_work given", True),
+    ("an interface published earlier", True),
+    ("an S2 post earlier", True),
+])
+async def test_mid_work(env, tmp_path, setup, expected):
+    store, h = env
+    await _project_with_workspace(store, tmp_path)
+    unit = tmp_path / "units" / "root" / "a"
+    (unit / "output").mkdir(parents=True)
+    split = dict(SPLIT)
+    if setup == "only a published interface file":
+        (unit / "_interfaces" / "i").mkdir(parents=True)
+        (unit / "_interfaces" / "i" / "x.json").write_text("{}")
+    elif setup == "a file in output/ (real run 2)":
+        (unit / "output" / "practice").mkdir()
+        (unit / "output" / "practice" / "flashcards.csv").write_text("verb,meaning\nhablar,to speak\n")
+    elif setup == "a scratch file":
+        (unit / "scratch").mkdir()
+        (unit / "scratch" / "notes.txt").write_text("x")
+    elif setup == "keep_completed_work given":
+        split["keep_completed_work"] = "output/practice/flashcards.csv: 58 rows"
+    elif setup == "an interface published earlier":
+        await store.append(ev.InterfacePublished(ts=T, project_id=P, unit_id="u-a", interface_id="i", path="p",
+                                                 valid=True, problems=[]))
+    elif setup == "an S2 post earlier":
+        await h.call(ctx(), "post_to_s2", {"topic": "t", "text": "x"})
+    await h.call(ctx(), "propose_split", split)
+    last = store.all(P)[-1]
+    assert last.type == "split_proposed" and last.mid_work is expected
