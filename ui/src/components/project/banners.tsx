@@ -4,6 +4,7 @@ import type { SutraState } from '@/model/state'
 import { navigate } from '@/hooks/use-route'
 import { TRIGGER_LABEL } from '@/model/labels'
 import { clock } from '@/lib/format'
+import { onePrefix } from '@/lib/short'
 import { cn } from '@/lib/utils'
 
 interface Banner {
@@ -34,7 +35,8 @@ export function Banners({ state, projectId }: { state: SutraState; projectId: st
       key: `sig-${sig.id}`,
       tone: 'bad',
       icon: ShieldAlert,
-      text: `${TRIGGER_LABEL[sig.trigger]}: ${sig.detail}`,
+      // Short first: the card's one-line title; the detail is in Approvals.
+      text: a.title ? `${TRIGGER_LABEL[sig.trigger]}: ${a.title}` : `${TRIGGER_LABEL[sig.trigger]}: ${onePrefix(sig.detail)}`,
       action: { label: 'Decide', view: 'approvals' },
     })
   }
@@ -50,7 +52,7 @@ export function Banners({ state, projectId }: { state: SutraState; projectId: st
   if (p.cancelled) out.push({ key: 'cancelled', tone: 'info', icon: CircleAlert, text: 'This project was cancelled. Completed work stays in the workspace.' })
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 p-3">
+    <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 p-3 lg:px-[200px]">
       <AnimatePresence initial={false}>
         {out.map((b) => (
           <motion.div
@@ -61,14 +63,14 @@ export function Banners({ state, projectId }: { state: SutraState; projectId: st
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.2 }}
             className={cn(
-              'pointer-events-auto flex max-w-[640px] items-center gap-2.5 rounded-xl border bg-panel/95 py-2 pr-2 pl-3 text-[12.5px] shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25)] backdrop-blur',
+              'pointer-events-auto flex max-w-[min(640px,100%)] items-center gap-2.5 rounded-xl border bg-panel/95 py-2 pr-2 pl-3 text-[12.5px] shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25)] backdrop-blur',
               b.tone === 'bad' && 'border-failed/40',
               b.tone === 'warn' && 'border-blocked/40',
             )}
             role="status"
           >
             <b.icon className={cn('size-4 shrink-0', b.tone === 'bad' ? 'text-failed' : b.tone === 'warn' ? 'text-blocked' : 'text-muted-foreground')} />
-            <span className="min-w-0 flex-1">{b.text}</span>
+            <span className="min-w-0 flex-1 truncate" title={b.text}>{b.text}</span>
             {b.action && (
               <button
                 type="button"

@@ -320,8 +320,8 @@ export const EnvNode = memo(function EnvNode({ data }: NodeProps<EnvNodeT>) {
       <span className="shrink-0 font-medium text-muted-foreground">Environment</span>
       {empty && <span className="truncate">{preview ? 'output files and outbound actions' : 'no output files or outbound actions yet'}</span>}
       {files.slice(0, MAX_ENV).map((p) => (
-        <span key={p} className="nodrag nopan min-w-0 shrink" data-testid="env-file">
-          <FileChip projectId={state.project.id} path={p} unitId={at} className="max-w-[220px]" />
+        <span key={p} className="nodrag nopan flex min-w-0 max-w-[220px] shrink" data-testid="env-file">
+          <FileChip projectId={state.project.id} path={p} unitId={at} className="max-w-full min-w-0" />
         </span>
       ))}
       {actions.slice(0, MAX_ENV).map((a) => {

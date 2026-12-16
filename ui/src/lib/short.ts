@@ -36,3 +36,8 @@ export function auditLine(result: Pick<AuditResult, 'passed' | 'results' | 'summ
   const title = c ? criterionTitle(c) : failed[0].criterion_id
   return `✗ failed: ${title}${failed.length > 1 ? ` (+${failed.length - 1} more)` : ''}`
 }
+
+/** Older signals repeat the tool name ("Bash: Bash: …"); show it once. */
+export function onePrefix(text: string): string {
+  return text.replace(/\b([A-Z][\w-]*): \1: /g, '$1: ')
+}
