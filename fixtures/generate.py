@@ -243,7 +243,7 @@ def split() -> Stream:
           detail="npm install", tool_name="Bash", tool_input={"command": "npm install"}, options=["once", "unit", "run", "deny"])
     s.add(e.ApprovalResolved, "u-fe", approval_id="ap-perm", approved=True, scope=e.ApprovalScope.RUN, dt=12)
     s.add(e.AlgedonicSignalRaised, "u-fe", signal_id="sig1", trigger=e.AlgedonicTrigger.LOW_BUDGET, detail="Frontend has 8% of its turns left")
-    s.add(e.ApprovalRequested, "u-fe", approval_id="ap-sig", kind=e.ApprovalKind.SIGNAL, title="Frontend is low on budget",
+    s.add(e.ApprovalRequested, "u-fe", approval_id="ap-sig", kind=e.ApprovalKind.SIGNAL, title="Frontend is low on budget", signal_id="sig1",
           detail="Grant 50 turns from the root reserve?", options=["grant", "deny"])
     s.add(e.ApprovalResolved, "u-fe", approval_id="ap-sig", approved=True, choice="grant", dt=10)
     s.add(e.ReserveDrawn, "u-fe", from_unit_id="u-root", amount=BudgetBundle(cost_usd=0.4, turns=50, seconds=600), reason="signal approved")
@@ -279,7 +279,7 @@ def split() -> Stream:
     s.call("u-root", Role.S5, "classify follow-up", model="opus", cost=0.01, turns=1)
     s.add(e.FollowUpClassified, follow_up_id="f2", classification=d.FollowUpClassification(kind=d.FollowUpKind.CHANGE_REQUEST, reason="Asks for new work"))
     s.add(e.ChangeRequestQueued, change_request_id="cr1", follow_up_id="f2", text="Add dark mode and CSV export", position=1)
-    s.add(e.ApprovalRequested, "u-root", approval_id="ap-cr1", kind=e.ApprovalKind.CHANGE_REQUEST, title="Approve change request",
+    s.add(e.ApprovalRequested, "u-root", approval_id="ap-cr1", kind=e.ApprovalKind.CHANGE_REQUEST, title="Approve change request", change_request_id="cr1",
           detail="Dark mode -> Frontend; CSV export -> new unit. Top-up: medium")
     s.add(e.ApprovalResolved, "u-root", approval_id="ap-cr1", approved=True, dt=8)
     s.add(e.BudgetToppedUp, "u-root", amount=BudgetBundle(cost_usd=3.0, turns=200, seconds=2400), change_request_id="cr1")
@@ -329,7 +329,7 @@ def failed() -> Stream:
                                                           child("Restaurants", "Menus", BudgetBundle(cost_usd=0.5, turns=30, seconds=300))]), mid_work=True)
     s.add(e.AlgedonicSignalRaised, "u-root", signal_id="sig1", trigger=e.AlgedonicTrigger.LIMIT_EXCEEDED,
           detail="The split needs more budget than the root has left")
-    s.add(e.ApprovalRequested, "u-root", approval_id="ap-sig", kind=e.ApprovalKind.SIGNAL, title="Not enough budget to split",
+    s.add(e.ApprovalRequested, "u-root", approval_id="ap-sig", kind=e.ApprovalKind.SIGNAL, title="Not enough budget to split", signal_id="sig1",
           detail="Add budget or stop", options=["add budget", "stop"])
     s.add(e.ApprovalResolved, "u-root", approval_id="ap-sig", approved=False, choice="stop", dt=30)
     s.call("u-root", Role.S4, "failure analysis", model="opus")
