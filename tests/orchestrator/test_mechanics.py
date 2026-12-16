@@ -1149,3 +1149,71 @@ async def test_repeat_low_budget_ask_shows_the_grants_and_puts_stop_first(make_e
     await orch.append(e.ProgressReported(ts=orch.now(), project_id="p-test", unit_id=k, text="later"))
     await orch.idle()
     assert signals.repeat_context(orch.state, k) is None
+
+
+# ------------------------------------------------------------------ one-off sessions (AgentTurn.ephemeral, Q17)
+async def test_ephemeral_turn_runs_in_a_one_off_session(make_engine, new_project, runner):
+    from sutra.core.protocols import AgentTurn
+    from sutra.orchestrator.metered import EngineUnitRunner
+    from sutra.orchestrator.sessions import session_id
+
+    engine = make_engine()
+    orch = await new_project(engine)
+    own = session_id("p-test", "u-root", Role.S5)
+    unit = EngineUnitRunner(orch, "u-root")
+    spent_before = orch.state.budgets["u-root"].spent
+    for _ in range(2):
+        assert (await unit.call(Role.S5, "S5", AgentTurn(prompt="child identity", ephemeral=True))).ok
+    await orch.idle()
+    (s1, _, r1), (s2, _, r2) = runner.calls
+    assert not r1 and not r2  # never resumed
+    assert len({s1.session_id, s2.session_id, own}) == 3  # a fresh id each time, never the unit's own
+    assert ("u-root", "s5") not in orch.state.sessions and not orch.has_session("u-root", "s5")
+    assert orch.state.budgets["u-root"].spent.cost_usd == pytest.approx(spent_before.cost_usd + 0.02)  # the unit pays
+    # the unit's own S5 session is untouched: its next ordinary turn starts it, the one after resumes it
+    await unit.call(Role.S5, "S5", AgentTurn(prompt="identity"))
+    await orch.idle()
+    await unit.call(Role.S5, "S5", AgentTurn(prompt="revise identity"))
+    (s3, _, r3), (s4, _, r4) = runner.calls[2:]
+    assert (s3.session_id, r3) == (own, False) and (s4.session_id, r4) == (own, True)
+
+
+async def test_ephemeral_retry_starts_another_one_off_session(make_engine, new_project, runner, clock):
+    from sutra.core.protocols import AgentTurn
+    from sutra.orchestrator.metered import EngineUnitRunner
+
+    engine = make_engine()
+    orch = await new_project(engine)
+    runner.script("u-root", Role.S5, fail(turns=1), ok())
+    r = await EngineUnitRunner(orch, "u-root").call(Role.S5, "S5", AgentTurn(prompt="x", ephemeral=True))
+    assert r.ok
+    (a, _, ra), (b, _, rb) = runner.calls
+    assert a.session_id != b.session_id and not ra and not rb  # a failed one-off session is never resumed
+    assert ("u-root", "s5") not in orch.state.sessions
+
+
+async def test_ephemeral_turn_does_not_wait_for_the_roles_session_lock(make_engine, new_project, runner):
+    from sutra.core.protocols import AgentTurn
+    from sutra.orchestrator.metered import EngineUnitRunner
+
+    engine = make_engine()
+    orch = await new_project(engine)
+    async with orch.session_lock("u-root", "s5"):  # the unit's own S5 session is busy
+        r = await asyncio.wait_for(
+            EngineUnitRunner(orch, "u-root").call(Role.S5, "S5", AgentTurn(prompt="x", ephemeral=True)), 5)
+    assert r.ok
+
+
+async def test_projection_counts_contract_reviews_per_child(make_engine, new_project, runner):
+    engine = make_engine()
+    orch = await new_project(engine)
+    [k, other] = await spawn_children(orch, 2)
+    [req] = await orch.append(e.ContractReviewRequested(
+        ts=orch.now(), project_id="p-test", unit_id=k, parent_unit_id="u-root", criterion_id="fe-a3",
+        trigger="repeated_failure", reason="failed twice"))
+    s = orch.state
+    assert s.review_pending(k) == req and s.reviews_of(k) == 0 and s.review_pending(other) is None
+    await orch.append(e.ContractReviewed(ts=orch.now(), project_id="p-test", unit_id=k, parent_unit_id="u-root",
+                                         request_seq=req.seq, decision="guide", notes="test it against the API"))
+    assert s.review_pending(k) is None and s.reviews_of(k) == 1 and s.reviews_of(other) == 0
+    assert [r.decision for r in s.contract_reviews[k]] == ["guide"]

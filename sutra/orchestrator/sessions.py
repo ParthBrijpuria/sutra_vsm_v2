@@ -11,7 +11,6 @@ The engine owns everything about a session except its prompts, which the VSM dri
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 
 from sutra.core.domain import Role
@@ -19,18 +18,13 @@ from sutra.core.protocols import AgentSessionSpec
 from sutra.core.settings import Settings
 from sutra.core.tools import ROLE_BUILTIN_TOOLS, ROLE_TOOLS, connector_prefix, mcp_tool_name
 from sutra.store.projection import ProjectState
-
-SESSION_NAMESPACE = uuid.UUID("5a7c1e4e-3b0f-4c55-9d43-0d1f5e8a2b61")
+from sutra.store.session_ids import SESSION_NAMESPACE, session_id  # noqa: F401  (re-exported)
 
 # Built-in tools that never need a prompt: reading, and editing inside the sandboxed workspace.
 PRE_APPROVED_BUILTINS = {"Read", "Glob", "Grep", "LS", "Write", "Edit", "MultiEdit", "NotebookEdit", "TodoWrite",
                          "WebFetch", "WebSearch"}
 # S3* runs its checks (tests, builds) without asking; the sandbox hook still blocks paths outside the workspace.
 CHECK_RUNNERS = {"Bash", "PowerShell"}
-
-
-def session_id(project_id: str, unit_id: str, role: Role) -> str:
-    return str(uuid.uuid5(SESSION_NAMESPACE, f"{project_id}/{unit_id}/{role.value}"))
 
 
 def unit_folder(state: ProjectState, unit_id: str) -> Path:

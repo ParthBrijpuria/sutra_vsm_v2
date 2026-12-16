@@ -54,6 +54,9 @@ class MeteredRunner:
         key = (uid, str(spec.role))
         attempts = 0
         fixed_start = False
+        one_off = turn.ephemeral  # a fresh session per attempt, never resumed or recorded; budget stays the unit's
+        if one_off:
+            spec, resume = one_off_spec(spec), False
         while True:
             if not await o.wait_gate(uid, any_time=self.any_time, job=self.job):
                 return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
@@ -89,7 +92,8 @@ class MeteredRunner:
                 try:
                     result = await self.inner.run_turn(spec, capped, resume=resume)
                 except asyncio.CancelledError:
-                    o.started_sessions.add(key)  # it may have been created: resume it (or start if not)
+                    if not one_off:
+                        o.started_sessions.add(key)  # it may have been created: resume it (or start if not)
                     why = "interrupted: Sutra stopped" if o.closed else "cancelled"
                     await o.append(self._finished(spec, call_id, AgentResult(
                         ok=False, session_id=spec.session_id, error=why), 0))
@@ -103,7 +107,7 @@ class MeteredRunner:
                 ledger.charge(o.project_id, uid, spec.role, cost_usd=result.cost_usd, turns=result.turns,
                               duration_ms=duration, ts=engine.clock.now()),
             )
-            if result.ok or result.turns > 0:
+            if (result.ok or result.turns > 0) and not one_off:
                 o.started_sessions.add(key)
             await o.wait_applied(charged[-1].seq)  # the next turn of this session sees this one applied
             if result.ok:
@@ -116,11 +120,20 @@ class MeteredRunner:
                 await o.settled()  # the check below must see this call's charge and any signal it raised
             if result.error_kind == RunErrorKind.BUDGET and not self.any_time and ledger.exhausted(
                     o.state, uid, engine.clock.now()) is not None:
-                if result.turns > 0:
+                if one_off:
+                    spec = one_off_spec(spec)
+                elif result.turns > 0:
                     resume = True
                 continue  # the call used up the unit's budget: ask the human, or fail the project
             if result.error_kind in (RunErrorKind.AUTH, RunErrorKind.BUDGET):
                 return result
+            if one_off:
+                attempts += 1
+                if attempts > engine.settings.call_retries:
+                    return result
+                await engine.clock.sleep(backoff(attempts))
+                spec = one_off_spec(spec)  # never resume a one-off session: a retry starts another
+                continue
             if not resume and not fixed_start and "already in use" in (result.error or "").lower():
                 o.started_sessions.add(key)  # the session exists after all: resume it, at once
                 resume = fixed_start = True
@@ -147,6 +160,11 @@ class MeteredRunner:
 
     async def discover_connectors(self) -> list[str]:
         return await self.inner.discover_connectors()
+
+
+def one_off_spec(spec: AgentSessionSpec) -> AgentSessionSpec:
+    """The spec with a new random session id, for an ephemeral turn."""
+    return spec.model_copy(update={"session_id": str(uuid.uuid4())})
 
 
 def _purpose(turn: AgentTurn) -> str:
@@ -181,6 +199,8 @@ class EngineUnitRunner:
         Path(spec.cwd).mkdir(parents=True, exist_ok=True)  # a session's cwd must exist and never change
         key = (self.unit_id, str(role))
         job = self.metered.job
+        if turn.ephemeral:  # its own fresh session: no lock to take, nothing to resume
+            return await self.metered.run_turn(spec, turn, resume=False)
         if job is not None and getattr(job, "key", None) == key:
             return await self.metered.run_turn(spec, turn, resume=o.has_session(*key))
         # A call into another role's session (S3 asking S4): one turn at a time in that session too.

@@ -295,6 +295,19 @@ startup check for the Claude CLI.
   audits) with the last failing criterion and its evidence. "stop" becomes the first option (`stop, grant, deny`
   or `stop, continue`). Test: `test_repeat_low_budget_ask_shows_the_grants_and_puts_stop_first`.
 
+- **After VSM d148b41 and core 2e0d1bf:**
+  - **Gate:** `test_gate_second_root_failure_brings_s4_advice`: a second root audit failure brings S4's
+    "audit failures advice" before root S3's second routing, and the advice reaches root S3's prompt. The other
+    gate tests don't reach it (one root failure).
+  - **`AgentTurn.ephemeral`:** `EngineUnitRunner` runs it without the session lock. `MeteredRunner` gives it a
+    new random session id per attempt, never resumes it, and keeps it out of `started_sessions`. The projection
+    records a (unit, role) session only for calls on the unit's deterministic session id: `session_id()` moved
+    to `sutra/store/session_ids.py`, and `sutra.orchestrator.sessions` re-exports it. Budget stays on the unit.
+  - **Contract reviews:** `contract_review_requests` and `contract_reviews` per child, plus `reviews_of()` and
+    `review_pending()` in the projection. Not in UnitView yet (VSM counts from history; offered in vsm.md).
+  - Tests: one-off sessions (fresh ids, never resumed, the unit pays, its own session untouched), a retry starting
+    another one-off session, no wait on a busy role lock, review counts.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =

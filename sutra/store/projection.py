@@ -15,6 +15,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field
 
 from sutra.core import events as e
+from sutra.store.session_ids import session_id
 from sutra.core.documents import (
     BoardDecision,
     ChangeRoute,
@@ -167,6 +168,9 @@ class ProjectState:
         self.audits: dict[str, list[e.AuditCompleted]] = {}
         self.audit_failures_in_row: dict[str, int] = {}
         self.rework_reason: dict[str, str] = {}
+        # contract reviews by the parent's S3, per child (unit_id = the child)
+        self.contract_review_requests: dict[str, list[e.ContractReviewRequested]] = {}
+        self.contract_reviews: dict[str, list[e.ContractReviewed]] = {}
 
         # budget
         self.budgets: dict[str, UnitBudget] = {}
@@ -383,6 +387,24 @@ class ProjectState:
         if uid in self.units:
             self.units[uid].contract_id = ev.contract.id
 
+    def _on_contract_review_requested(self, ev: e.ContractReviewRequested) -> None:
+        self.contract_review_requests.setdefault(self._unit_id(ev), []).append(ev)
+
+    def _on_contract_reviewed(self, ev: e.ContractReviewed) -> None:
+        self.contract_reviews.setdefault(self._unit_id(ev), []).append(ev)
+
+    def reviews_of(self, unit_id: str) -> int:
+        """How many reviews of the unit's contract its parent has decided."""
+        return len(self.contract_reviews.get(unit_id, ()))
+
+    def review_pending(self, unit_id: str) -> e.ContractReviewRequested | None:
+        """The unit's latest review request, if its parent hasn't decided it yet."""
+        asked = self.contract_review_requests.get(unit_id)
+        if not asked:
+            return None
+        done = {r.request_seq for r in self.contract_reviews.get(unit_id, ())}
+        return asked[-1] if asked[-1].seq not in done else None
+
     def _on_analysis_recorded(self, ev: e.AnalysisRecorded) -> None:
         self.analyses[self._unit_id(ev)] = ev.analysis
 
@@ -527,6 +549,8 @@ class ProjectState:
 
     def _on_agent_call_finished(self, ev: e.AgentCallFinished) -> None:
         started = self.calls_in_flight.pop(ev.call_id, None)
+        if started is not None and started.session_id != session_id(ev.project_id, ev.unit_id or "", ev.role):
+            return  # a one-off session (AgentTurn.ephemeral): never the (unit, role) session, never resumed
         # The CLI creates the session as soon as a turn runs; a call cut off by a restart may have created it too.
         if ev.unit_id and (ev.ok or ev.turns > 0 or (started and ev.error.startswith("interrupted"))):
             self.sessions.add((ev.unit_id, str(ev.role)))

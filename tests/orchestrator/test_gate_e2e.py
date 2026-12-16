@@ -124,6 +124,18 @@ REWORK = [
         ("submit_deliverable", {"summary": "UI fixed", "paths": ["units/root/frontend/index.html"]}),
     ]),
 ]
+# A second root audit failure: S4 advises root S3 before it routes the rework again (Q38, S4_ADVICE_AFTER = 2).
+REWORK_AGAIN = [
+    step("s3*", ROOT, "audit", structured=audit(ROOT, False, ROOT_CRITERIA, rework_for=[FRONTEND])),
+    step("s4", ROOT, "audit failures advice", structured={
+        "activities": [{"name": "UI", "description": "The expense list"}], "drivers": [],
+        "notes": "Both failures are the UI's data loading: have the frontend test against the real API"}),
+    step("s3", ROOT, "route rework", structured={"fix_here": False, "assignments": [
+        {"unit_id": FRONTEND, "reason": "Still no expense list: load it from the API"}]}),
+    step("leaf", FRONTEND, "rework", tools=[
+        ("submit_deliverable", {"summary": "UI loads the list", "paths": ["units/root/frontend/index.html"]}),
+    ]),
+]
 FULL = INTAKE_AND_DESIGN + CHILD_IDENTITIES + LEAF_WORK + CHILD_AUDITS + INTEGRATION + ROOT_AUDIT
 
 
@@ -253,5 +265,27 @@ async def test_gate_rework_path(make_engine, new_project, tmp_path):
     assert [(e.from_unit_id, e.to_unit_id) for e in routed] == [(ROOT, FRONTEND)]
     audits = [(e.result.unit_id, e.result.passed) for e in s.history if e.type == "audit_completed"]
     assert audits.count((ROOT, False)) == 1 and audits[-1] == (ROOT, True)
+    assert s.project.status == ProjectStatus.READY
+    assert all(u.state == UnitState.FINAL for u in s.units.values())
+
+
+async def test_gate_second_root_failure_brings_s4_advice(make_engine, new_project, tmp_path):
+    script = (INTAKE_AND_DESIGN + CHILD_IDENTITIES + LEAF_WORK + REWORK + REWORK_AGAIN + CHILD_AUDITS + INTEGRATION
+              + ROOT_AUDIT)
+    _, orch, fake = await run_project(make_engine, new_project, tmp_path, script)
+    s = orch.state
+    assert orch.errors == [], orch.errors
+    fake.assert_exhausted()
+    seen = [(c.spec.role.value, c.spec.unit_id, c.turn.purpose) for c in fake.calls]
+    assert seen.count(("s3*", ROOT, "audit")) == 3 and seen.count(("s3", ROOT, "route rework")) == 2
+    advice = seen.index(("s4", ROOT, "audit failures advice"))
+    routes = [i for i, c in enumerate(seen) if c == ("s3", ROOT, "route rework")]
+    assert routes[0] < advice < routes[1]  # only the second routing is advised
+    [route] = [c for c in fake.calls if c.turn.purpose == "route rework"][1:]
+    assert "test against the real API" in route.turn.prompt  # the advice reaches root S3
+    [analysis] = [e for e in s.history if e.type == "analysis_recorded" and e.unit_id == ROOT][-1:]
+    assert analysis.analysis.notes.startswith("Both failures")
+    routed = [(e.from_unit_id, e.to_unit_id) for e in s.history if e.type == "rework_routed"]
+    assert routed == [(ROOT, FRONTEND), (ROOT, FRONTEND)]
     assert s.project.status == ProjectStatus.READY
     assert all(u.state == UnitState.FINAL for u in s.units.values())

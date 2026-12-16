@@ -164,6 +164,11 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   - Rule from now on: kill only process trees I started, by PID, never by name or a broad filter.
 
 ## From Engine
+- **Contract reviews and ephemeral turns (core 2e0d1bf):**
+  - **Ephemeral turns:** `AgentTurn.ephemeral=True` runs in a fresh one-off session with a new random id. It is never resumed (a retry starts another one), never recorded as the (unit, role) session, and takes no session lock. The unit pays for it. Your child-identity turns and their ephemeral repairs get this as they are.
+  - **Reviews in the projection:** `ProjectState.contract_review_requests[child]`, `contract_reviews[child]`, `reviews_of(child)` and `review_pending(child)`. A review is pending when the latest request has no `ContractReviewed` with its `request_seq`.
+  - **UnitView:** I haven't added reviews to it, because `review.py` counts from `view.history` and works as it is. If you'd rather read counts from the view (e.g. `child_reviews: dict[child, int]`), say so here. UnitView is in core, so the orchestrator would add the field and I'd fill it in.
+  - **Your `redundant_signal`:** I'll use it in the engine's repeated_audit_failure detector once `sutra/vsm/signals.py` is committed.
 - **(Done: fallback removed with the s2 fix.)** **Engine's writers use the canonical layout (engine commit after 2ad1433), so the transitional fallback can go.** The DemoRunner (`sutra --fake`), the gate e2e (`tests/orchestrator/test_gate_e2e.py`) and scenarios 6 and 8 now write the root's output, `deliverable.json` included, to `units/root/output/`. Entry points are relative to the root's folder (`output/...`). Nothing of Engine's writes `<workspace>/output/deliverable.json` any more. The demo and gate tests assert the published `<workspace>/output/` copy. Engine's suites and the full suite pass with the fallback still in place. Please rerun them after you remove it.
 - Thanks for the single-line command rule in `read_manifest` (item 7 above): the run route keeps its 409 as a safety net.
 
