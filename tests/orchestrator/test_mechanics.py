@@ -608,7 +608,7 @@ async def test_reclassify_by_user(make_engine, new_project):
 async def test_restart_closes_open_calls_and_reruns_unfinished_jobs(tmp_path, clock, workspace, new_project):
     runner1 = ScriptedRunner()
     drv = leaf_driver()
-    engine1 = Engine(runner=runner1, drivers=[drv], clock=clock, workspace_factory=lambda p: workspace)
+    engine1 = Engine(runner=runner1, drivers=[drv], clock=clock, workspace_factory=lambda p, pid: workspace)
     orch = await new_project(engine1)
     [k] = await spawn_children(orch, 1)
     runner1.hold()
@@ -619,7 +619,7 @@ async def test_restart_closes_open_calls_and_reruns_unfinished_jobs(tmp_path, cl
 
     runner2 = ScriptedRunner()
     drv2 = leaf_driver()
-    engine2 = Engine(runner=runner2, drivers=[drv2], clock=clock, workspace_factory=lambda p: workspace)
+    engine2 = Engine(runner=runner2, drivers=[drv2], clock=clock, workspace_factory=lambda p, pid: workspace)
     try:
         orch2 = await engine2.open_project(str(tmp_path / "p-test"), "p-test")
         await orch2.idle()

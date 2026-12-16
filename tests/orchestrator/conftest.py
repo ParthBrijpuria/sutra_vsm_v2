@@ -16,6 +16,9 @@ class FakeWorkspace:
     def __init__(self) -> None:
         self.labels: list[str] = []
 
+    async def ensure_layout(self) -> None:
+        self.layout = True
+
     async def snapshot(self, label: str) -> str:
         self.labels.append(label)
         return f"commit{len(self.labels)}"
@@ -42,7 +45,7 @@ async def make_engine(runner, clock, workspace):
 
     def make(drivers=(), settings: Settings | None = None, runner_=None) -> Engine:
         eng = Engine(settings=settings or Settings(), runner=runner_ or runner, drivers=drivers, clock=clock,
-                     workspace_factory=lambda path: workspace)
+                     workspace_factory=lambda path, pid: workspace)
         engines.append(eng)
         return eng
 
