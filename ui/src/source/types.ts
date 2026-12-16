@@ -70,6 +70,14 @@ export interface SutraSource {
   stopDeliverableRun(projectId: string, runId: string): Promise<void>
   deliverableRunLog(projectId: string, runId: string): Promise<string>
   transcript(projectId: string, unitId: string): Promise<TranscriptLine[]>
+  /** A unit's agent calls, oldest first, optionally of one role (the role panel, docs/vsm-view.md 14). */
+  unitCalls(projectId: string, unitId: string, role?: Role): Promise<CallRecord[]>
+  /** The steps a call streamed, kept for replay. Order by `index`. */
+  callSteps(projectId: string, callId: string): Promise<AgentStep[]>
+  /** This call's part of its CLI transcript, normalised: one item per message, tool calls folded to one line. */
+  callTranscript(projectId: string, callId: string): Promise<CallTranscript>
+  /** What the call was sent: the role's system prompt and the message. Throws (404, with a reason) for calls made before prompts were recorded. */
+  callPrompt(projectId: string, callId: string): Promise<CallPrompt>
   /** Re-run a role that gave up (driver_failed). */
   /** Release a held unit with the user's note (non-empty). */
   sendUnitNote(projectId: string, unitId: string, note: string): Promise<void>
@@ -106,4 +114,62 @@ export interface AgentStep {
   tool?: string | null
   summary: string
   ok?: boolean | null
+  /** Position in the call, from 0: orders steps that share a ts. */
+  index?: number
+  /** Pairs a `result` step with its `tool` step. */
+  tool_use_id?: string
+}
+
+/** One agent call, as `GET /units/{uid}/calls` gives it (engine.md). Finish fields are null while it runs. */
+export interface CallRecord {
+  call_id: string
+  unit_id: string
+  role: Role
+  purpose: string
+  model: string
+  session_id: string
+  started_at: string
+  finished_at: string | null
+  duration_ms: number | null
+  turns: number | null
+  cost_usd: number | null
+  ok: boolean | null
+  error: string
+  started_seq: number
+  finished_seq: number | null
+  /** The call's events are the unit's events with started_seq <= seq <= events_to_seq. */
+  events_to_seq: number
+}
+
+/** One readable transcript item (Runtime's normaliser): a message, or a tool call folded with its result. */
+export interface FeedItem {
+  role: 'user' | 'assistant' | 'system'
+  kind: 'text' | 'tool'
+  text: string
+  ts: string
+  tool?: string
+  /** Tools: false when the call failed; absent while no result was seen. */
+  ok?: boolean
+  /** Tools: the start of the result's output. */
+  detail?: string
+}
+
+export interface CallTranscript {
+  call_id: string
+  session_id: string
+  /** False when the CLI's transcript isn't on this machine (fake runs, another machine). */
+  found: boolean
+  items: FeedItem[]
+}
+
+export interface CallPrompt {
+  call_id: string
+  unit_id: string
+  role: Role
+  system_prompt: string
+  system_prompt_hash: string
+  message: string
+  json_schema: unknown | null
+  resume: boolean
+  session_id: string
 }

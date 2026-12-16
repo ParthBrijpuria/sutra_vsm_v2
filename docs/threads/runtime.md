@@ -182,6 +182,18 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
   - **Core change:** `sutra/core/api.py` gains `AgentStep`, the `agent_step` kind and the `StreamMessage.agent_step` field (permitted by the orchestrator for this kind).
   - **Tests:** `tests/runner/test_steps.py`, `test_transcript.py`; fixtures are real Haiku streams (tools, budget exceeded, bad model) plus a 429 built from the real 404 shape. The real-CLI smoke test `test_steps_stream_from_a_real_call` passed once here (with the resume test).
 
+- **VSM view: the role panel (UI, at the orchestrator's request; docs/vsm-view.md decision 14):**
+  - `ui/src/components/project/role-panel.tsx`: a role's calls in the unit, newest first, each with its purpose, start, duration, model, turns, cost and outcome. Each call opens into tabs:
+    - **Steps:** stored steps plus live `agent_step` frames, merged by `index`.
+    - **Transcript:** normalised items; a tool call is one line that expands to its output.
+    - **Instructions** and **Message:** from `/calls/{id}/prompt`. A 404 shows its reason.
+    - **Events:** the record's `started_seq..events_to_seq`.
+  - **Replay:** calls and status come from the fold at the cursor. Steps and transcript items after the cursor's time are hidden.
+  - Pure parts are in `ui/src/model/role-calls.ts`.
+  - **Source layer:** `unitCalls`, `callSteps`, `callTranscript`, `callPrompt` in `types.ts`/`live.ts`/`mock.ts`. Types: `CallRecord`, `FeedItem`, `CallTranscript`, `CallPrompt`; `AgentStep` gains `index` and `tool_use_id`.
+  - **The mock** (`ui/src/source/mock-calls.ts`) makes up records, steps, transcripts and prompts per role and purpose, inside each call's time window. While it plays, it streams a call's first 2 steps when the call starts and the rest when it ends.
+  - **Tests:** `role-panel.test.tsx` and `role-calls.test.ts` (unit); `ui/e2e/role-panel.spec.ts` covers the tabs (light and dark), replay and a live call (the mock stepped one event at a time).
+
 ## In progress
 - **`check_manifest` (VSM Q16, orchestrator request 2026-12-16):**
   - A new MCP tool for the `leaf` and `s3` roles. Input `{}`, read-only (no event, no permission prompt).

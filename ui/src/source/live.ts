@@ -1,7 +1,7 @@
-import type { ProjectSummary, Settings, StreamMessage } from '@/contracts/types'
+import type { ProjectSummary, Role, Settings, StreamMessage } from '@/contracts/types'
 import { API_BASE } from '@/config'
 import { parseEvent, type SutraEvent } from '@/model/events'
-import type { AgentStep, OpenResult, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
+import type { AgentStep, CallPrompt, CallRecord, CallTranscript, OpenResult, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
 import { ApiError } from '@/lib/toast'
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -157,6 +157,13 @@ export class LiveSource implements SutraSource {
   retryUnit: SutraSource['retryUnit'] = (p, u, failure_seq) => call('POST', `/projects/${p}/units/${u}/retry`, { failure_seq })
   transcript = async (p: string, u: string) =>
     (await call<{ lines: TranscriptLine[] }>('GET', `/projects/${p}/units/${u}/transcript`)).lines
+  unitCalls = async (p: string, u: string, role?: Role) =>
+    (await call<{ calls: CallRecord[] }>('GET', `/projects/${p}/units/${u}/calls${role ? `?role=${encodeURIComponent(role)}` : ''}`)).calls
+  callSteps = async (p: string, c: string) =>
+    (await call<{ steps: AgentStep[] }>('GET', `/projects/${p}/calls/${encodeURIComponent(c)}/steps`)).steps
+  callTranscript = async (p: string, c: string) =>
+    call<CallTranscript>('GET', `/projects/${p}/calls/${encodeURIComponent(c)}/transcript`)
+  callPrompt = async (p: string, c: string) => call<CallPrompt>('GET', `/projects/${p}/calls/${encodeURIComponent(c)}/prompt`)
   report = async (p: string) => (await call<{ markdown: string }>('GET', `/projects/${p}/report`)).markdown
 
   getSettings = () => call<Settings>('GET', '/settings')

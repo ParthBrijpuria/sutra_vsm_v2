@@ -2,10 +2,12 @@ import type {
   ApprovalDecisionRequest,
   NewProjectRequest,
   ProjectSummary,
+  Role,
   Settings,
 } from '@/contracts/types'
 import { type EventOf, type SutraEvent, parseJsonl } from '@/model/events'
-import type { StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
+import type { AgentStep, CallPrompt, CallRecord, CallTranscript, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
+import { STEPS_AT_START, mockCallPrompt, mockCallSteps, mockCallTranscript, mockUnitCalls } from './mock-calls'
 import { ApiError } from '@/lib/toast'
 import { DEMO_FIXTURES } from './demo-fixtures'
 
@@ -105,8 +107,18 @@ class Player {
     const ev = { ...e, seq: ++this.seq, project_id: this.projectId, ts: e.ts ?? new Date().toISOString() } as SutraEvent
     this.emitted.push(ev)
     for (const s of this.subscribers) s.onEvents([ev])
+    this.streamSteps(ev)
     this.source.changed()
     return ev
+  }
+
+  /** Live steps, like the engine's agent_step frames: a call's first steps when it starts, the rest when it ends. */
+  private streamSteps(ev: SutraEvent) {
+    if (ev.type !== 'agent_call_started' && ev.type !== 'agent_call_finished') return
+    if (![...this.subscribers].some((s) => s.onAgentStep)) return
+    const steps = mockCallSteps(this.emitted, ev.call_id)
+    const fresh = ev.type === 'agent_call_started' ? steps : steps.slice(STEPS_AT_START)
+    for (const step of fresh) for (const s of this.subscribers) s.onAgentStep?.(step)
   }
 
   private clear() {
@@ -670,6 +682,32 @@ export class MockSource implements SutraSource {
         lines.push({ role: 'leaf', kind: 'tool', ts: e.ts, text: `submit_deliverable("${e.summary}")` })
     }
     return lines
+  }
+
+  async unitCalls(projectId: string, unitId: string, role?: Role): Promise<CallRecord[]> {
+    return mockUnitCalls(this.player(projectId).emitted, unitId, role)
+  }
+
+  async callSteps(projectId: string, callId: string): Promise<AgentStep[]> {
+    const steps = mockCallSteps(this.player(projectId).emitted, callId)
+    if (!steps.length && !this.hasCall(projectId, callId)) throw new ApiError(404, `unknown call ${callId}`, 'GET steps')
+    return steps
+  }
+
+  async callTranscript(projectId: string, callId: string): Promise<CallTranscript> {
+    const t = mockCallTranscript(this.player(projectId).emitted, callId)
+    if (!t) throw new ApiError(404, `unknown call ${callId}`, 'GET transcript')
+    return t
+  }
+
+  async callPrompt(projectId: string, callId: string): Promise<CallPrompt> {
+    const p = mockCallPrompt(this.player(projectId).emitted, callId)
+    if (!p) throw new ApiError(404, `unknown call ${callId}`, 'GET prompt')
+    return p
+  }
+
+  private hasCall(projectId: string, callId: string) {
+    return this.player(projectId).emitted.some((e) => e.type === 'agent_call_started' && e.call_id === callId)
   }
 
   async report(projectId: string) {
