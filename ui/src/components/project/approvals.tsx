@@ -244,7 +244,7 @@ export function ApprovalCard({ approval: a, state, projectId, disabled }: { appr
             <p className="text-[11.5px] text-muted-foreground">Accepting re-signs the contract and audits the same work once more. Rejecting keeps the criterion, and the unit reworks with your note.</p>
           </>
         ) : (
-          a.detail && <p className="text-[12.5px] leading-relaxed whitespace-pre-line text-muted-foreground">{a.detail}</p>
+          a.detail && a.detail !== signal?.detail && <p className="text-[12.5px] leading-relaxed whitespace-pre-line text-muted-foreground">{a.detail}</p>
         )}
         {a.kind === 'permission' && (a.toolName || a.toolInput) && (
           <pre className="scrollbar-thin overflow-x-auto rounded-lg bg-subtle px-2.5 py-2 font-mono text-[11.5px] leading-relaxed">

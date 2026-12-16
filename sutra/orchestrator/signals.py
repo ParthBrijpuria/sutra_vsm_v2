@@ -37,7 +37,7 @@ _OUTBOUND = re.compile(
     + _WORD.format("curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|scp|sftp|ssh|rsync|ftp|netcat|nc|telnet|"
                    "Send-MailMessage|sendmail"), re.IGNORECASE)
 _DESTRUCTIVE = re.compile(
-    r"\breg\s+delete\b|\bgit\s+(?:reset\s+--hard|clean\s+-\w*f)|\bdd\s+if=|(?:^|\s)-rf?\b|"
+    r"\breg\s+delete\b|\bgit\s+(?:reset\s+--hard|clean\s+-\w*f)|\bdd\s+if=|"
     + _WORD.format("rm|rmdir|rd|del|erase|shred|mkfs|format|diskpart|Remove-Item|Clear-Content|Clear-Disk|"
                    "Format-Volume"), re.IGNORECASE)
 
@@ -182,7 +182,8 @@ def policy_violation(state: ProjectState, ev: e.PolicyViolationBlocked) -> Signa
         why = f"{len(blocks)} blocked tool calls"
     else:
         return None
-    return SignalSpec(uid, e.AlgedonicTrigger.POLICY_VIOLATION, f"{why}; the last: {ev.tool_name}: {ev.detail}",
+    last = ev.detail if ev.detail.startswith(f"{ev.tool_name}:") else f"{ev.tool_name}: {ev.detail}"
+    return SignalSpec(uid, e.AlgedonicTrigger.POLICY_VIOLATION, f"{why}; the last: {last}",
                       f"{title} keeps acting outside the policy" if kind is None
                       else f"{title} tried a {kind} action outside the policy")
 

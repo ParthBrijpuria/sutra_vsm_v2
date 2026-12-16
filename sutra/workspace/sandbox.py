@@ -632,7 +632,10 @@ class Sandbox:
             reason = self.check_path(_glob_base(target), "write", cwd)
             if reason:
                 return reason, cwd
-        for (tok, value) in words:
+        patterns = _pattern_positions(cmd, [w for _, w in words])
+        for i, (tok, value) in enumerate(words):
+            if i in patterns:  # a name or path pattern to match or exclude, not a file being read
+                continue
             if value is None:
                 if _STATE_TEXT.search(tok.text):
                     return "the command touches .sutra/, which is reserved for Sutra", cwd
@@ -709,3 +712,24 @@ def is_inside(path: str, root: str, *, cwd: str | None = None) -> bool:
 
 __all__ = ["HOOK_MATCHER", "SCRATCH_DIR", "Sandbox", "check_tool_call", "check_command", "check_path", "is_inside",
            "tokenize", "write_targets"]
+
+
+# Options whose next word is a pattern (find's tests, grep/rg globs), not a path the command reads.
+_FIND_PATTERN_OPTS = {"-path", "-ipath", "-wholename", "-iwholename", "-name", "-iname", "-regex", "-iregex",
+                      "-lname", "-ilname"}
+_GLOB_OPTS = {"--exclude", "--exclude-dir", "--include", "-g", "--glob", "--iglob"}
+
+
+def _pattern_positions(cmd: str, values: list[str | None]) -> set[int]:
+    """Indexes (into the command's words, the command itself at 0) of match or exclude patterns."""
+    out: set[int] = set()
+    for i, v in enumerate(values):
+        if v is None:
+            continue
+        if cmd == "find" and v in _FIND_PATTERN_OPTS and i + 1 < len(values):
+            out.add(i + 1)
+        elif cmd in ("grep", "egrep", "rg") and v in _GLOB_OPTS and i + 1 < len(values):
+            out.add(i + 1)
+        elif cmd in ("grep", "egrep", "rg") and any(v.startswith(o + "=") for o in _GLOB_OPTS if o.startswith("--")):
+            out.add(i)
+    return out

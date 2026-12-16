@@ -325,3 +325,14 @@ def test_broad_kills(env, label, tool, cmd, blocked):
     assert (reason is not None) is blocked, reason
     if blocked:
         assert "by its PID" in reason
+
+
+def test_find_and_grep_patterns_that_exclude_sutra_are_not_reads(env):
+    """Real run (bike shop): `find . -name style.css -not -path './.sutra/*'` was blocked as touching .sutra/."""
+    sandbox, v = env
+    ws = v["ws"]
+    for cmd in (f"cd {ws}; find . -name style.css -not -path './.sutra/*'",
+                f"cd {ws}; grep -r --exclude-dir=.sutra contact .",
+                f"cd {ws}; rg -g '!.sutra/**' contact"):
+        assert sandbox.check_command(cmd, ws) is None, cmd
+    assert sandbox.check_command(f"cd {ws}; cat .sutra/sutra.db", ws) is not None

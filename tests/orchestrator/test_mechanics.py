@@ -605,7 +605,7 @@ async def test_blocked_calls_signal_only_after_three_in_one_turn(make_engine, ne
     await orch.append(blocked(orch, k, "C:/Users/me/AppData/x is outside the workspace", tool="Write"))
     await orch.idle()
     [sig] = policy_signals(orch, k)
-    assert sig.detail.startswith("3 blocked tool calls in one turn; the last: Write: Write: C:/Users/me")
+    assert sig.detail.startswith("3 blocked tool calls in one turn; the last: Write: C:/Users/me")
     # more blocks while the human hasn't decided: no second signal, not even a dangerous one
     await orch.append(blocked(orch, k), blocked(orch, k), blocked(orch, k, "curl http://example.com"))
     await orch.idle()
