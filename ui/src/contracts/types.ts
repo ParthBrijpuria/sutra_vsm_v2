@@ -213,10 +213,32 @@ export type Notes = string;
  * Items: Stable unit id, e.g. 'u-root' or 'u-3f2a'
  */
 export type AffectedUnitIds = string[];
+export type Id = string;
 /**
  * Stable unit id, e.g. 'u-root' or 'u-3f2a'
  */
 export type UnitId9 = string;
+export type Goal1 = string;
+export type Id1 = string;
+export type Description1 = string;
+/**
+ * How S3* can check it with tools (a command, a file to inspect, a source to fetch). Empty means an LLM judgement.
+ */
+export type Check = string;
+export type Acceptance = AcceptanceCriterion[];
+/**
+ * InterfaceSpec ids this unit must publish
+ */
+export type Provides = string[];
+/**
+ * InterfaceSpec ids delivered to this unit
+ */
+export type Consumes = string[];
+export type Notes1 = string;
+/**
+ * Stable unit id, e.g. 'u-root' or 'u-3f2a'
+ */
+export type UnitId10 = string;
 export type Reason1 = string;
 /**
  * @minItems 2
@@ -227,17 +249,11 @@ export type Children = [ProposedChild, ProposedChild, ...ProposedChild[]];
  */
 export type Key = string;
 export type Title = string;
-export type Goal1 = string;
-export type Id = string;
-export type Description1 = string;
-/**
- * How S3* can check it with tools (a command, a file to inspect, a source to fetch). Empty means an LLM judgement.
- */
-export type Check = string;
-export type Acceptance = AcceptanceCriterion[];
-export type Provides = string[];
-export type Consumes = string[];
-export type Id1 = string;
+export type Goal2 = string;
+export type Acceptance1 = AcceptanceCriterion[];
+export type Provides1 = string[];
+export type Consumes1 = string[];
+export type Id2 = string;
 export type Name2 = string;
 export type Description2 = string;
 /**
@@ -257,22 +273,6 @@ export type Interfaces = InterfaceSpec[];
  * For mid-work splits: what is already done
  */
 export type KeepCompletedWork = string;
-export type Id2 = string;
-/**
- * Stable unit id, e.g. 'u-root' or 'u-3f2a'
- */
-export type UnitId10 = string;
-export type Goal2 = string;
-export type Acceptance1 = AcceptanceCriterion[];
-/**
- * InterfaceSpec ids this unit must publish
- */
-export type Provides1 = string[];
-/**
- * InterfaceSpec ids delivered to this unit
- */
-export type Consumes1 = string[];
-export type Notes1 = string;
 /**
  * Assigned by the event store on append
  */
@@ -1228,11 +1228,11 @@ export interface DesignProposed {
   unit_id?: UnitId8;
   type?: Type8;
   analysis: S4Analysis;
-  structure: SplitProposal;
+  contract: Contract;
   /**
-   * The root contract proposed by root S3 (incl. run report and manifest requirements). On approval the engine emits ContractSigned(u-root) with it.
+   * Root S3's first structure. None = the root stays a leaf unit and does the work itself. On approval the engine applies the split only when this is set.
    */
-  contract?: Contract | null;
+  structure?: SplitProposal | null;
 }
 /**
  * Activities and complexity drivers (VIPLAN step 2) or impact of a change request.
@@ -1255,6 +1255,28 @@ export interface Activity {
   description: Description;
 }
 /**
+ * Agreement between a parent's S3 and a child unit (Q8, Q41).
+ */
+export interface Contract {
+  id: Id;
+  unit_id: UnitId9;
+  goal: Goal1;
+  acceptance: Acceptance;
+  budget: BudgetBundle;
+  provides?: Provides;
+  consumes?: Consumes;
+  notes?: Notes1;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "AcceptanceCriterion".
+ */
+export interface AcceptanceCriterion {
+  id: Id1;
+  description: Description1;
+  check?: Check;
+}
+/**
  * A unit's request to unfold into child units, judged by its parent's S3.
  *
  * The root's first structure (Q26) is also expressed as a SplitProposal made by root S3.
@@ -1263,7 +1285,7 @@ export interface Activity {
  * via the `definition` "SplitProposal".
  */
 export interface SplitProposal {
-  unit_id: UnitId9;
+  unit_id: UnitId10;
   reason: Reason1;
   driver: ComplexityDriver;
   children: Children;
@@ -1277,20 +1299,11 @@ export interface SplitProposal {
 export interface ProposedChild {
   key?: Key;
   title: Title;
-  goal: Goal1;
-  acceptance: Acceptance;
+  goal: Goal2;
+  acceptance: Acceptance1;
   budget: BudgetBundle;
-  provides?: Provides;
-  consumes?: Consumes;
-}
-/**
- * This interface was referenced by `SutraContracts`'s JSON-Schema
- * via the `definition` "AcceptanceCriterion".
- */
-export interface AcceptanceCriterion {
-  id: Id;
-  description: Description1;
-  check?: Check;
+  provides?: Provides1;
+  consumes?: Consumes1;
 }
 /**
  * An artifact one operational unit provides through S2 (Q37a). Consumers never see the provider.
@@ -1299,7 +1312,7 @@ export interface AcceptanceCriterion {
  * via the `definition` "InterfaceSpec".
  */
 export interface InterfaceSpec {
-  id: Id1;
+  id: Id2;
   name: Name2;
   description: Description2;
   path: Path;
@@ -1312,22 +1325,6 @@ export interface InterfaceSpec {
  */
 export interface Shape {
   [k: string]: unknown;
-}
-/**
- * Agreement between a parent's S3 and a child unit (Q8, Q41).
- *
- * This interface was referenced by `SutraContracts`'s JSON-Schema
- * via the `definition` "Contract".
- */
-export interface Contract {
-  id: Id2;
-  unit_id: UnitId10;
-  goal: Goal2;
-  acceptance: Acceptance1;
-  budget: BudgetBundle;
-  provides?: Provides1;
-  consumes?: Consumes1;
-  notes?: Notes1;
 }
 /**
  * This interface was referenced by `SutraContracts`'s JSON-Schema
@@ -1400,7 +1397,23 @@ export interface ContractSigned {
   project_id: ProjectId13;
   unit_id?: UnitId15;
   type?: Type13;
-  contract: Contract;
+  contract: Contract1;
+}
+/**
+ * Agreement between a parent's S3 and a child unit (Q8, Q41).
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "Contract".
+ */
+export interface Contract1 {
+  id: Id;
+  unit_id: UnitId9;
+  goal: Goal1;
+  acceptance: Acceptance;
+  budget: BudgetBundle;
+  provides?: Provides;
+  consumes?: Consumes;
+  notes?: Notes1;
 }
 /**
  * This interface was referenced by `SutraContracts`'s JSON-Schema

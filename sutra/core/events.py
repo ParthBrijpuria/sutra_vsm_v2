@@ -94,11 +94,14 @@ class DesignProposed(EventBase):
 
     type: Literal["design_proposed"] = "design_proposed"
     analysis: S4Analysis
-    structure: SplitProposal
-    contract: Contract | None = Field(
-        default=None,
+    contract: Contract = Field(
         description="The root contract proposed by root S3 (incl. run report and manifest requirements). "
-        "On approval the engine emits ContractSigned(u-root) with it.",
+        "On approval the engine emits ContractSigned(u-root) with it."
+    )
+    structure: SplitProposal | None = Field(
+        default=None,
+        description="Root S3's first structure. None = the root stays a leaf unit and does the work itself. "
+        "On approval the engine applies the split only when this is set.",
     )
 
 

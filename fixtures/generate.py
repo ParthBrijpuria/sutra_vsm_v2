@@ -93,12 +93,18 @@ def small() -> Stream:
                                         d.Activity(name="Write", description="Write the report")],
                             drivers=[d.ComplexityDriver.TECHNOLOGY], notes="Small enough for one leaf unit")
     s.add(e.AnalysisRecorded, "u-root", analysis=analysis)
-    s.add(e.ContractSigned, "u-root", contract=d.Contract(
+    root_contract = d.Contract(
         id="k-root", unit_id="u-root", goal="Write the report",
         acceptance=[crit("a1", "report.md exists in output/", "test -f output/report.md"),
                     crit("a2", "Cites at least 3 sources")],
-        budget=budget))
-    s.add(e.DesignDecided, "u-root", approved=True, dt=15)
+        budget=budget)
+    s.call("u-root", Role.S3, "first structure")
+    s.add(e.DesignProposed, "u-root", analysis=analysis, contract=root_contract, structure=None)
+    s.add(e.ApprovalRequested, "u-root", approval_id="ap-design", kind=e.ApprovalKind.DESIGN,
+          title="Approve identity and first structure", detail="The root unit does the work itself")
+    s.add(e.ApprovalResolved, "u-root", approval_id="ap-design", approved=True, dt=15)
+    s.add(e.DesignDecided, "u-root", approved=True)
+    s.add(e.ContractSigned, "u-root", contract=root_contract)
     s.add(e.WorkspaceSnapshotted, commit="a1b2c3d", label="intake approved")
     s.add(e.ProjectStatusChanged, status=ProjectStatus.RUNNING)
     s.call("u-root", Role.LEAF, "work", turns=12, cost=0.18)
@@ -168,15 +174,16 @@ def split() -> Stream:
         child("Backend", "API, storage and settlement logic", third, provides=["i-api"]),
         child("Frontend", "React UI for groups and expenses", third, consumes=["i-api"]),
     ])
+    root_contract = d.Contract(id="k-root", unit_id="u-root", goal="A working expense app",
+          acceptance=[crit("r1", "App starts locally and splits an expense", "npm start"),
+                      crit("r2", "output/deliverable.json is valid")], budget=budget)
     s.call("u-root", Role.S3, "first structure")
-    s.add(e.DesignProposed, "u-root", analysis=analysis, structure=structure)
+    s.add(e.DesignProposed, "u-root", analysis=analysis, contract=root_contract, structure=structure)
     s.add(e.ApprovalRequested, "u-root", approval_id="ap-design", kind=e.ApprovalKind.DESIGN,
           title="Approve identity and first structure", detail="2 units: Backend, Frontend")
     s.add(e.ApprovalResolved, "u-root", approval_id="ap-design", approved=True, dt=25)
     s.add(e.DesignDecided, "u-root", approved=True)
-    s.add(e.ContractSigned, "u-root", contract=d.Contract(id="k-root", unit_id="u-root", goal="A working expense app",
-          acceptance=[crit("r1", "App starts locally and splits an expense", "npm start"),
-                      crit("r2", "output/deliverable.json is valid")], budget=budget))
+    s.add(e.ContractSigned, "u-root", contract=root_contract)
     s.add(e.UnitKindChanged, "u-root", kind=UnitKind.VIABLE)
     s.add(e.WorkspaceSnapshotted, commit="1111111", label="intake approved")
     s.add(e.ProjectStatusChanged, status=ProjectStatus.RUNNING)
@@ -309,9 +316,11 @@ def failed() -> Stream:
            "Transforms restaurant menus and student orders into a working marketplace prototype.")
     analysis = d.S4Analysis(activities=[d.Activity(name="Marketplace", description="Everything")], drivers=[d.ComplexityDriver.MARKET])
     s.add(e.AnalysisRecorded, "u-root", analysis=analysis)
-    s.add(e.ContractSigned, "u-root", contract=d.Contract(id="k-root", unit_id="u-root", goal="A marketplace prototype",
-          acceptance=[crit("m1", "Orders can be placed end to end")], budget=budget))
-    s.add(e.DesignDecided, "u-root", approved=True)
+    root_contract = d.Contract(id="k-root", unit_id="u-root", goal="A marketplace prototype",
+          acceptance=[crit("m1", "Orders can be placed end to end")], budget=budget)
+    s.add(e.DesignProposed, "u-root", analysis=analysis, contract=root_contract, structure=None)
+    s.add(e.DesignDecided, "u-root", approved=True, dt=10)
+    s.add(e.ContractSigned, "u-root", contract=root_contract)
     s.add(e.ProjectStatusChanged, status=ProjectStatus.RUNNING)
     for _ in range(3):
         s.call("u-root", Role.LEAF, "work", turns=15, cost=0.25)
