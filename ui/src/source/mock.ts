@@ -519,8 +519,58 @@ export class MockSource implements SutraSource {
     return 'http://127.0.0.1:5173'
   }
   async revealDeliverable() {}
-  async runDeliverable() {
-    return `run-${++this.counter}`
+  private runs = new Map<string, { timers: ReturnType<typeof setTimeout>[]; log: string[]; player: Player }>()
+
+  /** Simulate a deliverable run: a started event, output frames, then a finished event. */
+  async runDeliverable(projectId: string, index: number) {
+    const p = this.player(projectId)
+    const manifest = [...p.emitted].reverse().find((e) => e.type === 'deliverable_manifest_written') as
+      | EventOf<'deliverable_manifest_written'>
+      | undefined
+    const item = manifest?.manifest.items[index]
+    const command = item?.run_command || item?.serve_command || `open ${item?.entry_point ?? ''}`
+    const runId = `run-${++this.counter}`
+    p.emit({ type: 'deliverable_run_started', unit_id: null, run_id: runId, index, command } as SutraEvent)
+    const lines: [number, 'stdout' | 'stderr', string][] = [
+      [300, 'stdout', `$ ${command}`],
+      ...(item?.setup_steps ?? []).map((s, i) => [500 + i * 400, 'stdout', `> ${s}`] as [number, 'stdout', string]),
+      [1200, 'stdout', 'added 214 packages in 3s'],
+      [1700, 'stderr', 'npm warn deprecated inflight@1.0.6'],
+      [2300, 'stdout', ''],
+      [2400, 'stdout', '  VITE ready in 412 ms'],
+      [2600, 'stdout', '  ➜  Local:   http://127.0.0.1:5173/'],
+    ]
+    const run = { timers: [] as ReturnType<typeof setTimeout>[], log: [] as string[], player: p }
+    this.runs.set(runId, run)
+    for (const [at, stream, text] of lines) {
+      run.timers.push(
+        setTimeout(() => {
+          run.log.push(text)
+          for (const s of p.subscribers) s.onRunOutput?.({ run_id: runId, stream, text: text + '\n' })
+        }, at),
+      )
+    }
+    // A script finishes on its own; a server keeps running until stopped.
+    if (item && item.type !== 'web_app' && item.type !== 'static_site') {
+      run.timers.push(setTimeout(() => this.finishRun(runId, 0), 3200))
+    }
+    return runId
+  }
+
+  private finishRun(runId: string, exitCode: number | null) {
+    const run = this.runs.get(runId)
+    if (!run) return
+    run.timers.forEach(clearTimeout)
+    run.player.emit({ type: 'deliverable_run_finished', unit_id: null, run_id: runId, exit_code: exitCode, log_path: `.sutra/runs/${runId}.log` } as SutraEvent)
+    this.runs.delete(runId)
+  }
+
+  async stopDeliverableRun(_projectId: string, runId: string) {
+    this.finishRun(runId, null)
+  }
+
+  async deliverableRunLog(_projectId: string, runId: string) {
+    return this.runs.get(runId)?.log.join('\n') ?? '(The mock source keeps logs only while a run is going.)'
   }
 
   async transcript(projectId: string, unitId: string): Promise<TranscriptLine[]> {

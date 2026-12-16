@@ -208,6 +208,13 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
       return { text: `Rolled back to ${e.to_commit.slice(0, 7)}`, tone: 'warn' }
     case 'deliverable_manifest_written':
       return { text: `Deliverable manifest written: ${e.manifest.items.length} item(s)`, tone: 'good' }
+    case 'deliverable_run_started':
+      return { text: `You ran ${e.command}`, tone: 'info' }
+    case 'deliverable_run_finished':
+      return {
+        text: e.exit_code === null || e.exit_code === undefined ? 'Run stopped' : `Run exited with code ${e.exit_code}`,
+        tone: e.exit_code === 0 ? 'good' : e.exit_code === null || e.exit_code === undefined ? 'muted' : 'bad',
+      }
     case 'failure_analysed':
       return { text: `Failure analysed: ${e.analysis.cause}`, tone: 'bad' }
     case 'run_report_written':

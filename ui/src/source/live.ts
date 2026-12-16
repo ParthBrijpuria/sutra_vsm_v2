@@ -52,6 +52,8 @@ export class LiveSource implements SutraSource {
             flushQueued = true
             queueMicrotask(flush)
           }
+        } else if (msg.kind === 'run_output' && msg.run_output) {
+          h.onRunOutput?.(msg.run_output)
         } else if (msg.kind === 'backlog_done') {
           flush()
           h.onBacklogDone?.()
@@ -92,6 +94,9 @@ export class LiveSource implements SutraSource {
   revealDeliverable: SutraSource['revealDeliverable'] = (p, i) => call('POST', `/projects/${p}/deliverables/${i}/reveal`)
   runDeliverable = async (p: string, i: number) =>
     (await call<{ run_id: string }>('POST', `/projects/${p}/deliverables/${i}/run`)).run_id
+  stopDeliverableRun: SutraSource['stopDeliverableRun'] = (p, r) => call('POST', `/projects/${p}/deliverables/runs/${r}/stop`)
+  deliverableRunLog = async (p: string, r: string) =>
+    (await call<{ text: string }>('GET', `/projects/${p}/deliverables/runs/${r}/log`)).text
   transcript = async (p: string, u: string) =>
     (await call<{ lines: TranscriptLine[] }>('GET', `/projects/${p}/units/${u}/transcript`)).lines
   report = async (p: string) => (await call<{ markdown: string }>('GET', `/projects/${p}/report`)).markdown

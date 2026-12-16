@@ -6,12 +6,15 @@ import type {
   HealthStatus,
   NewProjectRequest,
   ProjectSummary,
+  RunOutput,
   Settings,
 } from '@/contracts/types'
 import type { SutraEvent } from '@/model/events'
 
 export interface StreamHandlers {
   onEvents: (events: SutraEvent[]) => void
+  /** Ephemeral output of a deliverable run (not an event; the full log is kept by the engine). */
+  onRunOutput?: (o: RunOutput) => void
   onBacklogDone?: () => void
   onStatus?: (status: 'connecting' | 'open' | 'closed') => void
 }
@@ -49,6 +52,8 @@ export interface SutraSource {
   openDeliverable(projectId: string, index: number): Promise<string | null>
   revealDeliverable(projectId: string, index: number): Promise<void>
   runDeliverable(projectId: string, index: number): Promise<string>
+  stopDeliverableRun(projectId: string, runId: string): Promise<void>
+  deliverableRunLog(projectId: string, runId: string): Promise<string>
   transcript(projectId: string, unitId: string): Promise<TranscriptLine[]>
   report(projectId: string): Promise<string>
 

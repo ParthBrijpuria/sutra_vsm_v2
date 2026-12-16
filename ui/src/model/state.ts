@@ -183,6 +183,15 @@ export interface SnapshotModel {
   label: string
 }
 
+export interface DeliverableRunModel {
+  runId: string
+  index: number
+  command: string
+  startedSeq: number
+  startedTs: string
+  finished: { seq: number; ts: string; exitCode: number | null; logPath: string } | null
+}
+
 export interface ProjectModel {
   id: string
   name: string
@@ -240,6 +249,8 @@ export interface SutraState {
   snapshots: SnapshotModel[]
   rollbacks: { seq: number; toCommit: string }[]
   manifest: DeliverableManifest | null
+  deliverableRuns: Record<string, DeliverableRunModel>
+  deliverableRunOrder: string[]
   failure: FailureAnalysis | null
   runReportPath: string | null
   totals: { spent: Bundle; calls: number; failedCalls: number }
@@ -296,6 +307,8 @@ export function emptyState(projectId = ''): SutraState {
     snapshots: [],
     rollbacks: [],
     manifest: null,
+    deliverableRuns: {},
+    deliverableRunOrder: [],
     failure: null,
     runReportPath: null,
     totals: { spent: { ...ZERO }, calls: 0, failedCalls: 0 },

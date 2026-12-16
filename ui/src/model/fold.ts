@@ -393,22 +393,18 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       })
       break
     case 'approval_requested': {
-      let changeRequestId: string | null = null
-      let signalId: string | null = null
-      if (e.kind === 'change_request') {
-        const waiting = s.changeRequestOrder.map((id) => s.changeRequests[id]).find((c) => !c.approvalId)
-        if (waiting) {
-          waiting.approvalId = e.approval_id
-          changeRequestId = waiting.id
-        }
+      // Linked by id; older streams without the ids fall back to the oldest unlinked card.
+      let changeRequestId: string | null = e.change_request_id ?? null
+      let signalId: string | null = e.signal_id ?? null
+      if (e.kind === 'change_request' && !changeRequestId) {
+        changeRequestId = s.changeRequestOrder.find((id) => !s.changeRequests[id].approvalId) ?? null
       }
-      if (e.kind === 'signal') {
-        const sig = [...s.signals].reverse().find((x) => !x.approvalId && (!e.unit_id || x.unitId === e.unit_id))
-        if (sig) {
-          sig.approvalId = e.approval_id
-          signalId = sig.id
-        }
+      if (e.kind === 'signal' && !signalId) {
+        signalId = [...s.signals].reverse().find((x) => !x.approvalId && (!e.unit_id || x.unitId === e.unit_id))?.id ?? null
       }
+      if (changeRequestId && s.changeRequests[changeRequestId]) s.changeRequests[changeRequestId].approvalId = e.approval_id
+      const sig = signalId ? s.signals.find((x) => x.id === signalId) : undefined
+      if (sig) sig.approvalId = e.approval_id
       s.approvals[e.approval_id] = {
         id: e.approval_id,
         unitId: e.unit_id,
@@ -581,6 +577,22 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
     case 'deliverable_manifest_written':
       s.manifest = e.manifest
       break
+    case 'deliverable_run_started':
+      s.deliverableRuns[e.run_id] = {
+        runId: e.run_id,
+        index: e.index,
+        command: e.command,
+        startedSeq: e.seq,
+        startedTs: e.ts,
+        finished: null,
+      }
+      s.deliverableRunOrder.push(e.run_id)
+      break
+    case 'deliverable_run_finished': {
+      const r = s.deliverableRuns[e.run_id]
+      if (r) r.finished = { seq: e.seq, ts: e.ts, exitCode: e.exit_code ?? null, logPath: e.log_path }
+      break
+    }
     case 'failure_analysed':
       s.failure = e.analysis
       for (const id of e.analysis.failed_unit_ids) unit(s, id, e).failed = true

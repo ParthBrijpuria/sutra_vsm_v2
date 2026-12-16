@@ -26,6 +26,8 @@ export class SutraStore {
   version = 0
   projects: Record<string, ProjectEntry> = {}
   summaries: Record<string, ProjectSummary> = {}
+  /** Live output of deliverable runs, by run id. Ephemeral: not part of the event log. */
+  runOutput: Record<string, { stream: 'stdout' | 'stderr'; text: string }[]> = {}
   private listeners = new Set<Listener>()
   private raf: number | null = null
 
@@ -89,6 +91,10 @@ export class SutraStore {
   private connect(p: ProjectEntry) {
     p.unsubscribe = this.source.subscribe(p.id, p.replayer.all.at(-1)?.seq ?? 0, {
       onEvents: (events) => this.receive(p.id, events),
+      onRunOutput: (o) => {
+        ;(this.runOutput[o.run_id] ??= []).push({ stream: o.stream, text: o.text })
+        this.emit()
+      },
       onBacklogDone: () => {
         p.backlogDone = true
         this.emit()

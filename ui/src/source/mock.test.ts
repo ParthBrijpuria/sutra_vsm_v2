@@ -1,0 +1,45 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SutraEvent } from '@/model/events'
+import { foldEvents } from '@/model/fold'
+import { MockSource } from './mock'
+
+afterEach(() => vi.useRealTimers())
+
+describe('MockSource', () => {
+  it('runs a deliverable: started event, output frames, finished event', async () => {
+    vi.useFakeTimers()
+    const src = new MockSource({ autostart: false })
+    const events: SutraEvent[] = []
+    const output: string[] = []
+    src.subscribe('p-split', 0, { onEvents: (e) => events.push(...e), onRunOutput: (o) => output.push(o.text) })
+    src.skipToEnd('p-split')
+    const runId = await src.runDeliverable('p-split', 1) // the Settlement CLI script
+    vi.advanceTimersByTime(4000)
+    const s = foldEvents(events)
+    expect(s.deliverableRuns[runId].command).toBeTruthy()
+    expect(s.deliverableRuns[runId].finished?.exitCode).toBe(0)
+    expect(output.length).toBeGreaterThan(3)
+  })
+
+  it('stops a running web app with a null exit code', async () => {
+    vi.useFakeTimers()
+    const src = new MockSource({ autostart: false })
+    const events: SutraEvent[] = []
+    src.subscribe('p-split', 0, { onEvents: (e) => events.push(...e) })
+    src.skipToEnd('p-split')
+    const runId = await src.runDeliverable('p-split', 0)
+    vi.advanceTimersByTime(4000)
+    expect(foldEvents(events).deliverableRuns[runId].finished).toBeNull()
+    await src.stopDeliverableRun('p-split', runId)
+    expect(foldEvents(events).deliverableRuns[runId].finished?.exitCode).toBeNull()
+  })
+
+  it('emits change-request edit and withdraw events', async () => {
+    const src = new MockSource({ autostart: false })
+    const events: SutraEvent[] = []
+    src.subscribe('p-small', 0, { onEvents: (e) => events.push(...e) })
+    await src.editChangeRequest('p-small', 'cr1', 'new text')
+    await src.removeChangeRequest('p-small', 'cr1')
+    expect(events.map((e) => e.type)).toEqual(['change_request_edited', 'change_request_withdrawn'])
+  })
+})
