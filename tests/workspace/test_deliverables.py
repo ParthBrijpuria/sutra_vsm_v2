@@ -64,40 +64,73 @@ def test_show_in_folder_command(tmp_path):
 
 
 PY = f'"{sys.executable}"'
+P = "p-1"
+
+
+def runner_env():
+    from sutra.runner.memory_store import InMemoryEventStore
+
+    store, chunks = InMemoryEventStore(), []
+    n = iter(range(1, 100))
+    r = DeliverableRunner(store, on_output=chunks.append, new_id=lambda prefix: f"{prefix}-{next(n)}")
+    return r, store, chunks
 
 
 async def test_run_requires_the_users_click(tmp_path):
+    r, store, _ = runner_env()
     with pytest.raises(PermissionError):
-        await DeliverableRunner().start(tmp_path, item(type="script", run_command="echo hi"), user_initiated=False)
+        await r.start(tmp_path, item(type="script", run_command="echo hi"), user_initiated=False, project_id=P)
     with pytest.raises(ManifestError):
-        await DeliverableRunner().start(tmp_path, item(type="script"), user_initiated=True)
+        await r.start(tmp_path, item(type="script"), user_initiated=True, project_id=P)
+    assert store.all(P) == []
 
 
-async def test_run_streams_setup_then_command(tmp_path):
+async def test_run_events_chunks_and_log(tmp_path):
+    r, store, chunks = runner_env()
     it = item(type="script", setup_steps=[f'{PY} -c "print(\'setup ok\')"'],
-              run_command=f'{PY} -c "import os; print(\'run in\', os.getcwd())"')
-    h = await DeliverableRunner().start(tmp_path, it, user_initiated=True)
-    lines = [l async for l in h.lines()]
+              run_command=f'{PY} -c "import os, sys; print(\'run in\', os.getcwd()); print(\'oops\', file=sys.stderr)"')
+    h = await r.start(tmp_path, it, user_initiated=True, project_id=P, index=2)
     assert await h.wait() == 0
-    assert "setup ok" in lines and any(l.startswith("run in") and str(tmp_path) in l for l in lines)
-    assert lines[0].startswith("$ ")
+    started, finished = store.all(P)
+    assert started.type == "deliverable_run_started" and started.run_id == "run-1" and started.index == 2
+    assert started.command == it.run_command
+    assert finished.type == "deliverable_run_finished" and finished.exit_code == 0
+    assert finished.log_path == ".sutra/runs/run-1.log"
+    assert all(c.run_id == "run-1" for c in chunks)
+    assert any(c.stream == "stdout" and c.text == "setup ok\n" for c in chunks)
+    assert any(c.stream == "stderr" and c.text == "oops\n" for c in chunks)
+    assert any(c.stream == "stdout" and c.text.startswith("run in") and str(tmp_path) in c.text for c in chunks)
+    log = DeliverableRunner.read_log(tmp_path, "run-1")
+    assert log == "".join(c.text for c in chunks) and log.startswith("$ ")
+    with pytest.raises(ValueError):
+        DeliverableRunner.read_log(tmp_path, "../x")
 
 
 async def test_failed_setup_stops_the_run(tmp_path):
+    r, store, chunks = runner_env()
     it = item(type="script", setup_steps=[f'{PY} -c "import sys; sys.exit(3)"'], run_command=f'{PY} -c "print(1)"')
-    h = await DeliverableRunner().start(tmp_path, it, user_initiated=True)
-    lines = [l async for l in h.lines()]
-    assert await h.wait() == 3 and len([l for l in lines if l.startswith("$ ")]) == 1
+    h = await r.start(tmp_path, it, user_initiated=True, project_id=P)
+    assert await h.wait() == 3
+    assert store.all(P)[-1].exit_code == 3
+    assert len([c for c in chunks if c.text.startswith("$ ")]) == 1
 
 
-async def test_cancel_stops_a_long_run(tmp_path):
-    it = item(type="web_app", serve_command=f'{PY} -c "import time; print(\'serving\', flush=True); time.sleep(60)"')
-    h = await DeliverableRunner().start(tmp_path, it, user_initiated=True, kind="serve")
-    got = []
-    async def read():
-        async for l in h.lines():
-            got.append(l)
-            if l == "serving":
-                await h.cancel()
-    await asyncio.wait_for(read(), 20)
-    assert h.cancelled and got[-1] == "[stopped]"
+async def test_stop_kills_the_tree_and_reports_none(tmp_path):
+    r, store, chunks = runner_env()
+    code = ("import subprocess, sys, time; "
+            "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+            "print('child', c.pid, flush=True); time.sleep(60)")
+    it = item(type="web_app", serve_command=f'{PY} -c "{code}"')
+    h = await r.start(tmp_path, it, user_initiated=True, project_id=P, kind="serve")
+    for _ in range(200):
+        if any(c.text.startswith("child ") for c in chunks):
+            break
+        await asyncio.sleep(0.05)
+    child = int(next(c.text.split()[1] for c in chunks if c.text.startswith("child ")))
+    await asyncio.wait_for(r.stop(h.run_id), 20)
+    finished = store.all(P)[-1]
+    assert finished.type == "deliverable_run_finished" and finished.exit_code is None
+    assert chunks[-1].text == "[stopped]\n"
+    await asyncio.sleep(0.5)
+    from runner_alive import alive
+    assert not alive(child)

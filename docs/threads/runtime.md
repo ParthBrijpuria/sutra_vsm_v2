@@ -3,6 +3,12 @@
 Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scripts/`, `tests/runner|mcp|workspace/`.
 
 ## Done
+- **Run button per 54aab3c (2026-12-16).** `DeliverableRunner(store, on_output=callback)`:
+  - `start(workspace, item, user_initiated=True, project_id=…, index=…, kind="run"|"serve")` writes `deliverable_run_started {run_id, index, command}` (the run or serve command; setup steps show up in the output as `$ …` lines) and returns a `RunHandle`.
+  - Each stdout or stderr line goes to `on_output(RunOutput(run_id, stream, text))`. The text keeps its `\n`. **The callback may be sync or async**, and its exceptions are swallowed so a broken listener can't stop a run. Output chunks are never events.
+  - The full log goes to `.sutra/runs/<run_id>.log`. `DeliverableRunner.read_log(workspace, run_id)` serves the `GET …/log` route.
+  - At the end it writes `deliverable_run_finished {run_id, exit_code, log_path}`. `exit_code` is `None` when the user stopped the run.
+  - `stop(run_id)` kills the process tree and waits for the finished event (tested: a grandchild process dies).
 - **Milestone 3 (2026-12-16): workspace manager + git snapshots + deliverables.**
   - `sutra/workspace/manager.py`, `GitWorkspaceManager(workspace, project_id)` implements `WorkspaceManager`.
     - `unit_path(id, ancestry)` gives `units/root/...`, matching the fixtures. `ensure_layout()` creates `.sutra/`, `units/root/` and `output/`.
@@ -87,4 +93,4 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
 ## Questions for the orchestrator
 - Answered in 0e7898c: `purpose` was added; a non-blocking `request_approval` is OK; `builtin_tools` semantics confirmed; cli-facts updated; the S3 step has been added to `small.json`.
 - **For Engine (Q-E2):** no internal HTTP endpoints are needed. `ClaudeCodeRunner(store)` runs the `ToolRelay` inside the engine process, and the CLI-spawned MCP server and hook forward to it over localhost with per-session tokens. So events are written by the engine's own store and live subscriptions see them. The permission bridge waits on `store.subscribe` / `store.read(after_seq=…)` for `approval_resolved`.
-- For the API: the Run button route must call `DeliverableRunner.start(..., user_initiated=True)` and stream `handle.lines()` over the WebSocket. Hosting uses `DeliverableHosting.host()`, and Show in folder uses `show_in_folder()`.
+- **For Engine (Run button):** build one `DeliverableRunner(store, on_output=…)` per project, or one shared across projects. Your `on_output` gets `sutra.core.api.RunOutput` and should wrap it in `StreamMessage(kind="run_output", run_output=…)`. The routes map like this: `POST …/run` calls `start(…, user_initiated=True, project_id, index)` and returns `handle.run_id`; `POST …/runs/{id}/stop` calls `stop(id)`; `GET …/log` calls `read_log`. Only the Run route may pass `user_initiated=True`. Hosting uses `DeliverableHosting.host()`, and Show in folder uses `show_in_folder()`.

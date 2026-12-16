@@ -5,28 +5,36 @@
   link. Nothing is deployed publicly (Q51), and nothing the agents wrote is executed.
 - `show_in_folder` opens the system file browser at a deliverable.
 - `DeliverableRunner` runs an item's setup steps and run (or serve) command in the
-  workspace with live output, **only when the user clicked Run** (Q52, Q65): `start`
-  refuses unless `user_initiated=True`.
+  workspace, **only when the user clicked Run** (Q52, Q65): `start` refuses unless
+  `user_initiated=True`. It writes run started/finished events, streams `RunOutput`
+  chunks to a callback and saves the full log under `.sutra/runs/`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import functools
+import inspect
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
-from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Literal
 
 from pydantic import ValidationError
 
+from sutra.core import events as ev
+from sutra.core.api import RunOutput
 from sutra.core.documents import DeliverableItem, DeliverableManifest, DeliverableType
+from sutra.core.protocols import EventStore
+from sutra.mcp.handlers import short_id, utc_now
 from sutra.runner.procs import kill_process_tree, new_group_kwargs
 
 MANIFEST_PATH = "output/deliverable.json"
@@ -144,27 +152,28 @@ class DeliverableHosting:
 
 # ---------------------------------------------------------------- Run button
 RunKind = Literal["run", "serve"]
+OutputCallback = Callable[[RunOutput], Awaitable[None] | None]
+RUNS_DIR = ".sutra/runs"
 
 
 @dataclass
 class RunHandle:
-    """A user-started run. Iterate `lines()` for live output; `cancel()` kills the whole tree."""
+    """A user-started run. `cancel()` kills the whole process tree; `wait()` returns the exit code."""
 
+    run_id: str
+    project_id: str
+    index: int
     item: DeliverableItem
     commands: list[str]
-    _queue: asyncio.Queue = field(default_factory=asyncio.Queue)
+    log_path: str  # relative to the workspace
     _proc: asyncio.subprocess.Process | None = None
     _task: asyncio.Task | None = None
     _cancelled: bool = False
     exit_code: int | None = None
 
-    async def lines(self) -> AsyncIterator[str]:
-        while (line := await self._queue.get()) is not None:
-            yield line
-
     async def wait(self) -> int | None:
         if self._task is not None:
-            await self._task
+            await asyncio.shield(self._task)
         return self.exit_code
 
     async def cancel(self) -> None:
@@ -176,13 +185,43 @@ class RunHandle:
     def cancelled(self) -> bool:
         return self._cancelled
 
+    @property
+    def done(self) -> bool:
+        return self._task is not None and self._task.done()
+
 
 class DeliverableRunner:
-    def __init__(self) -> None:
-        self.runs: list[RunHandle] = []
+    """Runs deliverables when the user clicks Run (Q52, Q65).
+
+    - writes `deliverable_run_started` / `deliverable_run_finished` through `store` (if given);
+    - sends every output chunk to `on_output` as an ephemeral `RunOutput` (the engine forwards
+      it as `StreamMessage(kind="run_output")`; chunks are never events);
+    - saves the full output to `.sutra/runs/<run_id>.log`.
+    """
+
+    def __init__(
+        self,
+        store: EventStore | None = None,
+        *,
+        on_output: OutputCallback | None = None,
+        clock: Callable[[], datetime] = utc_now,
+        new_id: Callable[[str], str] = short_id,
+    ) -> None:
+        self.store = store
+        self.on_output = on_output
+        self.clock = clock
+        self.new_id = new_id
+        self.runs: dict[str, RunHandle] = {}
 
     async def start(
-        self, workspace: str | Path, item: DeliverableItem, *, user_initiated: bool, kind: RunKind = "run",
+        self,
+        workspace: str | Path,
+        item: DeliverableItem,
+        *,
+        user_initiated: bool,
+        project_id: str = "",
+        index: int = 0,
+        kind: RunKind = "run",
     ) -> RunHandle:
         """Run the item's setup steps, then its run (or serve) command, in the workspace.
 
@@ -194,37 +233,79 @@ class DeliverableRunner:
         main = item.serve_command if kind == "serve" else item.run_command
         if not main:
             raise ManifestError(f"{item.name!r} has no {kind} command")
-        handle = RunHandle(item=item, commands=[*item.setup_steps, main])
-        handle._task = asyncio.create_task(self._execute(Path(workspace), handle))
-        self.runs.append(handle)
+        root = Path(workspace)
+        run_id = self.new_id("run")
+        handle = RunHandle(run_id=run_id, project_id=project_id, index=index, item=item,
+                           commands=[*item.setup_steps, main], log_path=f"{RUNS_DIR}/{run_id}.log")
+        if self.store is not None:
+            await self.store.append(ev.DeliverableRunStarted(
+                ts=self.clock(), project_id=project_id, run_id=run_id, index=index, command=main))
+        self.runs[run_id] = handle
+        handle._task = asyncio.create_task(self._execute(root, handle))
         return handle
 
+    async def stop(self, run_id: str) -> None:
+        handle = self.runs.get(run_id)
+        if handle is None:
+            raise KeyError(run_id)
+        await handle.cancel()
+        await handle.wait()
+
     async def cancel_all(self) -> None:
-        for h in self.runs:
+        for h in list(self.runs.values()):
             await h.cancel()
+
+    @staticmethod
+    def read_log(workspace: str | Path, run_id: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id):
+            raise ValueError("bad run id")
+        p = Path(workspace) / RUNS_DIR / f"{run_id}.log"
+        return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+
+    async def _emit(self, handle: RunHandle, log, stream: str, text: str) -> None:
+        log.write(text)
+        log.flush()
+        if self.on_output is not None:
+            try:
+                r = self.on_output(RunOutput(run_id=handle.run_id, stream=stream, text=text))
+                if inspect.isawaitable(r):
+                    await r
+            except Exception:  # noqa: BLE001 - a broken listener must not break the run
+                pass
+
+    async def _pump(self, handle: RunHandle, log, stream: str, reader: asyncio.StreamReader) -> None:
+        while raw := await reader.readline():
+            text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+            await self._emit(handle, log, stream, text)
 
     async def _execute(self, cwd: Path, handle: RunHandle) -> None:
         env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
-        try:
-            for command in handle.commands:
-                if handle.cancelled:
-                    break
-                handle._queue.put_nowait(f"$ {command}")
-                proc = await asyncio.create_subprocess_shell(
-                    command, cwd=str(cwd), env=env, stdin=asyncio.subprocess.DEVNULL,
-                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, **new_group_kwargs(),
-                )
-                handle._proc = proc
-                assert proc.stdout is not None
-                while raw := await proc.stdout.readline():
-                    handle._queue.put_nowait(raw.decode("utf-8", errors="replace").rstrip("\r\n"))
-                handle.exit_code = await proc.wait()
-                if handle.exit_code != 0:
-                    break
+        log_file = cwd / handle.log_path
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        with log_file.open("w", encoding="utf-8", newline="\n") as log:
+            try:
+                for command in handle.commands:
+                    if handle.cancelled:
+                        break
+                    await self._emit(handle, log, "stdout", f"$ {command}\n")
+                    proc = await asyncio.create_subprocess_shell(
+                        command, cwd=str(cwd), env=env, stdin=asyncio.subprocess.DEVNULL,
+                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **new_group_kwargs(),
+                    )
+                    handle._proc = proc
+                    assert proc.stdout is not None and proc.stderr is not None
+                    await asyncio.gather(self._pump(handle, log, "stdout", proc.stdout),
+                                         self._pump(handle, log, "stderr", proc.stderr))
+                    handle.exit_code = await proc.wait()
+                    if handle.cancelled or handle.exit_code != 0:
+                        break
+            except OSError as exc:
+                await self._emit(handle, log, "stderr", f"[could not start: {exc}]\n")
+                handle.exit_code = -1
             if handle.cancelled:
-                handle._queue.put_nowait("[stopped]")
-        except OSError as exc:
-            handle._queue.put_nowait(f"[could not start: {exc}]")
-            handle.exit_code = -1
-        finally:
-            handle._queue.put_nowait(None)
+                handle.exit_code = None
+                await self._emit(handle, log, "stderr", "[stopped]\n")
+        if self.store is not None:
+            await self.store.append(ev.DeliverableRunFinished(
+                ts=self.clock(), project_id=handle.project_id, run_id=handle.run_id,
+                exit_code=handle.exit_code, log_path=handle.log_path))
