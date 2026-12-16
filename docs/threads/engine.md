@@ -433,6 +433,10 @@ startup check for the Claude CLI.
     left + spent: an overspent unit showed "0 of its 21 turns" for a 15-turn allocation.
   - Regression test from s6b's numbers: 8 turns used, the leaf submits mid-call and takes 13; the audit waits
     for it, the signal says "0 of its 15 turns", "continue", then Failed "Out of budget: Root (no turns left)".
+- **S3* no longer pre-approves Bash/PowerShell** (from runtime.md): with `CHECK_RUNNERS` gone, an S3* `git push`
+  or `curl -X POST` reaches the PermissionBridge like any other role's. The bridge still lets ordinary commands
+  (tests, builds) through without asking. Tests: no role's spec pre-approves a shell tool; an S3* `uv run pytest`
+  is allowed at once and an S3* `git push` asks and can be denied.
 
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).

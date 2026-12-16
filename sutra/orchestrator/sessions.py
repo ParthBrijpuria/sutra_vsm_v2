@@ -6,7 +6,8 @@ The engine owns everything about a session except its prompts, which the VSM dri
 - the role's model from Settings, its built-in tools and its Sutra MCP tools;
 - connectors: leaf units may use only those on the unit's policy allowlist; every other
   discovered connector is removed with --disallowedTools (F1). Meta-system roles get none;
-- reads are pre-approved (Q23); outbound or irreversible tools go to the permission bridge.
+- reads are pre-approved (Q23); shell commands and other tools go to the permission bridge, which asks
+  the human only before outbound or irreversible ones.
 """
 
 from __future__ import annotations
@@ -23,8 +24,6 @@ from sutra.store.session_ids import SESSION_NAMESPACE, session_id  # noqa: F401 
 # Built-in tools that never need a prompt: reading, and editing inside the sandboxed workspace.
 PRE_APPROVED_BUILTINS = {"Read", "Glob", "Grep", "LS", "Write", "Edit", "MultiEdit", "NotebookEdit", "TodoWrite",
                          "WebFetch", "WebSearch"}
-# S3* runs its checks (tests, builds) without asking; the sandbox hook still blocks paths outside the workspace.
-CHECK_RUNNERS = {"Bash", "PowerShell"}
 
 
 def unit_folder(state: ProjectState, unit_id: str) -> Path:
@@ -41,8 +40,8 @@ def build_spec(state: ProjectState, unit_id: str, role: Role, system_prompt: str
         allowed += sorted(PRE_APPROVED_BUILTINS)
     else:
         allowed += [t for t in builtin_list if t in PRE_APPROVED_BUILTINS]
-        if role == Role.S3_STAR:
-            allowed += [t for t in builtin_list if t in CHECK_RUNNERS]
+    # Shell tools are never pre-approved, S3*'s included: every command goes to the permission bridge, which
+    # lets ordinary ones (tests, builds) through at once and asks the human before outbound ones (git push, curl -X).
     allowlist = set(state.policies[unit_id].allowed_connectors) if role == Role.LEAF else set()
     disallowed = [connector_prefix(c) for c in connectors if c not in allowlist and c != "sutra"]
     return AgentSessionSpec(
