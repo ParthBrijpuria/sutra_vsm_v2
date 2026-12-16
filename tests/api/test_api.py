@@ -279,7 +279,7 @@ def test_deliverables_report_and_transcript(env):
         inject(client, services, pid, e.DeliverableManifestWritten(**base(client, services, pid), unit_id="u-root",
                                                                    manifest=manifest))
         assert client.post(f"/api/projects/{pid}/deliverables/0/open").json() == {"url": "http://127.0.0.1:5555/"}
-        assert client.post(f"/api/projects/{pid}/deliverables/1/open").json() == {"url": None}
+        assert client.post(f"/api/projects/{pid}/deliverables/1/open").json() == {"url": None, "opened": False}
         assert client.post(f"/api/projects/{pid}/deliverables/1/reveal").status_code == 200
         assert revealed == [(tmp_path / "ws" / "output" / "s.py").resolve()]
         assert client.post(f"/api/projects/{pid}/deliverables/2/reveal").status_code == 409

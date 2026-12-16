@@ -444,6 +444,11 @@ startup check for the Claude CLI.
   gained `"budget": null` on its two `follow_up_received` lines so the core round-trip test still passes.
 - **`Engine.request_permission` removed** (runtime.md): Runtime's PermissionBridge is the only asker. The scope test
   now asks through the bridge (once / unit / run).
+- **Open any output file in its default app** (user feature; helper in Runtime's `deliverables.py`, by permission).
+  See "Notes for other threads" for the route shapes. `open_with_default_app(path)`: Windows `os.startfile`, macOS
+  `open`, Linux `xdg-open`, no shell, stdio to DEVNULL; a folder opens in the file manager. It refuses files whose
+  default app would run them: an explicit suffix denylist (`RUNS_INSTEAD_OF_OPENING`), plus PATHEXT on Windows and
+  the executable bit on macOS/Linux. Injected as `Services.open_file` (tests pass a list's append).
 
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
@@ -463,6 +468,18 @@ startup check for the Claude CLI.
   A root low on turns or time (money left) also offers "grant": `BudgetToppedUp` with `change_request_id=None`.
   Either way the project fails; "continue" gives the reason `Out of budget: …`. A child offers "grant / deny".
   The failure view's fixes can be sent as change requests while the project is Failed.
+
+- **UI, opening output files** (all local-only, like the rest of the API; errors are `{"detail": "<plain reason>"}`):
+  - `POST /api/projects/{pid}/files/open` with `{"path": str, "unit_id": str | null}` → `{"ok": true}`. Opens the file
+    in its default app (a folder in the file manager).
+  - `POST /api/projects/{pid}/files/reveal`, same body → `{"ok": true}`. Show in folder, for any file.
+  - `path` is as the UI shows it: with `unit_id`, relative to that unit's folder (the leaf's `output/quiz.md` →
+    `units/root/output/quiz.md`); without, relative to the workspace root (published `output/…`).
+  - 409: outside the workspace, under `.sutra`, or (open only) a file that would run: "this file would run, not
+    open; use Show in folder or Run". 404: missing file or unknown unit. 422: empty path. 501: no opener configured.
+  - `POST /api/projects/{pid}/deliverables/{index}/open`: hosted items still return `{"url": "http://127.0.0.1:…"}`;
+    any other item now opens in the default app and returns `{"url": null, "opened": true}` (409/404 as above).
+    `{"url": null, "opened": false}` only when no opener is configured.
 
 ## In progress
 - Nothing. Phase 2 Engine items done (real runs of scenarios 6 and 8 are for the orchestrator).

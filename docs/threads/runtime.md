@@ -158,6 +158,11 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
   - Built-in tool calls (`Write` and so on) never reach Sutra's handlers. Their effect, files, is what counts.
   - Tests: `tests/mcp/test_handlers.py::test_mid_work`, a table including the real case.
 
+- **Engine edit (orchestrator's permission), `sutra/workspace/deliverables.py`:** added `open_with_default_app(path)`,
+  `would_run(path)`, `RUNS_INSTEAD_OF_OPENING`, `WouldRunError` and `WOULD_RUN_REASON`, for the API's "Open in default
+  app" (`/files/open`, and the deliverable Open fallback). Nothing else in the file changed. Tests are in
+  `tests/api/test_open_files.py`.
+
 ## In progress
 - **`check_manifest` (VSM Q16, orchestrator request 2026-12-16):**
   - A new MCP tool for the `leaf` and `s3` roles. Input `{}`, read-only (no event, no permission prompt).

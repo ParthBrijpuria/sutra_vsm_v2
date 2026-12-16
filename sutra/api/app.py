@@ -58,6 +58,7 @@ class Services:
     hosting: Any = None  # sutra.workspace.deliverables.DeliverableHosting
     deliverable_runner: Any = None  # sutra.workspace.deliverables.DeliverableRunner
     show_in_folder: Callable[[Path], None] | None = None
+    open_file: Callable[[Path], None] | None = None  # sutra.workspace.deliverables.open_with_default_app
     health: Callable[[], Any] = check_claude_cli
     claude_projects_dir: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")
     runs: dict[str, Any] = field(default_factory=dict)  # run_id -> the deliverable runner's RunHandle
@@ -75,6 +76,13 @@ class Services:
 
 class RollbackRequest(BaseModel):
     to_commit: str
+
+
+class OutputFileRequest(BaseModel):
+    """A file as the UI shows it: relative to the unit's folder with `unit_id`, else to the workspace root."""
+
+    path: str
+    unit_id: str | None = None
 
 
 _LOCAL_URL = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{1,5})?[^\s\"'<>)\]]*",
@@ -259,9 +267,14 @@ def create_app(services: Services) -> FastAPI:
     async def open_deliverable(pid: str, index: int):
         orch = project(pid)
         item = deliverable(orch, index)
-        if services.hosting is None or not services.hosting.can_host(orch.state.project.workspace, item):
-            return {"url": None}
-        return {"url": services.hosting.host(orch.state.project.workspace, item)}
+        if services.hosting is not None and services.hosting.can_host(orch.state.project.workspace, item):
+            return {"url": services.hosting.host(orch.state.project.workspace, item)}
+        if services.open_file is None:
+            return {"url": None, "opened": False}
+        # not hostable (a document, a CSV...): open it in the user's default app instead
+        root = Path(orch.state.project.workspace).resolve()
+        open_file(contained(root, root / item.entry_point, "the deliverable's entry point"))
+        return {"url": None, "opened": True}
 
     @app.post("/api/projects/{pid}/deliverables/{index}/reveal")
     async def reveal_deliverable(pid: str, index: int):
@@ -274,6 +287,63 @@ def create_app(services: Services) -> FastAPI:
         if not target.is_relative_to(root):
             raise HTTPException(409, "the deliverable's entry point is outside the workspace")
         services.show_in_folder(target)
+        return {"ok": True}
+
+    # ------------------------------------------------------------ any output file: open, show in folder
+    def contained(root: Path, target: Path, what: str) -> Path:
+        """`target` resolved, refused unless inside the workspace and outside Sutra's own .sutra folder."""
+        target = target.resolve()
+        if not target.is_relative_to(root):
+            raise HTTPException(409, f"{what} is outside the workspace")
+        if target.is_relative_to(root / ".sutra"):
+            raise HTTPException(409, f"{what} is in Sutra's own files (.sutra), which can't be opened")
+        if not target.exists():
+            raise HTTPException(404, f"{what} doesn't exist")
+        return target
+
+    def output_file(pid: str, req: OutputFileRequest) -> Path:
+        s = project(pid).state
+        root = Path(s.project.workspace).resolve()
+        if not req.path.strip():
+            raise HTTPException(422, "the path is empty")
+        if req.unit_id is None:
+            folder = root
+        elif req.unit_id in s.units:
+            folder = root / s.units[req.unit_id].path
+        else:
+            raise HTTPException(404, f"unknown unit {req.unit_id}")
+        return contained(root, folder / req.path.strip(), "the file")
+
+    def open_file(target: Path) -> None:
+        from sutra.workspace.deliverables import WOULD_RUN_REASON, WouldRunError, would_run
+
+        if services.open_file is None:
+            raise HTTPException(501, "opening files is not available")
+        if would_run(target):
+            raise HTTPException(409, WOULD_RUN_REASON)
+        try:
+            services.open_file(target)
+        except WouldRunError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(404, "the file doesn't exist") from exc
+        except OSError as exc:
+            raise HTTPException(500, f"the file couldn't be opened: {exc}") from exc
+
+    @app.post("/api/projects/{pid}/files/open")
+    async def open_output_file(pid: str, req: OutputFileRequest):
+        open_file(output_file(pid, req))
+        return {"ok": True}
+
+    @app.post("/api/projects/{pid}/files/reveal")
+    async def reveal_output_file(pid: str, req: OutputFileRequest):
+        target = output_file(pid, req)
+        if services.show_in_folder is None:
+            raise HTTPException(501, "show in folder is not available")
+        try:
+            services.show_in_folder(target)
+        except OSError as exc:
+            raise HTTPException(500, f"the folder couldn't be shown: {exc}") from exc
         return {"ok": True}
 
     @app.post("/api/projects/{pid}/deliverables/{index}/run")

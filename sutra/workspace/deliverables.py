@@ -4,6 +4,7 @@
 - `DeliverableHosting` serves static web deliverables (an HTML entry point) on a localhost
   link. Nothing is deployed publicly (Q51), and nothing the agents wrote is executed.
 - `show_in_folder` opens the system file browser at a deliverable.
+- `open_with_default_app` opens any output file in its default app, refusing files that would run.
 - `DeliverableRunner` runs an item's setup steps and run (or serve) command in the
   workspace, **only when the user clicked Run** (Q52, Q65): `start` refuses unless
   `user_initiated=True`. It writes run started/finished events, streams `RunOutput`
@@ -83,6 +84,62 @@ def show_in_folder(path: str | Path) -> None:
         raise FileNotFoundError(str(p))
     subprocess.Popen(show_in_folder_command(p.resolve()), stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# ---------------------------------------------------------------- Open in the default app
+# The default app for these runs them rather than showing them: a click on "Open" must never execute a file.
+RUNS_INSTEAD_OF_OPENING = frozenset({
+    ".bat", ".cmd", ".com", ".exe", ".msi", ".msp", ".msc", ".scr", ".pif", ".cpl", ".lnk", ".url", ".scf",
+    ".ps1", ".psm1", ".psd1", ".ps1xml", ".psc1", ".vb", ".vbs", ".vbe", ".js", ".jse", ".mjs", ".cjs", ".ws", ".wsf",
+    ".wsh", ".wsc", ".hta", ".jar", ".reg", ".inf", ".application", ".appref-ms", ".gadget", ".py", ".pyw", ".pyz",
+    ".pyc", ".sh", ".bash", ".zsh", ".ksh", ".csh", ".fish", ".command", ".tool", ".app", ".action", ".workflow",
+    ".scpt", ".applescript", ".desktop", ".run", ".bin", ".appimage", ".deb", ".rpm", ".pkg", ".mpkg", ".dmg",
+    ".elf", ".out", ".pl", ".rb", ".php",
+})
+WOULD_RUN_REASON = "this file would run, not open; use Show in folder or Run"
+
+
+class WouldRunError(ValueError):
+    """Opening this file with its default app would run it."""
+
+
+def would_run(path: str | Path) -> bool:
+    """Whether the system's default app would execute this file instead of showing it. Directories never do."""
+    p = Path(path)
+    if p.is_dir():
+        return False
+    suffix = p.name.rstrip(". ").rpartition(".")[2].lower()  # Windows ignores trailing dots and spaces
+    suffix = f".{suffix}" if "." in p.name.rstrip(". ") else ""
+    if suffix in RUNS_INSTEAD_OF_OPENING:
+        return True
+    if sys.platform == "win32":
+        pathext = {x.strip().lower() for x in os.environ.get("PATHEXT", "").split(";") if x.strip()}
+        return suffix in pathext
+    # macOS `open` runs an executable file in Terminal; xdg-open may too
+    return os.name == "posix" and p.is_file() and os.access(p, os.X_OK)  # Windows says X_OK for every file
+
+
+def open_with_default_app_command(path: Path) -> list[str] | None:
+    """The command that opens `path` in its default app (a folder in the file manager); None on Windows,
+    where `os.startfile` does it."""
+    if sys.platform == "win32":
+        return None
+    return ["open", str(path)] if sys.platform == "darwin" else ["xdg-open", str(path)]
+
+
+def open_with_default_app(path: str | Path) -> None:
+    """Open a file in its default app, or a folder in the file manager. Refuses files that would run."""
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(str(p))
+    p = p.resolve()
+    if would_run(p):
+        raise WouldRunError(WOULD_RUN_REASON)
+    cmd = open_with_default_app_command(p)
+    if cmd is None:
+        os.startfile(str(p))  # type: ignore[attr-defined]  # Windows only; no shell, no console
+        return
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 # ---------------------------------------------------------------- localhost hosting

@@ -74,7 +74,7 @@ def build_services(home: Path | None = None, fake_script: str | None = None):
     from sutra.api.app import Services
     from sutra.orchestrator import Engine
     from sutra.store import StoreHub
-    from sutra.workspace.deliverables import DeliverableHosting, DeliverableRunner, show_in_folder
+    from sutra.workspace.deliverables import DeliverableHosting, DeliverableRunner, open_with_default_app, show_in_folder
     from sutra.workspace.manager import GitWorkspaceManager
 
     home = home or sutra_home()
@@ -84,7 +84,8 @@ def build_services(home: Path | None = None, fake_script: str | None = None):
                     workspace_factory=lambda folder, project_id: GitWorkspaceManager(folder, project_id))
     hosting, deliverable_runner = DeliverableHosting(), DeliverableRunner(hub)  # run start/finish go in the log
     services = Services(engine=engine, registry=ProjectRegistry(home), home=home, ui_dir=find_ui_dir(),
-                        hosting=hosting, deliverable_runner=deliverable_runner, show_in_folder=show_in_folder)
+                        hosting=hosting, deliverable_runner=deliverable_runner, show_in_folder=show_in_folder,
+                        open_file=open_with_default_app)
     deliverable_runner.on_output = services.publish_run_output  # chunks go to the live streams
     services.on_shutdown += [hosting.stop_all, deliverable_runner.cancel_all, close_runner]
     return services
