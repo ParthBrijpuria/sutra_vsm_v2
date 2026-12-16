@@ -455,6 +455,32 @@
           },
           "title": "Options",
           "type": "array"
+        },
+        "change_request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set for kind=change_request",
+          "title": "Change Request Id"
+        },
+        "signal_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set for kind=signal",
+          "title": "Signal Id"
         }
       },
       "required": [
@@ -1917,6 +1943,134 @@
         "manifest"
       ],
       "title": "DeliverableManifestWritten",
+      "type": "object"
+    },
+    "DeliverableRunFinished": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "deliverable_run_finished",
+          "default": "deliverable_run_finished",
+          "title": "Type",
+          "type": "string"
+        },
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None if the user stopped it",
+          "title": "Exit Code"
+        },
+        "log_path": {
+          "description": "Full output, relative to the workspace (under .sutra/runs/)",
+          "title": "Log Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "run_id",
+        "exit_code",
+        "log_path"
+      ],
+      "title": "DeliverableRunFinished",
+      "type": "object"
+    },
+    "DeliverableRunStarted": {
+      "additionalProperties": false,
+      "description": "The user clicked Run on a deliverable (Q52). Output lines stream as `run_output` frames, not events.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "deliverable_run_started",
+          "default": "deliverable_run_started",
+          "title": "Type",
+          "type": "string"
+        },
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "command": {
+          "title": "Command",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "run_id",
+        "index",
+        "command"
+      ],
+      "title": "DeliverableRunStarted",
       "type": "object"
     },
     "DeliverableSubmitted": {
@@ -3811,6 +3965,35 @@
       "title": "RubricVerdict",
       "type": "object"
     },
+    "RunOutput": {
+      "additionalProperties": false,
+      "description": "One chunk of a deliverable run's output (ephemeral; the full log is saved under .sutra/runs/).",
+      "properties": {
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "stream": {
+          "enum": [
+            "stdout",
+            "stderr"
+          ],
+          "title": "Stream",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "stream",
+        "text"
+      ],
+      "title": "RunOutput",
+      "type": "object"
+    },
     "RunReportWritten": {
       "additionalProperties": false,
       "properties": {
@@ -4177,7 +4360,8 @@
           "enum": [
             "event",
             "backlog_done",
-            "ping"
+            "ping",
+            "run_output"
           ],
           "title": "Kind",
           "type": "string"
@@ -4211,6 +4395,8 @@
                   "conflict_resolved": "#/$defs/ConflictResolved",
                   "contract_signed": "#/$defs/ContractSigned",
                   "deliverable_manifest_written": "#/$defs/DeliverableManifestWritten",
+                  "deliverable_run_finished": "#/$defs/DeliverableRunFinished",
+                  "deliverable_run_started": "#/$defs/DeliverableRunStarted",
                   "deliverable_submitted": "#/$defs/DeliverableSubmitted",
                   "design_decided": "#/$defs/DesignDecided",
                   "design_proposed": "#/$defs/DesignProposed",
@@ -4422,6 +4608,12 @@
                   "$ref": "#/$defs/DeliverableManifestWritten"
                 },
                 {
+                  "$ref": "#/$defs/DeliverableRunStarted"
+                },
+                {
+                  "$ref": "#/$defs/DeliverableRunFinished"
+                },
+                {
                   "$ref": "#/$defs/FailureAnalysed"
                 },
                 {
@@ -4435,6 +4627,17 @@
           ],
           "default": null,
           "title": "Event"
+        },
+        "run_output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunOutput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -4953,6 +5156,8 @@
           "conflict_resolved": "#/$defs/ConflictResolved",
           "contract_signed": "#/$defs/ContractSigned",
           "deliverable_manifest_written": "#/$defs/DeliverableManifestWritten",
+          "deliverable_run_finished": "#/$defs/DeliverableRunFinished",
+          "deliverable_run_started": "#/$defs/DeliverableRunStarted",
           "deliverable_submitted": "#/$defs/DeliverableSubmitted",
           "design_decided": "#/$defs/DesignDecided",
           "design_proposed": "#/$defs/DesignProposed",
@@ -5162,6 +5367,12 @@
         },
         {
           "$ref": "#/$defs/DeliverableManifestWritten"
+        },
+        {
+          "$ref": "#/$defs/DeliverableRunStarted"
+        },
+        {
+          "$ref": "#/$defs/DeliverableRunFinished"
         },
         {
           "$ref": "#/$defs/FailureAnalysed"

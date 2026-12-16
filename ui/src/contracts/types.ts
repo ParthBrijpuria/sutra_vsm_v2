@@ -58,6 +58,8 @@ export type Event =
   | WorkspaceSnapshotted
   | WorkspaceRolledBack
   | DeliverableManifestWritten
+  | DeliverableRunStarted
+  | DeliverableRunFinished
   | FailureAnalysed
   | RunReportWritten;
 /**
@@ -678,6 +680,14 @@ export type ToolInput = {
 } | null;
 export type Options = string[];
 /**
+ * Set for kind=change_request
+ */
+export type ChangeRequestId1 = string | null;
+/**
+ * Set for kind=signal
+ */
+export type SignalId1 = string | null;
+/**
  * Assigned by the event store on append
  */
 export type Seq39 = number;
@@ -798,7 +808,7 @@ export type Ts48 = string;
 export type ProjectId48 = string;
 export type UnitId51 = string | null;
 export type Type48 = "change_request_queued";
-export type ChangeRequestId1 = string;
+export type ChangeRequestId2 = string;
 export type FollowUpId3 = string;
 export type Text4 = string;
 export type Position = number;
@@ -810,7 +820,7 @@ export type Ts49 = string;
 export type ProjectId49 = string;
 export type UnitId52 = string | null;
 export type Type49 = "change_request_edited";
-export type ChangeRequestId2 = string;
+export type ChangeRequestId3 = string;
 export type Text5 = string;
 /**
  * Assigned by the event store on append
@@ -820,7 +830,7 @@ export type Ts50 = string;
 export type ProjectId50 = string;
 export type UnitId53 = string | null;
 export type Type50 = "change_request_withdrawn";
-export type ChangeRequestId3 = string;
+export type ChangeRequestId4 = string;
 /**
  * Assigned by the event store on append
  */
@@ -829,7 +839,7 @@ export type Ts51 = string;
 export type ProjectId51 = string;
 export type UnitId54 = string | null;
 export type Type51 = "change_request_started";
-export type ChangeRequestId4 = string;
+export type ChangeRequestId5 = string;
 /**
  * Assigned by the event store on append
  */
@@ -838,7 +848,7 @@ export type Ts52 = string;
 export type ProjectId52 = string;
 export type UnitId55 = string | null;
 export type Type52 = "change_routed";
-export type ChangeRequestId5 = string;
+export type ChangeRequestId6 = string;
 /**
  * Stable unit id, e.g. 'u-root' or 'u-3f2a'
  */
@@ -853,7 +863,7 @@ export type Ts53 = string;
 export type ProjectId53 = string;
 export type UnitId56 = string | null;
 export type Type53 = "change_request_completed";
-export type ChangeRequestId6 = string;
+export type ChangeRequestId7 = string;
 /**
  * Assigned by the event store on append
  */
@@ -907,7 +917,35 @@ export type Seq57 = number;
 export type Ts57 = string;
 export type ProjectId57 = string;
 export type UnitId60 = string | null;
-export type Type57 = "failure_analysed";
+export type Type57 = "deliverable_run_started";
+export type RunId = string;
+export type Index = number;
+export type Command = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq58 = number;
+export type Ts58 = string;
+export type ProjectId58 = string;
+export type UnitId61 = string | null;
+export type Type58 = "deliverable_run_finished";
+export type RunId1 = string;
+/**
+ * None if the user stopped it
+ */
+export type ExitCode = number | null;
+/**
+ * Full output, relative to the workspace (under .sutra/runs/)
+ */
+export type LogPath = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq59 = number;
+export type Ts59 = string;
+export type ProjectId59 = string;
+export type UnitId62 = string | null;
+export type Type59 = "failure_analysed";
 /**
  * Items: Stable unit id, e.g. 'u-root' or 'u-3f2a'
  */
@@ -926,13 +964,13 @@ export type Suggestions = SuggestedFix[];
 /**
  * Assigned by the event store on append
  */
-export type Seq58 = number;
-export type Ts58 = string;
-export type ProjectId58 = string;
-export type UnitId61 = string | null;
-export type Type58 = "run_report_written";
+export type Seq60 = number;
+export type Ts60 = string;
+export type ProjectId60 = string;
+export type UnitId63 = string | null;
+export type Type60 = "run_report_written";
 export type Path3 = string;
-export type Kind = "event" | "backlog_done" | "ping";
+export type Kind = "event" | "backlog_done" | "ping" | "run_output";
 export type Event1 =
   | (
       | ProjectCreated
@@ -992,10 +1030,15 @@ export type Event1 =
       | WorkspaceSnapshotted
       | WorkspaceRolledBack
       | DeliverableManifestWritten
+      | DeliverableRunStarted
+      | DeliverableRunFinished
       | FailureAnalysed
       | RunReportWritten
     )
   | null;
+export type RunId2 = string;
+export type Stream = "stdout" | "stderr";
+export type Text6 = string;
 export type Id5 = string;
 export type Name4 = string;
 export type Goal3 = string;
@@ -1012,10 +1055,10 @@ export type Workspace2 = string;
 export type Answers1 = string[];
 export type Approved2 = boolean;
 export type EditNotes1 = string;
-export type Text6 = string;
 export type Text7 = string;
+export type Text8 = string;
 export type Action = "pause" | "resume" | "cancel";
-export type UnitId62 = string | null;
+export type UnitId64 = string | null;
 export type Approved3 = boolean;
 export type Choice1 = string;
 export type Note2 = string;
@@ -1814,6 +1857,8 @@ export interface ApprovalRequested {
   tool_name?: ToolName;
   tool_input?: ToolInput;
   options?: Options;
+  change_request_id?: ChangeRequestId1;
+  signal_id?: SignalId1;
 }
 /**
  * This interface was referenced by `SutraContracts`'s JSON-Schema
@@ -1963,7 +2008,7 @@ export interface ChangeRequestQueued {
   project_id: ProjectId48;
   unit_id?: UnitId51;
   type?: Type48;
-  change_request_id: ChangeRequestId1;
+  change_request_id: ChangeRequestId2;
   follow_up_id: FollowUpId3;
   text: Text4;
   position: Position;
@@ -1978,7 +2023,7 @@ export interface ChangeRequestEdited {
   project_id: ProjectId49;
   unit_id?: UnitId52;
   type?: Type49;
-  change_request_id: ChangeRequestId2;
+  change_request_id: ChangeRequestId3;
   text: Text5;
 }
 /**
@@ -1991,7 +2036,7 @@ export interface ChangeRequestWithdrawn {
   project_id: ProjectId50;
   unit_id?: UnitId53;
   type?: Type50;
-  change_request_id: ChangeRequestId3;
+  change_request_id: ChangeRequestId4;
 }
 /**
  * This interface was referenced by `SutraContracts`'s JSON-Schema
@@ -2003,7 +2048,7 @@ export interface ChangeRequestStarted {
   project_id: ProjectId51;
   unit_id?: UnitId54;
   type?: Type51;
-  change_request_id: ChangeRequestId4;
+  change_request_id: ChangeRequestId5;
 }
 /**
  * This interface was referenced by `SutraContracts`'s JSON-Schema
@@ -2015,7 +2060,7 @@ export interface ChangeRouted {
   project_id: ProjectId52;
   unit_id?: UnitId55;
   type?: Type52;
-  change_request_id: ChangeRequestId5;
+  change_request_id: ChangeRequestId6;
   route: ChangeRoute;
 }
 /**
@@ -2040,7 +2085,7 @@ export interface ChangeRequestCompleted {
   project_id: ProjectId53;
   unit_id?: UnitId56;
   type?: Type53;
-  change_request_id: ChangeRequestId6;
+  change_request_id: ChangeRequestId7;
 }
 /**
  * This interface was referenced by `SutraContracts`'s JSON-Schema
@@ -2103,15 +2148,45 @@ export interface DeliverableItem {
   description?: Description4;
 }
 /**
+ * The user clicked Run on a deliverable (Q52). Output lines stream as `run_output` frames, not events.
+ *
  * This interface was referenced by `SutraContracts`'s JSON-Schema
- * via the `definition` "FailureAnalysed".
+ * via the `definition` "DeliverableRunStarted".
  */
-export interface FailureAnalysed {
+export interface DeliverableRunStarted {
   seq?: Seq57;
   ts: Ts57;
   project_id: ProjectId57;
   unit_id?: UnitId60;
   type?: Type57;
+  run_id: RunId;
+  index: Index;
+  command: Command;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "DeliverableRunFinished".
+ */
+export interface DeliverableRunFinished {
+  seq?: Seq58;
+  ts: Ts58;
+  project_id: ProjectId58;
+  unit_id?: UnitId61;
+  type?: Type58;
+  run_id: RunId1;
+  exit_code: ExitCode;
+  log_path: LogPath;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "FailureAnalysed".
+ */
+export interface FailureAnalysed {
+  seq?: Seq59;
+  ts: Ts59;
+  project_id: ProjectId59;
+  unit_id?: UnitId62;
+  type?: Type59;
   analysis: FailureAnalysis;
 }
 /**
@@ -2137,11 +2212,11 @@ export interface SuggestedFix {
  * via the `definition` "RunReportWritten".
  */
 export interface RunReportWritten {
-  seq?: Seq58;
-  ts: Ts58;
-  project_id: ProjectId58;
-  unit_id?: UnitId61;
-  type?: Type58;
+  seq?: Seq60;
+  ts: Ts60;
+  project_id: ProjectId60;
+  unit_id?: UnitId63;
+  type?: Type60;
   path: Path3;
 }
 /**
@@ -2151,6 +2226,18 @@ export interface RunReportWritten {
 export interface StreamMessage {
   kind: Kind;
   event?: Event1;
+  run_output?: RunOutput | null;
+}
+/**
+ * One chunk of a deliverable run's output (ephemeral; the full log is saved under .sutra/runs/).
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "RunOutput".
+ */
+export interface RunOutput {
+  run_id: RunId2;
+  stream: Stream;
+  text: Text6;
 }
 /**
  * This interface was referenced by `SutraContracts`'s JSON-Schema
@@ -2197,7 +2284,7 @@ export interface DesignDecisionRequest {
  * via the `definition` "FollowUpRequest".
  */
 export interface FollowUpRequest {
-  text: Text6;
+  text: Text7;
   /**
    * Change requests: the top-up (Q59)
    */
@@ -2215,7 +2302,7 @@ export interface ReclassifyRequest {
  * via the `definition` "EditChangeRequest".
  */
 export interface EditChangeRequest {
-  text: Text7;
+  text: Text8;
 }
 /**
  * This interface was referenced by `SutraContracts`'s JSON-Schema
@@ -2223,7 +2310,7 @@ export interface EditChangeRequest {
  */
 export interface ControlRequest {
   action: Action;
-  unit_id?: UnitId62;
+  unit_id?: UnitId64;
 }
 /**
  * This interface was referenced by `SutraContracts`'s JSON-Schema

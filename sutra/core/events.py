@@ -329,6 +329,8 @@ class ApprovalRequested(EventBase):
     tool_name: str | None = None
     tool_input: dict | None = None
     options: list[str] = Field(default_factory=list)
+    change_request_id: str | None = Field(default=None, description="Set for kind=change_request")
+    signal_id: str | None = Field(default=None, description="Set for kind=signal")
 
 
 class ApprovalResolved(EventBase):
@@ -451,6 +453,22 @@ class DeliverableManifestWritten(EventBase):
     manifest: DeliverableManifest
 
 
+class DeliverableRunStarted(EventBase):
+    """The user clicked Run on a deliverable (Q52). Output lines stream as `run_output` frames, not events."""
+
+    type: Literal["deliverable_run_started"] = "deliverable_run_started"
+    run_id: str
+    index: int
+    command: str
+
+
+class DeliverableRunFinished(EventBase):
+    type: Literal["deliverable_run_finished"] = "deliverable_run_finished"
+    run_id: str
+    exit_code: int | None = Field(description="None if the user stopped it")
+    log_path: str = Field(description="Full output, relative to the workspace (under .sutra/runs/)")
+
+
 class FailureAnalysed(EventBase):
     type: Literal["failure_analysed"] = "failure_analysed"
     analysis: FailureAnalysis
@@ -476,7 +494,8 @@ Event = Annotated[
         FollowUpReceived, FollowUpClassified, QuestionAnswered, ChangeRequestQueued,
         ChangeRequestEdited, ChangeRequestWithdrawn,
         ChangeRequestStarted, ChangeRouted, ChangeRequestCompleted,
-        WorkspaceSnapshotted, WorkspaceRolledBack, DeliverableManifestWritten, FailureAnalysed,
+        WorkspaceSnapshotted, WorkspaceRolledBack, DeliverableManifestWritten, DeliverableRunStarted,
+        DeliverableRunFinished, FailureAnalysed,
         RunReportWritten,
     ],
     Field(discriminator="type"),

@@ -18,6 +18,8 @@ REST (all JSON, prefix /api):
   POST   /api/projects/{id}/deliverables/{index}/open   -> {"url": str | None}
   POST   /api/projects/{id}/deliverables/{index}/reveal (show in folder)
   POST   /api/projects/{id}/deliverables/{index}/run    -> {"run_id": str}
+  POST   /api/projects/{id}/deliverables/runs/{run_id}/stop
+  GET    /api/projects/{id}/deliverables/runs/{run_id}/log -> {"text": str}
   GET    /api/projects/{id}/units/{uid}/transcript      -> {"lines": list[dict]}
   GET    /api/projects/{id}/report           -> {"markdown": str}
   GET    /api/settings  / PUT /api/settings  Settings
@@ -100,6 +102,15 @@ class HealthStatus(Model):
     detail: str = ""
 
 
+class RunOutput(Model):
+    """One chunk of a deliverable run's output (ephemeral; the full log is saved under .sutra/runs/)."""
+
+    run_id: str
+    stream: Literal["stdout", "stderr"]
+    text: str
+
+
 class StreamMessage(Model):
-    kind: Literal["event", "backlog_done", "ping"]
+    kind: Literal["event", "backlog_done", "ping", "run_output"]
     event: Event | None = None
+    run_output: RunOutput | None = None
