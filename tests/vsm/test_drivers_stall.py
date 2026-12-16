@@ -179,3 +179,45 @@ async def test_the_humans_note_comes_back_as_guidance_and_resets_the_count():
     # "stop this unit": nothing more
     no = h.add(ev.ApprovalResolved, None, approval_id=f"{STUCK_PREFIX}u-fe-9", approved=False, choice="stop this unit")
     assert await d(LeafWatchDriver).handle(no, view(h), ScriptedRunner()) == []
+
+
+async def test_the_same_empty_answer_to_the_same_situation_holds_the_unit():
+    from sutra.vsm.drivers.stall import HELD
+
+    h = started()
+
+    def answer(n):
+        h.add(ev.ApprovalRequested, "u-fe", approval_id=f"{STUCK_PREFIX}u-fe-{n}", kind=ApprovalKind.ESCALATION,
+              title="Frontend is stuck", detail="d", options=["continue with my note", "stop this unit"])
+        return h.add(ev.ApprovalResolved, None, approval_id=f"{STUCK_PREFIX}u-fe-{n}", approved=True,
+                     choice="continue with my note", note="")
+
+    first = answer(1)
+    (req,) = await d(LeafWatchDriver).handle(first, view(h), ScriptedRunner())
+    assert isinstance(req, ev.ContractReviewRequested)  # the first empty answer moves things on once
+    h.events.append(req.model_copy(update={"seq": len(h.events) + 1}))
+    h.add(ev.ContractReviewed, "u-fe", parent_unit_id="u-root", request_seq=req.seq, decision="escalate")
+    second = answer(2)  # nothing changed for the unit in between
+    (held,) = await d(LeafWatchDriver).handle(second, view(h), ScriptedRunner())
+    assert held.text == HELD
+    h.events.append(held.model_copy(update={"seq": len(h.events) + 1}))
+    assert await d(LeafWatchDriver).handle(answer(3), view(h), ScriptedRunner()) == []  # said once, then quiet
+    # something new for the unit (a rework from its parent): an empty answer may move things on again
+    h.add(ev.ReworkRouted, "u-root", from_unit_id="u-root", to_unit_id="u-fe", reason="try the stub server")
+    (req,) = await d(LeafWatchDriver).handle(answer(4), view(h), ScriptedRunner())
+    assert isinstance(req, ev.ContractReviewRequested)
+
+
+async def test_a_failing_sutra_tool_is_a_platform_fault_not_a_contract_question():
+    h = started()
+    r = ScriptedRunner().add("start work", {"status": "blocked", "note": "propose_split fails with an exception: "
+                                                                          "'NoneType' object has no attribute 'key'"})
+    out = await d(LeafDriver).handle(h.events[-1], view(h), r)
+    assert [type(e) for e in out] == [ev.ApprovalRequested, ev.ProgressReported]  # no contract review
+    assert out[0].title == "Frontend: a Sutra tool failed" and "fault in Sutra" in out[0].detail
+    # an empty "continue" on it retries the leaf once (it may be transient), never a contract review
+    h.events += [e.model_copy(update={"seq": len(h.events) + 1 + i}) for i, e in enumerate(out)]
+    yes = h.add(ev.ApprovalResolved, None, approval_id=out[0].approval_id, approved=True, choice="continue", note="")
+    r = ScriptedRunner().add("human guidance", {"status": "submitted"})
+    await d(LeafWatchDriver).handle(yes, view(h), r)
+    assert r.purposes() == ["human guidance"]

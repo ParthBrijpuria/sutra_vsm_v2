@@ -21,15 +21,17 @@ def marker_words(marker_text: str) -> str:
     return rest.split("] ", 1)[1] if rest.startswith("[") and "] " in rest else rest
 
 
-def escalate(driver, view: UnitView, why: str, *, unit_id: str | None = None, title: str | None = None) -> list:
-    """The stuck escalation for a unit (by default the view's own; the parent passes its child's id and title)."""
+def escalate(driver, view: UnitView, why: str, *, unit_id: str | None = None, title: str | None = None,
+             heading: str | None = None) -> list:
+    """The stuck escalation for a unit: by default the view's own (the parent passes its child's `unit_id` and
+    `title`). `heading` replaces the default approval title "<unit title> is stuck"."""
     me = unit_id or view.unit.id
-    title = title or view.unit.title
+    name = title or view.unit.title
     seq = view.history[-1].seq if view.history else 0
     return [ev.ApprovalRequested(
         **driver.base(view, me), approval_id=f"{STUCK_PREFIX}{me}-{seq}", kind=ApprovalKind.ESCALATION,
-        title=f"{title} is stuck",
-        detail=(f"The unit \"{title}\" hasn't delivered its work and can't go on by itself. {why}\n\n"
+        title=heading or f"{name} is stuck",
+        detail=(f"The unit \"{name}\" hasn't delivered its work and can't go on by itself. {why}\n\n"
                 "Add a note with what it should do (for example the missing information), then continue; "
                 "or stop this unit."),
         options=list(OPTIONS))]

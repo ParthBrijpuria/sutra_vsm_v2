@@ -193,6 +193,16 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
     - The root's S3 integrate turn called `submit_deliverable` itself as well as Sutra submitting (two submissions per integration in the run). Consider dropping `submit_deliverable` from S3's `ROLE_TOOLS`.
     - The pending amendment rides in `ApprovalRequested.tool_input`. A dedicated field (e.g. `proposal`) would be cleaner if the UI should render it.
 
+- **Real s3 run 1: the escalation loop.** Practice was blocked (propose_split raised an exception; sent to Runtime). Root S3's review escalated, and the approver answered "continue" with an empty note. That requested another review; once the review limit was hit, `request_review` escalated directly with no LLM call. Result: 580 approval pairs in 3 minutes. Fix in `stall.py`:
+  - An empty-note "continue" moves things on **once** (a contract review, or at the root / for a platform fault a guidance turn).
+  - If an earlier stuck escalation of the unit was also answered with an empty note and nothing has changed for the unit since, the unit is **held**: `ProgressReported` "Held: … waits for a human note or a stop", said once, nothing raised.
+    - "Changed" means a delivery, a contract, an unblock, a split decision, a rework or change routed to it, an S2 message to it, or a new child.
+    - Review events, escalations and leaf turn markers don't count.
+  - **Platform faults:** a leaf that reports blocked because one of Sutra's tools failed (e.g. "propose_split fails with an exception") gets an escalation titled "<unit>: a Sutra tool failed", saying it is a fault in Sutra, not the contract. No contract review. An empty "continue" on it retries the leaf once; then the hold rule applies. The review prompt also says a tool failure is a platform fault, never a reason to revise the contract.
+  - `escalate(..., heading=)` overrides the approval title.
+  - Tests: `test_drivers_stall.py` (same empty answer, then held and said once; a change re-arms it; the platform fault). The e2e `tests/e2e/test_no_escalation_loop.py` replays the run with an approver that always answers empty: 2 escalations, 2 answers, reviews [leaf_blocked, empty_note], one hold, then quiet, nothing pending.
+  - Note: once held there is no open approval to answer. The human moves it on with a follow-up (a change routed to the unit) or by stopping the project.
+
 ## From Engine
 - **Contract reviews and ephemeral turns (core 2e0d1bf):**
   - **Ephemeral turns:** `AgentTurn.ephemeral=True` runs in a fresh one-off session with a new random id. It is never resumed (a retry starts another one), never recorded as the (unit, role) session, and takes no session lock. The unit pays for it. Your child-identity turns and their ephemeral repairs get this as they are.

@@ -24,6 +24,7 @@ leaf's report. A unit is never left idle with nothing running and nothing waitin
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -75,10 +76,70 @@ def after_turn(driver: BaseDriver, view: UnitView, result: AgentResult) -> list:
     words = words_of(result, outcome)
     status = outcome.status.value if outcome is not None else "no report"
     out: list = []
-    if outcome is not None and outcome.status == LeafStatus.BLOCKED:  # its parent reviews first (a human at the root)
-        out += request_review(driver, view, f"It reports it is blocked: {words}", "leaf_blocked")
+    if outcome is not None and outcome.status == LeafStatus.BLOCKED:
+        if platform_fault(words):  # a Sutra tool failed: a fault in Sutra, not in the contract
+            out += escalate(driver, view, "This is a fault in Sutra, not a problem with the unit's contract: one of "
+                                          f"Sutra's tools failed. What the unit reported: {words}",
+                            heading=f"{view.unit.title}{PLATFORM_TITLE}")
+        else:  # its parent reviews first (a human at the root)
+            out += request_review(driver, view, f"It reports it is blocked: {words}", "leaf_blocked")
     out.append(ev.ProgressReported(**driver.base(view, view.unit.id), text=f"{WORDS_PREFIX}[{status}] {words}"))
     return out
+
+
+# ------------------------------------------------------------ no tight loops (real s3 run 1)
+# A blocked unit's escalation, answered "continue" with no note, led to a review that escalated again, which
+# was answered the same way: 580 approval pairs in 3 minutes. An empty answer may move things on once; given
+# again with nothing changed since, the unit is held until a human gives a note or stops it.
+PLATFORM_TITLE = ": a Sutra tool failed"
+_TOOLS = ("propose_split", "submit_deliverable", "publish_interface", "post_to_s2", "raise_conflict",
+          "report_progress", "check_manifest", "read_contract", "raise_signal", "request_approval")
+_FAULT = re.compile(r"\b(?:" + "|".join(_TOOLS) + r")\b[^.]{0,120}?\b(?:error|errors|errored|exception|failed|fails|"
+                    r"crash(?:ed|es)?|traceback|broken)\b|\b(?:sutra|mcp) tool\b[^.]{0,60}?\b(?:error|failed|fails|"
+                    r"exception)\b", re.I)
+HELD = "Held: it is blocked and the human's last answer had no note. It waits for a human note or a stop."
+
+
+def platform_fault(words: str) -> bool:
+    """The leaf says one of Sutra's own tools failed (not that its contract is wrong)."""
+    return _FAULT.search(words) is not None
+
+
+def _changes(e, me: str) -> bool:
+    """Events that give a blocked unit something new: its work, contract, inputs, instructions or children."""
+    match e:
+        case ev.DeliverableSubmitted() | ev.ContractSigned() | ev.UnitUnblocked() | ev.SplitDecided() \
+                | ev.ChildIdentityWritten() | ev.UnitCreated() if e.unit_id == me:
+            return True
+        case ev.ReworkRouted() if e.to_unit_id == me:
+            return True
+        case ev.ChangeRouted() if e.route.to_existing_child == me:
+            return True
+        case ev.S2MessagePosted() if me in e.delivered_to:
+            return True
+        case ev.UnitCreated() if e.parent_id == me:
+            return True
+    return False
+
+
+def changed_since_empty_answer(history, me: str, now_seq: int) -> bool:
+    """False when an earlier stuck escalation of this unit was also answered "continue" with no note and nothing
+    has changed for the unit since: the same empty answer to the same situation."""
+    prev = [e for e in history if isinstance(e, ev.ApprovalResolved) and e.seq < now_seq and e.approved
+            and e.approval_id.startswith(f"{STUCK_PREFIX}{me}-") and not (e.note or "").strip()]
+    if not prev:
+        return True
+    return any(_changes(e, me) for e in history if prev[-1].seq < e.seq < now_seq)
+
+
+def hold(driver: BaseDriver, view: UnitView) -> list:
+    """Hold the unit: say so once, raise nothing."""
+    me = view.unit.id
+    last = next((e for e in reversed(view.history) if isinstance(e, ev.ProgressReported) and e.unit_id == me
+                 and e.text == HELD), None)
+    if last is not None and not any(_changes(e, me) for e in view.history if e.seq > last.seq):
+        return []
+    return [ev.ProgressReported(**driver.base(view, me), text=HELD)]
 
 
 # ------------------------------------------------------------ reading the log
@@ -143,10 +204,16 @@ class LeafWatchDriver(BaseDriver):
         if isinstance(event, ev.ApprovalResolved):
             if not event.approved or not event.approval_id.startswith(f"{STUCK_PREFIX}{me}-"):
                 return []  # "stop this unit": the human decided; nothing more from Sutra
-            if not (event.note or "").strip() and view.parent_id is not None:
-                # "continue" with nothing new would rerun the same thing: the parent decides instead
-                return request_review(self, view, "A human answered its escalation \"continue\" without a note, "
-                                                  "so its parent decides what changes.", "empty_note")
+            if not (event.note or "").strip():
+                if not changed_since_empty_answer(view.history, me, event.seq):
+                    return hold(self, view)  # the same answer to the same situation: wait for a note or a stop
+                request = next((e for e in view.history if isinstance(e, ev.ApprovalRequested)
+                                and e.approval_id == event.approval_id), None)
+                platform = request is not None and request.title.endswith(PLATFORM_TITLE)
+                if view.parent_id is not None and not platform:
+                    # "continue" with nothing new would rerun the same thing: the parent decides instead
+                    return request_review(self, view, "A human answered its escalation \"continue\" without a note, "
+                                                      "so its parent decides what changes.", "empty_note")
             result = await self.act(runner, view, "guidance", purpose="human guidance", schema=OUTCOME_SCHEMA,
                                     note=event.note or "(no note: try again)", situation=leaf_situation(view))
             return after_turn(self, view, result)

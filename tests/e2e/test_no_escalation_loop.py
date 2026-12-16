@@ -1,0 +1,65 @@
+"""Real s3 run 1: a blocked unit's escalation, answered "continue" with no note, led to a contract review
+that escalated again, answered the same way, and so on: 580 approval pairs in 3 minutes with no LLM call.
+
+Replayed through the real Engine with FakeRunner (the approver always answers "continue" with an empty note):
+the frontend is blocked -> its parent's review escalates (1) -> empty "continue" -> one more review, which
+escalates again (2) -> empty "continue" -> the unit is held, said once, and the project goes quiet.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+
+import pytest
+
+from sutra.core.domain import ProjectStatus
+from sutra.core.settings import Settings
+from sutra.mcp.handlers import SutraToolHandlers
+from sutra.runner.fake import FakeRunner
+from sutra.vsm.drivers import default_drivers
+from sutra.vsm.drivers.stall import HELD
+
+from .harness import audit, calls, drive, step, write_files
+from .scenarios import FRONTEND, ROOT, SCENARIO_2
+
+ESCALATE = {"decision": "escalate", "guidance": "Only a human can say how to verify this", "reason": "unsure"}
+
+
+def script() -> list[dict]:
+    head = [s for s in SCENARIO_2.script[:10] if not (s["match"].get("unit_id") == FRONTEND
+                                                      and s["match"].get("purpose") == "audit")]
+    return [*head,
+            step("s3*", FRONTEND, "audit", structured=audit(FRONTEND, False, ["f-page"])),
+            step("leaf", FRONTEND, "rework", structured={"status": "blocked", "note": "I can't tell what the page "
+                                                                                       "must do on a server error"}),
+            step("s3", ROOT, "contract review", structured=ESCALATE, prompt_contains="It reports it is blocked"),
+            step("s3", ROOT, "contract review", structured=ESCALATE, prompt_contains="without a note")]
+
+
+async def test_empty_continues_raise_at_most_one_more_escalation_then_hold(make_engine, tmp_path):
+    sc = dataclasses.replace(SCENARIO_2, key="no-loop", script=script())
+    fake = FakeRunner(sc.script)
+    engine = make_engine(drivers=default_drivers(), settings=Settings(), runner=fake)
+    fake.tool_handlers = SutraToolHandlers(engine.hub)
+    ws = tmp_path / sc.key
+    orch = await engine.create_project(name=sc.title, goal=sc.goal, workspace=str(ws), budget=sc.budget,
+                                       goal_brief=sc.brief(), project_id="p-no-loop")
+    write_files(ws, sc.files)
+
+    with pytest.raises(TimeoutError):  # it never gets Ready: held for a human note
+        await drive(orch, sc, wait=asyncio.sleep, timeout_s=3, escalation_note="")  # always "continue", no note
+    await orch.idle()
+    assert orch.errors == [], orch.errors
+    fake.assert_exhausted()
+    s = orch.state
+    assert s.project.status == ProjectStatus.RUNNING  # held, not failed and not looping
+    asks = [e for e in calls(s, "approval_requested") if e.kind.value == "escalation"]
+    answers = [e for e in calls(s, "approval_resolved") if e.approval_id in {a.approval_id for a in asks}]
+    assert len(asks) == 2 and all(a.unit_id == FRONTEND for a in asks), [a.title for a in asks]
+    assert len(answers) == 2 and all(not a.note for a in answers)
+    assert [e.trigger for e in calls(s, "contract_review_requested")] == ["leaf_blocked", "empty_note"]
+    held = [e for e in calls(s, "progress_reported") if e.text == HELD]
+    assert len(held) == 1 and held[0].seq > answers[-1].seq
+    assert s.history[-1].seq - held[0].seq < 10, "quiet after the hold"
+    assert not s.pending_approvals()
