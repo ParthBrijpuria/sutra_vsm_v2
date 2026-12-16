@@ -163,12 +163,12 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - The Coordinator is dimmed for a unit with no children ("nothing to coordinate").
   - Plain names, codes small, and a one-time "How Sutra organises work" overlay.
   - The right panel: role → a role panel stub (calls from events); unit title → today's unit panel; You → Approvals.
-  - The intake preview uses the same diagram. org-graph, edges and unit-node are removed; ELK stays for the mini-map.
+  - The intake preview uses the same diagram. org-graph, edges and unit-node are removed.
   - Mock: a generated "every interaction" project and a 50-unit organisation (`source/demo-fixtures.ts`).
-- **b. Drill-in:**
+- **b. Drill-in.** **Done.**
   - Clicking a child circle makes the canvas that unit's diagram. The route carries `at`.
-  - Breadcrumbs (Root › Backend › Settlement); the last crumb opens the unit panel.
-  - A corner mini-map of the whole tree (ELK) with the current unit highlighted; click to drill.
+  - Breadcrumbs (Root › Practice › Quiz); the last crumb opens the unit panel. The canvas zooms in when drilling down and out when going back (no motion under prefers-reduced-motion).
+  - A corner mini-map of the whole tree (`vsm/minimap.tsx`, a tidy tree: leaves in creation order, parents centred) with the open unit and its path highlighted; click to drill. Hidden at phone width. ELK and `elkjs` are removed; nothing else used them.
   - The drill level is kept while scrubbing. If the unit doesn't exist yet, the diagram falls back to its nearest existing ancestor.
 - **c. Pulses:**
   - Labelled pulses on edges, for real events only, mapped by `model/vsm.ts` `diagramPulses(event, state, at)` from the spec's event-to-edge table.
@@ -178,7 +178,7 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
 - **Seams for d–e:**
   - `StreamHandlers.onAgentStep` and the live `agent_step` frame go into a per-call step store; role nodes show the latest step if one exists.
   - The role panel takes its calls from one function, so routes can feed it later.
-- **Tests:** vitest for layout, role state and the pulse map; mock e2e per interaction (contract, submission, audit pass and fail, rework, split, alarm, approval), drill-in, mini-map and the 50-unit organisation. Checked in light, dark and at phone width.
+- **Tests:** stage b adds 4 mock e2e (drill and crumbs, mini-map click, scrub-back fallback, 50 units on the mini-map). Planned: vitest for layout, role state and the pulse map; mock e2e per interaction (contract, submission, audit pass and fail, rework, split, alarm, approval), drill-in, mini-map and the 50-unit organisation. Checked in light, dark and at phone width.
 
 ## Waiting on others (not blocking)
 

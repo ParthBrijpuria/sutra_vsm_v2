@@ -128,3 +128,48 @@ test('50 units: the root shows its 7 departments, and scrubbing the whole run st
   // One scrub step (fold + render) per frame-ish, even with 50 units.
   expect(ms).toBeLessThan(60)
 })
+
+test('drill in: a child circle opens its diagram, the crumbs lead back to the root', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  await page.getByTestId('unit-u-practice').click()
+  await expect(page).toHaveURL(/#\/p\/p-vsm\/at\/u-practice/)
+  await expect(page.getByTestId('vsm-title')).toHaveText('Practice')
+  await expect(page.getByTestId('crumb-u-root')).toHaveText('Root')
+  for (const u of ['u-quiz', 'u-cards']) await expect(page.getByTestId(`unit-${u}`)).toBeVisible()
+  await expect(page.getByTestId('unit-u-notes')).toHaveCount(0)
+  await page.getByTestId('unit-u-quiz').click()
+  await expect(page.getByTestId('crumb-u-practice')).toBeVisible()
+  await expect(page.getByTestId('role-leaf')).toBeVisible()
+  await page.getByTestId('crumb-u-root').click()
+  await expect(page.getByTestId('vsm-title')).toHaveText('Root')
+  await expect(page.getByTestId('unit-u-practice')).toBeVisible()
+})
+
+test('the mini-map: the whole tree, the open unit marked, a click opens that unit', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  const map = page.getByTestId('minimap')
+  await expect(map.locator('[data-testid^="minimap-unit-"]')).toHaveCount(6)
+  await expect(map.getByTestId('minimap-unit-u-root')).toHaveAttribute('data-current', 'true')
+  await map.getByTestId('minimap-unit-u-quiz').click()
+  await expect(page).toHaveURL(/\/at\/u-quiz/)
+  await expect(map.getByTestId('minimap-unit-u-quiz')).toHaveAttribute('data-current', 'true')
+  await expect(map.getByTestId('minimap-unit-u-root')).not.toHaveAttribute('data-current', 'true')
+  await expect(page.getByTestId('role-leaf')).toBeVisible()
+})
+
+test('scrubbing back before an open unit existed shows its nearest ancestor', async ({ page }) => {
+  await finished(page, 'p-vsm', '/at/u-quiz')
+  await expect(page.getByTestId('vsm-title')).toHaveText('Quiz')
+  await scrubTo(page, 'p-vsm', { type: 'unit_created', unit_id: 'u-practice' })
+  await expect(page.getByTestId('vsm-title')).toHaveText('Practice')
+  await (await w(page)).evaluate((s) => s.setCursor('p-vsm', null))
+  await expect(page.getByTestId('vsm-title')).toHaveText('Quiz')
+})
+
+test('the mini-map holds all 50 units of the big organisation', async ({ page }) => {
+  await finished(page, 'p-big')
+  await expect(page.getByTestId('minimap').locator('[data-testid^="minimap-unit-"]')).toHaveCount(50)
+  await page.getByTestId('unit-u-d0').click()
+  await expect(page.getByTestId('minimap-unit-u-d0')).toHaveAttribute('data-current', 'true')
+  await expect(page.locator('[data-testid^="unit-u-d0-"]')).toHaveCount(6)
+})

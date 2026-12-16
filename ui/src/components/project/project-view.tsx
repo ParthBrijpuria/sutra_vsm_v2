@@ -1,12 +1,13 @@
-import { useMemo } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { useEffect, useMemo, useRef } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import type { Route } from '@/hooks/use-route'
 import { navigate } from '@/hooks/use-route'
 import { getStore, useProjectEntry, useProjectState } from '@/store/store'
 import type { Role } from '@/contracts/types'
 import type { SutraState } from '@/model/state'
 import { VsmView } from '@/components/vsm/lazy'
-import { Intro, TopBar, useIntro } from '@/components/vsm/chrome'
+import { Crumbs, Intro, TopBar, useIntro } from '@/components/vsm/chrome'
+import { MiniMap } from '@/components/vsm/minimap'
 import { Scrubber } from '@/components/graph/scrubber'
 import { ProjectHeader } from './project-header'
 import { RightRail } from './right-rail'
@@ -29,6 +30,15 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
   const onRole = (role: Role) =>
     route.role?.unit === at && route.role.role === role ? go({ view: route.view }) : go({ role: { unit: at!, role } })
   const onChild = (id: string) => go({ at: id, view: route.view })
+  const onAt = (id: string) => go({ at: id === state?.project.rootUnitId ? null : id, view: route.view })
+  // Drilling in grows the new diagram from the middle; going up shrinks it into place.
+  const depth = at && state ? (state.units[at]?.depth ?? 0) : 0
+  const prevDepth = useRef(depth)
+  const zoomFrom = depth > prevDepth.current ? 0.92 : depth < prevDepth.current ? 1.06 : 1
+  useEffect(() => {
+    prevDepth.current = depth
+  }, [depth])
+  const reduce = useReducedMotion()
   const onUnit = (id: string) => go({ unitId: id })
   const onYou = () => go({ view: 'approvals' })
 
@@ -45,6 +55,7 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
 
   const intake = showIntake(state)
   const highlight = state.project.status === 'failed' ? state.failure?.failed_unit_ids : undefined
+  const highlightSet = new Set(highlight ?? [])
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -72,6 +83,13 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
                 transition={{ duration: 0.4, ease: [0.2, 0.8, 0.2, 1] }}
               >
                 {at && (
+                  <motion.div
+                    key={at}
+                    className="absolute inset-0"
+                    initial={reduce ? false : { opacity: 0, scale: zoomFrom }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ duration: 0.32, ease: [0.2, 0.8, 0.2, 1] }}
+                  >
                   <VsmView
                     state={state}
                     events={events}
@@ -84,8 +102,10 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
                     live={entry.cursor === null}
                     receivedAt={entry.receivedAt}
                   >
-                    <TopBar state={state} at={at} onUnit={onUnit} onHelp={intro.show} />
+                    <TopBar state={state} at={at} onUnit={onUnit} onHelp={intro.show} crumbs={<Crumbs state={state} at={at} onAt={onAt} />} />
+                    <MiniMap state={state} at={at} onAt={onAt} highlight={highlightSet} />
                   </VsmView>
+                  </motion.div>
                 )}
                 <Intro open={intro.open} onClose={intro.close} />
                 <Banners state={state} projectId={projectId} />

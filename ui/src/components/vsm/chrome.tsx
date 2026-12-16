@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Panel } from '@xyflow/react'
 import { AnimatePresence, motion } from 'motion/react'
-import { CircleHelp, X } from 'lucide-react'
+import { ChevronRight, CircleHelp, X } from 'lucide-react'
 import type { SutraState } from '@/model/state'
-import { ROLE_INFO, ROLE_ORDER } from '@/model/vsm'
+import { ROLE_INFO, ROLE_ORDER, ancestry } from '@/model/vsm'
 import { Button } from '@/components/ui/button'
 
 const INTRO_KEY = 'sutra.vsm-intro-seen'
@@ -16,7 +16,29 @@ function seen() {
   }
 }
 
-/** The unit title over the canvas (opens the unit panel), and the help button. Stage b adds the path to it. */
+/** The path from the root to the open unit (Root › Practice › Quiz); each step opens that unit's diagram. */
+export function Crumbs({ state, at, onAt }: { state: SutraState; at: string; onAt: (id: string) => void }) {
+  const path = ancestry(state, at).slice(0, -1)
+  return (
+    <>
+      {path.map((id) => (
+        <span key={id} className="flex min-w-0 shrink items-center gap-1">
+          <button
+            type="button"
+            className="min-w-0 truncate rounded-md px-1.5 py-1 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            onClick={() => onAt(id)}
+            data-testid={`crumb-${id}`}
+          >
+            {state.units[id]?.title ?? id}
+          </button>
+          <ChevronRight className="size-3.5 shrink-0 text-faint" aria-hidden />
+        </span>
+      ))}
+    </>
+  )
+}
+
+/** The path and the unit title over the canvas (the title opens the unit panel), and the help button. */
 export function TopBar({ state, at, onUnit, onHelp, crumbs }: { state: SutraState; at: string; onUnit: (id: string) => void; onHelp: () => void; crumbs?: ReactNode }) {
   const u = state.units[at]
   return (
