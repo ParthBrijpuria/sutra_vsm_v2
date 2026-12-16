@@ -148,7 +148,20 @@ function DeliverableCard({ item, index, state, projectId }: { item: DeliverableI
   const entry = useProjectEntry(projectId)
   const replaying = !!entry && entry.cursor !== null
   const [opening, setOpening] = useState(false)
+  // Between clicking Run and the server's deliverable_run_started: never leave the click unanswered.
+  const [pending, setPending] = useState<{ before: number; runId: string | null; at: number } | null>(null)
   const src = getStore().source
+  const waiting = pending !== null && runs.length <= pending.before
+  const now = useTicker(waiting)
+  const run = async () => {
+    setPending({ before: runs.length, runId: null, at: Date.now() })
+    try {
+      const runId = await src.runDeliverable(projectId, index)
+      setPending((p) => (p ? { ...p, runId } : p))
+    } catch {
+      setPending(null) // the toast says why
+    }
+  }
 
   const open = async () => {
     setOpening(true)
@@ -190,8 +203,8 @@ function DeliverableCard({ item, index, state, projectId }: { item: DeliverableI
               <Square /> Stop
             </Button>
           ) : (
-            <Button size="sm" variant={web ? 'outline' : 'default'} disabled={replaying} onClick={() => void src.runDeliverable(projectId, index)}>
-              <Play /> Run
+            <Button size="sm" variant={web ? 'outline' : 'default'} disabled={replaying || (waiting && !pending?.runId)} onClick={() => void run()}>
+              <Play /> {waiting && !pending?.runId ? 'Starting…' : 'Run'}
             </Button>
           ))}
       </div>
@@ -213,9 +226,29 @@ function DeliverableCard({ item, index, state, projectId }: { item: DeliverableI
           <p className="text-[11px] text-faint">From {item.entry_point.split('/').slice(0, -1).join('/') || 'the workspace'} in {state.project.workspace}</p>
         </div>
       )}
+      {waiting && pending.runId && now - pending.at > 4000 && (
+        <div className="border-t px-3.5 py-2.5 text-[12px] text-muted-foreground" data-testid="run-unreported">
+          Started, but this server doesn't report the run yet, so there's no live output here. The full log is saved in{' '}
+          <Mono>.sutra/runs/</Mono> in the workspace.
+          <button type="button" className="ml-1 underline-offset-2 hover:underline" onClick={() => setPending(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
       {latest && <RunOutputView projectId={projectId} runId={latest.runId} command={latest.command} finished={latest.finished} />}
     </article>
   )
+}
+
+/** Re-render every second while `on`. */
+function useTicker(on: boolean) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!on) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [on])
+  return now
 }
 
 function RunOutputView({

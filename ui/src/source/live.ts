@@ -2,16 +2,37 @@ import type { ProjectSummary, Settings, StreamMessage } from '@/contracts/types'
 import { API_BASE } from '@/config'
 import { parseEvent, type SutraEvent } from '@/model/events'
 import type { StreamHandlers, SutraSource, TranscriptLine } from './types'
+import { ApiError } from '@/lib/toast'
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${await res.text().catch(() => '')}`)
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(0, '', `${method} ${path}`)
+  }
+  if (!res.ok) throw new ApiError(res.status, detailOf(await res.text().catch(() => '')), `${method} ${path}`)
   const text = await res.text()
   return (text ? JSON.parse(text) : undefined) as T
+}
+
+/** FastAPI errors: `{"detail": "..."}` or a list of validation errors. */
+function detailOf(text: string): string {
+  try {
+    const d = (JSON.parse(text) as { detail?: unknown }).detail
+    if (typeof d === 'string') return d
+    if (Array.isArray(d) && d.length) {
+      const first = d[0] as { msg?: string; loc?: unknown[] }
+      return [first.loc?.slice(1).join('.'), first.msg].filter(Boolean).join(': ')
+    }
+  } catch {
+    // not JSON
+  }
+  return text.length > 200 ? `${text.slice(0, 200)}…` : text
 }
 
 /** The real engine: REST for actions, `/api/stream` for events (sutra/core/api.py). */
@@ -21,11 +42,16 @@ export class LiveSource implements SutraSource {
   listProjects = () => call<ProjectSummary[]>('GET', '/projects')
   createProject: SutraSource['createProject'] = (req) => call('POST', '/projects', req)
 
+  /**
+   * One WebSocket per project. On any drop (network, backend restart) it reconnects with
+   * `after=<last seq seen>`, so the backlog fills the gap and nothing is applied twice.
+   */
   subscribe(projectId: string, afterSeq: number, h: StreamHandlers) {
     let closed = false
     let ws: WebSocket | null = null
     let last = afterSeq
     let retry = 0
+    let timer: ReturnType<typeof setTimeout> | null = null
     let buffer: SutraEvent[] = []
     let flushQueued = false
     const flush = () => {
@@ -35,18 +61,22 @@ export class LiveSource implements SutraSource {
     }
     const open = () => {
       if (closed) return
+      if (timer) clearTimeout(timer)
+      timer = null
       h.onStatus?.('connecting')
       const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-      ws = new WebSocket(`${proto}://${location.host}${API_BASE}/stream?project=${encodeURIComponent(projectId)}&after=${last}`)
-      ws.onopen = () => {
+      const sock = new WebSocket(`${proto}://${location.host}${API_BASE}/stream?project=${encodeURIComponent(projectId)}&after=${last}`)
+      ws = sock
+      sock.onopen = () => {
         retry = 0
         h.onStatus?.('open')
       }
-      ws.onmessage = (m) => {
+      sock.onmessage = (m) => {
         const msg = JSON.parse(m.data as string) as StreamMessage
         if (msg.kind === 'event' && msg.event) {
           const e = parseEvent(msg.event)
-          last = Math.max(last, e.seq)
+          if (e.seq <= last) return
+          last = e.seq
           buffer.push(e)
           if (!flushQueued) {
             flushQueued = true
@@ -59,16 +89,31 @@ export class LiveSource implements SutraSource {
           h.onBacklogDone?.()
         }
       }
-      ws.onclose = () => {
+      sock.onclose = (ev) => {
+        if (ws !== sock) return
+        ws = null
+        flush()
         h.onStatus?.('closed')
         if (closed) return
-        retry = Math.min(retry + 1, 6)
-        setTimeout(open, 250 * 2 ** retry)
+        // A local server comes back fast; don't make the user wait long after a restart.
+        // 4404: the engine doesn't know the project (yet); check back less often.
+        retry += 1
+        const delay = ev.code === 4404 ? 5000 : Math.min(2000, 250 * 2 ** Math.min(retry, 4))
+        timer = setTimeout(open, delay)
       }
     }
+    // Coming back to the tab or the network: try straight away instead of waiting out the backoff.
+    const wake = () => {
+      if (!closed && ws === null && document.visibilityState === 'visible') open()
+    }
+    window.addEventListener('online', wake)
+    document.addEventListener('visibilitychange', wake)
     open()
     return () => {
       closed = true
+      if (timer) clearTimeout(timer)
+      window.removeEventListener('online', wake)
+      document.removeEventListener('visibilitychange', wake)
       ws?.close()
     }
   }

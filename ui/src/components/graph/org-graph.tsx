@@ -240,6 +240,7 @@ function nodeData(
     active,
     recent,
     purpose: calls[0]?.purpose ?? null,
+    callFailed: u.lastFailure && calls.length === 0 && u.state !== 'final' ? `${u.lastFailure.role.toUpperCase()}: ${u.lastFailure.error}` : null,
     activeRole: calls[0]?.role ?? null,
     budgetUsed: used,
     budgetLabel: budgetLabel(used, spent.cost_usd, total.cost, spent.turns, total.turns, total.secs),

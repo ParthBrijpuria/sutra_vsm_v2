@@ -37,6 +37,7 @@ function newUnit(id: string, seq: number, ts: string): UnitModel {
       returned: { ...ZERO },
     },
     activeCalls: {},
+    lastFailure: null,
     lastActive: {},
     callCount: 0,
     blockedOn: null,
@@ -460,8 +461,14 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
     }
     case 'agent_call_finished': {
       const u = unit(s, e.unit_id!, e)
+      const started = u.activeCalls[e.call_id]
       delete u.activeCalls[e.call_id]
-      if (!e.ok) s.totals.failedCalls += 1
+      if (!e.ok) {
+        s.totals.failedCalls += 1
+        u.lastFailure = { role: e.role, purpose: started?.purpose ?? '', error: e.error || 'the call failed', seq: e.seq, ts: e.ts }
+      } else if (u.lastFailure?.role === e.role) {
+        u.lastFailure = null
+      }
       markActive(s, u.id, e.role, e.seq)
       break
     }

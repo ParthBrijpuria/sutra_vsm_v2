@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import { ArrowUp, Check, Pencil, X } from 'lucide-react'
 import type { SplitProposal } from '@/contracts/types'
@@ -11,7 +11,7 @@ import { bundle } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { Chip, Mono } from '@/components/common/bits'
+import { CallFailure, Chip, Mono } from '@/components/common/bits'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { OrgGraph } from '@/components/graph/org-graph'
 
@@ -40,6 +40,8 @@ export function IntakeView({ state, projectId }: { state: SutraState; projectId:
           <h2 className="text-[22px] font-semibold tracking-[-0.02em]">Designing the organisation</h2>
           <p className="text-[13px] text-muted-foreground">Root S5 clarifies the goal, forms an identity, and S3 proposes the first units. Nothing runs until you approve.</p>
         </motion.div>
+
+        <IntakeSteps state={state} />
 
         <Bubble from="you">{project.goal}</Bubble>
 
@@ -76,6 +78,9 @@ export function IntakeView({ state, projectId }: { state: SutraState; projectId:
           )}
         </AnimatePresence>
 
+        {!call && !ready && !unanswered && root?.lastFailure && <CallFailure unit={root} />}
+        {!call && !ready && !unanswered && !replaying && !root?.lastFailure && <IdleNote state={state} projectId={projectId} />}
+
         {redesigning && (
           <p className="rounded-lg bg-subtle px-3 py-2 text-[12.5px] text-muted-foreground">
             Redesigning with your notes: <span className="text-foreground">{intake.decision!.editNotes}</span>
@@ -89,6 +94,81 @@ export function IntakeView({ state, projectId }: { state: SutraState; projectId:
       </div>
     </div>
   )
+}
+
+type Step = 'goal' | 'questions' | 'identity' | 'design' | 'approve'
+const STEPS: { key: Step; label: string }[] = [
+  { key: 'goal', label: 'Reading the goal' },
+  { key: 'questions', label: 'Questions' },
+  { key: 'identity', label: 'Identity' },
+  { key: 'design', label: 'First structure' },
+  { key: 'approve', label: 'Your approval' },
+]
+
+/** Where intake is right now. Questions are optional (S5 may have none), so they can be skipped. */
+export function intakeStep(s: SutraState): Step {
+  const i = s.intake
+  if (designReady(s)) return 'approve'
+  if (i.identity) return 'design'
+  if (i.questions.length > 0 && !i.answers) return 'questions'
+  if (i.answers || i.questions.length > 0) return 'identity'
+  return 'goal' // S5 is reading the goal and deciding what to ask
+}
+
+function IntakeSteps({ state }: { state: SutraState }) {
+  const current = STEPS.findIndex((x) => x.key === intakeStep(state))
+  return (
+    <ol className="flex items-center justify-center gap-1.5 text-[11.5px]" aria-label="Intake progress" data-testid="intake-steps">
+      {STEPS.map((x, i) => (
+        <li key={x.key} className="flex items-center gap-1.5" aria-current={i === current ? 'step' : undefined}>
+          {i > 0 && <span className={cn('h-px w-5 transition-colors', i <= current ? 'bg-foreground/40' : 'bg-border')} />}
+          <span
+            className={cn(
+              'flex items-center gap-1.5 rounded-full px-2 py-0.5 transition-colors',
+              i === current ? 'bg-foreground text-background' : i < current ? 'text-foreground' : 'text-faint',
+            )}
+          >
+            {i < current && <Check className="size-3" />}
+            {x.label}
+          </span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** Between calls: what happened last and how long ago, so intake never looks frozen. */
+function IdleNote({ state, projectId }: { state: SutraState; projectId: string }) {
+  const entry = useProjectEntry(projectId)
+  const now = useNow(1000)
+  const lastEvent = entry?.replayer.all.at(-1)
+  if (!lastEvent || !entry?.receivedAt) return null
+  const ago = Math.max(0, Math.round((now - entry.receivedAt) / 1000))
+  const step = intakeStep(state)
+  const next =
+    step === 'goal' ? 'S5 is about to read your goal' : step === 'identity' ? 'S5 is forming an identity' : step === 'design' ? 'S4 and S3 are proposing the first structure' : 'Working'
+  const offline = entry.connection !== 'open' && getStore().source.kind === 'live'
+  return (
+    <motion.div {...appear} className="flex items-center gap-2 text-[12.5px] text-muted-foreground" data-testid="intake-idle">
+      <span className="relative flex size-1.5">
+        <span className={cn('relative inline-flex size-1.5 rounded-full', offline ? 'bg-blocked' : 'bg-working/70')} />
+      </span>
+      <span className={cn(!offline && 'sutra-shimmer')}>{offline ? 'Reconnecting to Sutra…' : `${next}…`}</span>
+      <span className="text-faint">
+        · last update {ago < 2 ? 'just now' : `${ago}s ago`}
+        {ago > 60 && !offline && ' · the CLI may be slow or rate limited; it keeps going on its own'}
+      </span>
+    </motion.div>
+  )
+}
+
+function useNow(ms: number) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ms)
+    return () => clearInterval(t)
+  }, [ms])
+  return now
 }
 
 function Speaker({ role }: { role: string }) {
@@ -282,7 +362,7 @@ function DecisionBar({ projectId, disabled }: { projectId: string; disabled?: bo
   const [confirm, setConfirm] = useState(false)
   const src = getStore().source
   return (
-    <motion.div {...appear} className="sticky bottom-20 z-10 space-y-3 rounded-2xl border bg-panel/95 p-3 shadow-[0_12px_40px_-16px_rgb(0_0_0/0.35)] backdrop-blur" data-testid="design-decision">
+    <motion.div {...appear} className="sticky bottom-[108px] z-10 space-y-3 rounded-2xl border bg-panel/95 p-3 shadow-[0_12px_40px_-16px_rgb(0_0_0/0.35)] backdrop-blur" data-testid="design-decision">
       {mode === 'edit' && (
         <Textarea
           value={notes}

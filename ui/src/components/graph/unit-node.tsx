@@ -1,7 +1,7 @@
 import { memo, useContext, useEffect, useState } from 'react'
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { motion } from 'motion/react'
-import { Check, Pause, X, Lock } from 'lucide-react'
+import { Check, CircleAlert, Pause, X, Lock } from 'lucide-react'
 import type { CheckLevel, Role, UnitState } from '@/contracts/types'
 import { cn } from '@/lib/utils'
 import { STATE_LABEL, ROLE_LABEL } from '@/model/labels'
@@ -26,6 +26,8 @@ export interface UnitNodeData extends Record<string, unknown> {
   active: Role[]
   recent: Role[]
   purpose: string | null
+  /** The last call failed and nothing is running: shown as a quiet warning on the card. */
+  callFailed: string | null
   activeRole: Role | null
   budgetUsed: number
   budgetLabel: string
@@ -157,6 +159,12 @@ export const UnitNode = memo(function UnitNode({ data }: NodeProps<UnitNodeType>
               )}
               {!live && data.kind === 'viable' && (
                 <span className="truncate text-muted-foreground">· {data.childCount} units</span>
+              )}
+              {!live && data.callFailed && (
+                <span className="flex shrink-0 items-center gap-1 text-failed" title={data.callFailed}>
+                  <CircleAlert className="size-3" />
+                  <span className="text-[10.5px]">call failed</span>
+                </span>
               )}
               {data.paused && <Pause className="size-3 shrink-0 text-blocked" />}
               {data.blocked && <Lock className="size-3 shrink-0 text-blocked" />}

@@ -80,6 +80,8 @@ export interface UnitModel {
   children: string[]
   budget: UnitBudgetModel
   activeCalls: Record<string, ActiveCall>
+  /** The unit's most recent failed call, until a later call of the same role succeeds. */
+  lastFailure: { role: Role; purpose: string; error: string; seq: number; ts: string } | null
   /** Last seq each meta-system role (or the leaf) was active. Drives the S2–S5 dots. */
   lastActive: Partial<Record<Role, number>>
   callCount: number

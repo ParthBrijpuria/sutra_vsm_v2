@@ -3,8 +3,10 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { initTheme } from './hooks/use-theme'
+import { installUnhandledFilter } from './source/with-toasts'
 
 initTheme()
+installUnhandledFilter()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

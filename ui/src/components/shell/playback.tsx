@@ -48,7 +48,10 @@ export function PlaybackBadge() {
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
         <DropdownMenuCheckboxItem checked={wait} onCheckedChange={(v) => mock.setWaitForUser(!!v)}>
-          Wait for my answers and approvals
+          <span className="flex flex-col">
+            <span>Wait for my answers and approvals</span>
+            <span className="text-[11px] text-muted-foreground">In the report demo and new projects. The others play through.</span>
+          </span>
         </DropdownMenuCheckboxItem>
       </DropdownMenuContent>
     </DropdownMenu>

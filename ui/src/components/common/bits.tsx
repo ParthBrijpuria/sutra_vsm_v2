@@ -2,6 +2,9 @@ import type { ReactNode } from 'react'
 import type { BudgetBundle } from '@/contracts/types'
 import { cn } from '@/lib/utils'
 import { duration, money, pct } from '@/lib/format'
+import { CircleAlert } from 'lucide-react'
+import type { UnitModel } from '@/model/state'
+import { ROLE_LABEL } from '@/model/labels'
 
 export function Section({ title, aside, children, className }: { title: ReactNode; aside?: ReactNode; children: ReactNode; className?: string }) {
   return (
@@ -67,4 +70,25 @@ export function Chip({ children, className }: { children: ReactNode; className?:
 
 export function Mono({ children, className }: { children: ReactNode; className?: string }) {
   return <code className={cn('rounded bg-subtle px-1 py-px font-mono text-[11.5px]', className)}>{children}</code>
+}
+
+/**
+ * A unit's last call failed and nothing is running for it: say so plainly instead of looking busy.
+ * (Retries happen inside the engine; by the time a failure is recorded, it has given up on that call.)
+ */
+export function CallFailure({ unit, className }: { unit: UnitModel; className?: string }) {
+  const f = unit.lastFailure
+  if (!f || Object.keys(unit.activeCalls).length > 0) return null
+  return (
+    <div className={cn('flex gap-2.5 rounded-lg border border-failed/30 bg-failed/6 px-3 py-2.5 text-[12.5px]', className)} role="status" data-testid="call-failure">
+      <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-failed" />
+      <div className="min-w-0 space-y-0.5">
+        <div className="font-medium">
+          {ROLE_LABEL[f.role]} couldn't finish{f.purpose ? ` “${f.purpose}”` : ''}
+        </div>
+        <div className="break-words text-muted-foreground">{f.error.length > 240 ? `${f.error.slice(0, 240)}…` : f.error}</div>
+        <div className="text-faint">Nothing is running for this unit now.</div>
+      </div>
+    </div>
+  )
 }

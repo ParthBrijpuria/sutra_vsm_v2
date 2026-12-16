@@ -20,6 +20,8 @@ interface Props {
   /** Events shown, or null when following live. */
   cursor: number | null
   onCursor: (n: number | null) => void
+  /** The live stream is down: the live end may be behind. */
+  offline?: boolean
   className?: string
 }
 
@@ -27,7 +29,7 @@ interface Props {
  * The replay scrubber: drag through the event log to watch the organisation grow.
  * Positions are by event index, so bursts of activity get room to breathe.
  */
-export function Scrubber({ events, cursor, onCursor, className }: Props) {
+export function Scrubber({ events, cursor, onCursor, offline = false, className }: Props) {
   const total = events.length
   const shown = cursor ?? total
   const live = cursor === null
@@ -207,12 +209,14 @@ export function Scrubber({ events, cursor, onCursor, className }: Props) {
         }}
         className={cn(
           'flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors',
-          live ? 'text-final' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+          live ? (offline ? 'text-blocked' : 'text-final') : 'text-muted-foreground hover:bg-accent hover:text-foreground',
         )}
         aria-pressed={live}
-        title={live ? 'Following live' : 'Back to live'}
+        title={offline ? 'Not connected: reconnecting' : live ? 'Following live' : 'Back to live'}
       >
-        {live ? (
+        {live && offline ? (
+          <span className="relative inline-flex size-1.5 rounded-full bg-blocked" />
+        ) : live ? (
           <span className="relative flex size-1.5">
             <span className="absolute inline-flex size-full animate-ping rounded-full bg-final opacity-60" />
             <span className="relative inline-flex size-1.5 rounded-full bg-final" />
@@ -220,7 +224,7 @@ export function Scrubber({ events, cursor, onCursor, className }: Props) {
         ) : (
           <Radio className="size-3.5" />
         )}
-        Live
+        {offline ? 'Offline' : 'Live'}
       </button>
     </div>
   )

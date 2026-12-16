@@ -229,3 +229,42 @@ describe('Settings', () => {
     expect(put).toHaveBeenCalledWith(expect.objectContaining({ organisation_policy: expect.objectContaining({ allowed_connectors: [GMAIL] }) }))
   })
 })
+
+describe('Waiting chip', () => {
+  it('names what the project waits on and hides once it moves on', async () => {
+    quietStore()
+    const { waitingOn, WaitingChip } = await import('./project/waiting-chip')
+    expect(waitingOn(foldUntil('small', (e) => e.type === 'intake_answered'))?.kind).toBe('answer')
+    expect(waitingOn(foldUntil('small', (e) => e.type === 'approval_resolved'))?.kind).toBe('design')
+    expect(waitingOn(foldUntil('split', (e) => e.type === 'approval_resolved' && e.approval_id === 'ap-perm'))).toMatchObject({
+      kind: 'approvals',
+      text: '1 approval waiting for you',
+    })
+    expect(waitingOn(foldUntil('split'))).toBeNull()
+
+    const s = foldUntil('small', (e) => e.type === 'intake_answered')
+    const { rerender } = render(<WaitingChip head={s} projectId="p-small" replaying={false} />)
+    expect(screen.getByTestId('waiting-chip')).toHaveTextContent('Waiting for your answer')
+    // The design case is left to the sticky Approve bar, unless scrubbed back.
+    const d = foldUntil('small', (e) => e.type === 'approval_resolved')
+    rerender(<WaitingChip head={d} projectId="p-small" replaying={false} />)
+    await flush()
+    await act(() => new Promise((r) => setTimeout(r, 400)))
+    expect(screen.queryByTestId('waiting-chip')).toBeNull()
+    rerender(<WaitingChip head={d} projectId="p-small" replaying />)
+    expect(screen.getByTestId('waiting-chip')).toHaveTextContent('Go live')
+  })
+})
+
+describe('Call failure', () => {
+  it('shows a failed call with nothing running instead of a busy shimmer', async () => {
+    quietStore()
+    const { CallFailure } = await import('./common/bits')
+    const s = foldUntil('small', (e) => e.type === 'intake_questions_asked')
+    const root = s.units['u-root']
+    root.lastFailure = { role: 's4', purpose: 'activities', error: 'NoScriptedStep: no scripted step', seq: 7, ts: '' }
+    render(<CallFailure unit={root} />)
+    expect(screen.getByTestId('call-failure')).toHaveTextContent("S4 Intelligence couldn't finish “activities”")
+    expect(screen.getByTestId('call-failure')).toHaveTextContent('Nothing is running for this unit now.')
+  })
+})

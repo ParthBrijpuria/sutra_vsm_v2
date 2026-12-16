@@ -7,12 +7,16 @@ import { ProjectView } from '@/components/project/project-view'
 import { HomeView } from '@/components/shell/home'
 import { NewProjectView } from '@/components/intake/new-project'
 import { SettingsView } from '@/components/settings/settings-view'
+import { ConnectionStrip } from '@/components/shell/connection-strip'
+import { Toaster } from '@/components/common/toaster'
 
 export default function App() {
   const route = useRoute()
 
   useEffect(() => {
-    void getStore().refreshProjects()
+    const store = getStore()
+    void store.refreshProjects()
+    store.startPolling()
   }, [])
 
   useEffect(() => {
@@ -33,12 +37,14 @@ export default function App() {
       <div className="flex h-full bg-background">
         <Sidebar route={route} />
         <main className="relative flex min-w-0 flex-1 flex-col">
+          <ConnectionStrip />
           {route.name === 'project' && <ProjectView key={route.projectId} route={route} />}
           {route.name === 'home' && <HomeView />}
           {route.name === 'new' && <NewProjectView />}
           {route.name === 'settings' && <SettingsView />}
         </main>
       </div>
+      <Toaster />
     </TooltipProvider>
   )
 }

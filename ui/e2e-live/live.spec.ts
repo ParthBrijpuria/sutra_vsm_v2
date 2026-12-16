@@ -1,0 +1,140 @@
+import { join } from 'node:path'
+import { expect, test, type Page } from '@playwright/test'
+
+// One project through the real engine and VSM drivers on the FakeRunner, driven only through the UI.
+// The fake script decides the questions, units and approvals, so the test reacts to what shows up
+// instead of assuming names.
+
+const WORKSPACES = process.env.SUTRA_E2E_WORKSPACES!
+
+type Win = { __sutra: { projects: Record<string, { replayer: { length: number; head(): { project: { status: string }; units: Record<string, unknown> } } }> } }
+const head = (page: Page, id: string) =>
+  page.evaluate((id) => {
+    const p = (window as unknown as Win).__sutra.projects[id]
+    if (!p) return null
+    const h = p.replayer.head()
+    return { status: h.project.status, units: Object.keys(h.units).length, events: p.replayer.length }
+  }, id)
+
+const projectIdOf = (page: Page) => new URL(page.url()).hash.match(/#\/p\/([^/]+)/)?.[1] ?? ''
+
+test.describe.configure({ mode: 'serial' })
+
+test('a fresh install shows the welcome and the live source', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('welcome')).toBeVisible()
+  await expect(page.getByText('No projects yet', { exact: false })).toBeVisible()
+  // No mock playback controls in live mode.
+  await expect(page.getByText(/^Recording/)).toHaveCount(0)
+})
+
+test('settings save to the backend and survive a reload', async ({ page }) => {
+  await page.goto('/#/settings')
+  const box = page.getByTestId('connectors')
+  await expect(box.getByText(/No connectors/)).toBeVisible()
+  await box.getByRole('button', { name: /Add Gmail/ }).click()
+  const depth = page.getByLabel('Maximum depth').or(page.locator('label', { hasText: 'Maximum depth' }).locator('input'))
+  await depth.fill('2')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('You have unsaved changes')).toBeHidden()
+  await page.reload()
+  await expect(page.locator('label', { hasText: 'Maximum depth' }).locator('input')).toHaveValue('2')
+  await expect(page.getByTestId('connectors').getByText('Gmail', { exact: true })).toBeVisible()
+  // Put it back so the project below runs with the defaults.
+  await page.locator('label', { hasText: 'Maximum depth' }).locator('input').fill('3')
+  await page.getByRole('button', { name: `Remove claude.ai Gmail` }).click()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('You have unsaved changes')).toBeHidden()
+})
+
+test('create, answer intake, approve, and watch it run to Ready', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+
+  await page.goto('/#/new')
+  await page.getByLabel('Goal').fill('Build a tiny expense-splitting web app that runs on localhost')
+  await page.getByText('Name, workspace and goal brief').click()
+  await page.getByRole('textbox', { name: /Workspace folder/ }).fill(join(WORKSPACES, 'expenses'))
+  await page.getByRole('button', { name: /Start intake/ }).click()
+  await expect(page).toHaveURL(/#\/p\/p-/)
+  const id = projectIdOf(page)
+  await expect(page.getByTestId('intake')).toBeVisible()
+  await expect(page.getByTestId('intake-steps')).toBeVisible()
+
+  // Intake: answer whatever S5 asks (questions are optional), then approve the design.
+  const answers = page.getByTestId('intake-answers')
+  const decision = page.getByTestId('design-decision')
+  const failure = page.getByTestId('call-failure')
+  // A failed call stops intake: report the backend's own error instead of timing out.
+  const stopIfFailed = async () => {
+    if (await failure.isVisible().catch(() => false)) throw new Error(`intake stopped: ${await failure.innerText()}`)
+  }
+  await expect(answers.or(decision).or(failure)).toBeVisible({ timeout: 60_000 })
+  await stopIfFailed()
+  if (await answers.isVisible()) {
+    await expect(page.getByTestId('waiting-chip')).toContainText('answer')
+    for (const box of await answers.locator('textarea').all()) await box.fill('University students; keep it simple.')
+    await answers.getByRole('button', { name: 'Send answers' }).click()
+  }
+  await expect(decision.or(failure)).toBeVisible({ timeout: 60_000 })
+  await stopIfFailed()
+  await expect(page.getByTestId('identity-card')).toBeVisible()
+  await decision.getByRole('button', { name: /Approve/ }).click()
+
+  // The graph takes over and grows; approve anything that comes up until the project is Ready.
+  await expect(page.getByTestId('intake')).toBeHidden({ timeout: 30_000 })
+  await expect(page.getByTestId(/^unit-/).first()).toBeVisible()
+  const deadline = Date.now() + 150_000
+  let maxUnits = 0
+  for (;;) {
+    const h = await head(page, id)
+    maxUnits = Math.max(maxUnits, h?.units ?? 0)
+    if (h?.status === 'ready' || h?.status === 'failed') break
+    if (Date.now() > deadline) throw new Error(`not Ready in time: ${JSON.stringify(h)}`)
+    const chip = page.getByTestId('waiting-chip')
+    if (await chip.isVisible().catch(() => false)) {
+      await chip.getByRole('button').click()
+      const card = page.locator('[data-testid^="approval-"]').first()
+      if (await card.isVisible().catch(() => false)) {
+        // The first button approves: Allow once / Approve / the first option.
+        await card.getByRole('button').first().click()
+      }
+    }
+    await page.waitForTimeout(500)
+  }
+  const end = await head(page, id)
+  expect(end?.status).toBe('ready')
+  expect(maxUnits).toBeGreaterThanOrEqual(1)
+  await expect(page.getByText('Ready', { exact: true }).first()).toBeVisible()
+  const nodes = await page.getByTestId(/^unit-/).count()
+  expect(nodes).toBe(end!.units)
+
+  // Output: deliverables and the run report are there.
+  await page.getByRole('tab', { name: /^Output/ }).click()
+  await expect(page.getByText('Deliverables')).toBeVisible()
+
+  // A reload rebuilds the same state from the backlog.
+  const before = await head(page, id)
+  await page.reload()
+  await expect.poll(async () => (await head(page, id))?.events ?? 0).toBe(before!.events)
+  expect((await head(page, id))?.status).toBe('ready')
+  await expect(page.getByTestId(/^unit-/)).toHaveCount(before!.units)
+
+  // The scrubber replays the live project too.
+  const slider = page.getByRole('slider', { name: 'Replay' })
+  await slider.focus()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('End')
+  expect(errors).toEqual([])
+})
+
+test('the sidebar lists the project as Ready and a failed call shows a toast', async ({ page }) => {
+  await page.goto('/')
+  await expect(page).toHaveURL(/#\/p\/p-/)
+  const nav = page.getByRole('navigation', { name: 'Projects' })
+  await expect(nav.getByText('Ready', { exact: true })).toBeVisible()
+  // Rolling back to a commit that isn't a snapshot is refused by the server: the UI says so.
+  const id = projectIdOf(page)
+  await page.evaluate((id) => (window as unknown as { __sutra: { source: { rollback(p: string, c: string): Promise<unknown> } } }).__sutra.source.rollback(id, 'nope').catch(() => {}), id)
+  await expect(page.getByRole('alert')).toContainText("Couldn't roll back")
+})

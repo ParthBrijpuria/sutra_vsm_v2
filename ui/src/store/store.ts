@@ -7,6 +7,7 @@ import type { SutraState } from '@/model/state'
 import { LiveSource } from '@/source/live'
 import { MockSource } from '@/source/mock'
 import type { SutraSource } from '@/source/types'
+import { withToasts } from '@/source/with-toasts'
 
 export interface ProjectEntry {
   id: string
@@ -17,6 +18,8 @@ export interface ProjectEntry {
   cursor: number | null
   backlogDone: boolean
   connection: 'connecting' | 'open' | 'closed'
+  /** When the last event arrived here (wall clock), for "last activity 12s ago". */
+  receivedAt: number | null
   unsubscribe: (() => void) | null
 }
 
@@ -28,8 +31,11 @@ export class SutraStore {
   summaries: Record<string, ProjectSummary> = {}
   /** Live output of deliverable runs, by run id. Ephemeral: not part of the event log. */
   runOutput: Record<string, { stream: 'stdout' | 'stderr'; text: string }[]> = {}
+  /** The project list couldn't be fetched: the backend is down or restarting. */
+  serverDown = false
   private listeners = new Set<Listener>()
   private raf: number | null = null
+  private poll: ReturnType<typeof setInterval> | null = null
 
   readonly source: SutraSource
 
@@ -62,12 +68,37 @@ export class SutraStore {
     }
   }
 
+  /**
+   * Fetch the project list and stream every project, so the sidebar knows what needs you
+   * (pending approvals, intake questions) without opening each one.
+   */
   async refreshProjects() {
-    const list = await this.source.listProjects()
-    for (const s of list) this.summaries[s.id] = s
-    if (this.source.kind === 'mock') for (const s of list) this.ensure(s.id)
-    this.emit()
+    let list: ProjectSummary[]
+    try {
+      list = await this.source.listProjects()
+    } catch {
+      if (!this.serverDown) {
+        this.serverDown = true
+        this.emit()
+      }
+      return []
+    }
+    const wasDown = this.serverDown
+    this.serverDown = false
+    for (const s of list) {
+      this.summaries[s.id] = s
+      this.ensure(s.id)
+    }
+    if (wasDown || list.length) this.emit()
     return list
+  }
+
+  /** Live mode: notice projects created elsewhere and a backend that went away or came back. */
+  startPolling(ms = 4000) {
+    if (this.poll || this.source.kind !== 'live') return
+    this.poll = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') void this.refreshProjects()
+    }, ms)
   }
 
   ensure(id: string): ProjectEntry {
@@ -80,6 +111,7 @@ export class SutraStore {
         cursor: null,
         backlogDone: false,
         connection: 'connecting',
+        receivedAt: null,
         unsubscribe: null,
       }
       this.projects[id] = p
@@ -101,6 +133,7 @@ export class SutraStore {
       },
       onStatus: (s) => {
         p.connection = s
+        if (s === 'open' && this.serverDown) void this.refreshProjects()
         this.emit()
       },
     })
@@ -124,6 +157,7 @@ export class SutraStore {
       p.cursor = null
     }
     p.replayer.push(...events)
+    p.receivedAt = Date.now()
     p.version += 1
     this.emit()
   }
@@ -147,7 +181,7 @@ export class SutraStore {
 }
 
 function createSource(): SutraSource {
-  return EVENT_SOURCE === 'live' ? new LiveSource() : new MockSource()
+  return withToasts(EVENT_SOURCE === 'live' ? new LiveSource() : new MockSource())
 }
 
 let _store: SutraStore | null = null
@@ -243,5 +277,14 @@ export function useSidebar(): SidebarItem[] {
   return useStore((s) => {
     const ids = new Set([...Object.keys(s.summaries), ...Object.keys(s.projects)])
     return [...ids].map((id) => sidebarItem(id, s.headOf(id), s.summaries[id]))
+  })
+}
+
+/** Live connection health: down (no API), reconnecting (a stream dropped), or ok. */
+export function useConnection(): 'ok' | 'reconnecting' | 'down' {
+  return useStore((s) => {
+    if (s.source.kind !== 'live') return 'ok'
+    if (s.serverDown) return 'down'
+    return Object.values(s.projects).some((p) => p.connection === 'closed') ? 'reconnecting' : 'ok'
   })
 }

@@ -52,13 +52,46 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
     - `e2e/smoke.spec.ts` (`npm run e2e`, starts its own Vite on :5287): each fixture plays to the end, then scrubs with Home/arrows/drag/End and opens each tab, with no page errors; Settings shows Gmail offered; New project starts intake. 5/5 pass.
   - agy was not used. All code is Opus.
 
+- **Phase 2, UI part** (live source against the real backend):
+  - **Live mode works end to end** against the real Engine + VSM drivers + FakeRunner. Verified flows:
+    - create a project, answer intake, approve, the graph grows live, Ready;
+    - approvals;
+    - chat question answered inline; change request queued, approved, run, completed, with diff and run report;
+    - Settings saved to the backend and kept after a reload.
+  - Production builds (what `sutra` serves) now default to the live source; `?source=mock|live` overrides per tab.
+  - **Reconnects:**
+    - each project stream reconnects with `after=<last seq>`; duplicates are dropped;
+    - backoff is capped at 2s (5s for an unknown project, close code 4404);
+    - it retries at once when the tab or network comes back.
+    - The project list is polled every 4s, so projects created elsewhere and a server that comes back are both noticed.
+    - **Backend restart mid-project was tested** (killed and restarted on the same SUTRA_HOME): a "Can't reach Sutra. Retrying…" strip appears and the scrubber says Offline; the stream reconnects about 1s after the server is back, the backlog fills the gap, and the project carries on to Ready with no errors.
+  - All projects are streamed (not only the open one), so the sidebar's *Needs your approval* is right in live mode.
+  - **Error toasts:** user actions that fail (answers, decisions, approvals, follow-ups, change-request edits, control, rollback, deliverables, diff, report) show the server's own `detail`, or "Can't reach Sutra" when the server is down. Errors already shown as a toast are not also reported as unhandled.
+  - **Intake never looks stuck:**
+    - a step indicator (Reading the goal → Questions → Identity → First structure → Your approval);
+    - the active call with a shimmer;
+    - between calls, what comes next plus "last update Ns ago";
+    - if a call failed and nothing is running, a plain "S4 Intelligence couldn't finish 'activities': <error>. Nothing is running for this unit now." This also shows on the graph card ("call failed") and in unit detail, from `agent_call_finished ok=false` (new `UnitModel.lastFailure`).
+  - **Waiting for you:** a chip above the scrubber ("Waiting for your answer → Answer", "N approvals waiting → Open", "… at the live end → Go live" when scrubbed back). The design approval is left to its own sticky bar.
+  - **Mock demo:** only the report demo (p-small) and new projects wait for input; split and failed play to the end by themselves, so a full split graph is always visible. The "wait for me" toggle still applies to the interactive ones.
+  - **Empty states:** a welcome page with no projects; the timeline explains when only quiet events exist; the composer says why it's disabled during intake.
+  - Deliverable Run now answers the click: "Starting…", then a note if the server doesn't report the run (see Blocked on).
+  - Fixed: the Settings save bar stayed in the DOM at opacity 0, so tests and screen readers still saw "unsaved changes".
+  - Tests:
+    - vitest: 34 in total. New ones cover the stream reconnect, `after=`, dedupe and backoff (fake WebSocket), API errors to toasts, mock interactivity, the intake step order, the waiting chip and call failures.
+    - `npm run e2e` (mock smoke): 5/5.
+    - **`npm run e2e:live`** (`e2e-live/`, builds the UI, runs `sutra --fake` with a fresh SUTRA_HOME, drives one project through the UI only): 4/4 against a scratch fake backend running the s2-webapp scenario. The UI was driven through the s7 follow-ups scenario by a manual probe, not by `e2e:live`. `SUTRA_FAKE_CMD` overrides the server command.
+  - agy was not used.
+
 ## In progress
 
-Nothing. Waiting for review feedback on milestones 2 and 3.
+Nothing.
 
 ## Blocked on
 
-Nothing.
+- `sutra --fake` (Engine, uncommitted when tested): the default `small` script has no s4 "activities" step, so intake stops after the identity (`NoScriptedStep`). `npm run e2e:live` passes welcome and settings, then stops at intake with that error. It is reported to the orchestrator.
+- The API doesn't yet wire `DeliverableRunner` to the store and stream: no `deliverable_run_started/finished` events from the Run route, no `run_output` frames, and no `.../runs/{id}/stop` or `.../runs/{id}/log` routes. The UI is ready for them; until then Run starts the process with no live output.
+- Driver failures aren't in the event log (only `engine.errors`). The UI shows the failed agent call, but a `driver_failed` event or signal plus a retry route would let the user act. That's a contract question for the orchestrator.
 
 ## Questions for the orchestrator
 

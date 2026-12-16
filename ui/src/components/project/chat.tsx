@@ -242,7 +242,9 @@ export function Composer({ state, projectId }: { state: SutraState; projectId: s
   }
 
   const placeholder = intake
-    ? 'Answer the intake questions first'
+    ? state.intake.questions.length > 0 && !state.intake.answers
+      ? 'Answer the intake questions first'
+      : 'Available once you approve the organisation'
     : closed
       ? 'This project was cancelled'
       : state.project.status === 'running'

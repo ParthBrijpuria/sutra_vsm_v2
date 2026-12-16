@@ -18,8 +18,14 @@ export const FIXTURES: Record<string, SutraEvent[]> = Object.fromEntries(
   Object.entries(raw).map(([path, text]) => [path.split('/').pop()!.replace('.jsonl', ''), parseJsonl(text)]),
 )
 
-/** Events the user makes. With "wait for me" on, playback stops before each until the user acts. */
+/** Events the user makes. With "wait for me" on, interactive playback stops before each until the user acts. */
 const USER_EVENTS = new Set(['intake_answered', 'design_decided', 'approval_resolved'])
+
+/**
+ * The small recording is the hands-on demo: it waits for your intake answer and approvals.
+ * The others play through on their own, so a full split graph and a failure are always there to see.
+ */
+const INTERACTIVE_FIXTURES = new Set(['small'])
 
 const MIN_GAP_MS = 70
 const MAX_GAP_MS = 2400
@@ -34,6 +40,7 @@ export interface PlaybackInfo {
   playing: boolean
   finished: boolean
   waitingFor: SutraEvent['type'] | null
+  interactive: boolean
 }
 
 /** Plays one recorded event stream, re-sequencing as it goes so synthetic events can be slotted in. */
@@ -50,14 +57,17 @@ class Player {
 
   readonly projectId: string
   readonly fixture: string
+  /** Stops for the user's answers and approvals. Demo recordings that should play through don't. */
+  readonly interactive: boolean
   private recorded: SutraEvent[]
   private source: MockSource
 
-  constructor(projectId: string, fixture: string, recorded: SutraEvent[], source: MockSource) {
+  constructor(projectId: string, fixture: string, recorded: SutraEvent[], source: MockSource, interactive: boolean) {
     this.projectId = projectId
     this.fixture = fixture
     this.recorded = recorded
     this.source = source
+    this.interactive = interactive
   }
 
   get total() {
@@ -79,6 +89,7 @@ class Player {
       playing: !this.paused && !this.stopped && !this.finished && !this.waitingFor,
       finished: this.finished,
       waitingFor: this.waitingFor?.type ?? null,
+      interactive: this.interactive,
     }
   }
 
@@ -118,7 +129,7 @@ class Player {
   private step() {
     const next = this.recorded[this.idx]
     if (!next) return
-    if (USER_EVENTS.has(next.type) && this.source.waitForUser) {
+    if (USER_EVENTS.has(next.type) && this.interactive && this.source.waitForUser) {
       this.waitingFor = next
       this.source.changed()
       return
@@ -251,7 +262,7 @@ export class MockSource implements SutraSource {
     if (opts.speed) this.speed = opts.speed
     for (const [name, events] of Object.entries(FIXTURES)) {
       const id = events[0]?.project_id ?? `p-${name}`
-      this.players.set(id, new Player(id, name, events, this))
+      this.players.set(id, new Player(id, name, events, this, INTERACTIVE_FIXTURES.has(name)))
     }
     if (this.autostart) for (const p of this.players.values()) p.start()
   }
@@ -289,7 +300,7 @@ export class MockSource implements SutraSource {
     const old = this.players.get(projectId)
     if (!old) return
     const recorded = FIXTURES[old.fixture]
-    const p = new Player(projectId, old.fixture, retarget(recorded, projectId), this)
+    const p = new Player(projectId, old.fixture, retarget(recorded, projectId), this, old.interactive)
     for (const s of old.subscribers) p.subscribers.add(s)
     old.dispose()
     this.players.set(projectId, p)
@@ -318,7 +329,7 @@ export class MockSource implements SutraSource {
   async createProject(req: NewProjectRequest): Promise<ProjectSummary> {
     const id = `p-new-${++this.counter}`
     // A new project replays the split recording under the user's goal, so intake is interactive.
-    const p = new Player(id, 'split', retarget(FIXTURES.split, id, req), this)
+    const p = new Player(id, 'split', retarget(FIXTURES.split, id, req), this, true)
     this.players.set(id, p)
     p.start()
     this.changed()

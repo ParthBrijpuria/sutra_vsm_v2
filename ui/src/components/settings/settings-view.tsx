@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { motion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { CircleCheck, CircleX, Mail, Plug, Plus, X } from 'lucide-react'
 import type { HealthStatus, Settings } from '@/contracts/types'
 import { getStore } from '@/store/store'
@@ -238,22 +238,28 @@ export function SettingsView() {
         </Group>
       </motion.div>
 
-      <div
-        className={cn(
-          'pointer-events-none fixed right-0 bottom-0 left-64 flex justify-center p-4 transition-all duration-300',
-          dirty || error ? 'translate-y-0 opacity-100' : 'translate-y-4 opacity-0',
+      <AnimatePresence>
+        {(dirty || error) && (
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            transition={{ duration: 0.25, ease: [0.2, 0.8, 0.2, 1] }}
+            className="pointer-events-none fixed right-0 bottom-0 left-64 flex justify-center p-4"
+            data-testid="settings-savebar"
+          >
+            <div className="pointer-events-auto flex items-center gap-3 rounded-xl border bg-panel/95 py-2 pr-2 pl-4 shadow-[0_12px_40px_-16px_rgb(0_0_0/0.35)] backdrop-blur">
+              <span className={cn('text-[12.5px]', error ? 'text-failed' : 'text-muted-foreground')}>{error ?? 'You have unsaved changes'}</span>
+              <Button variant="ghost" size="sm" onClick={() => (saved && setS(structuredClone(saved)), setError(null))}>
+                Discard
+              </Button>
+              <Button size="sm" disabled={busy || !dirty} onClick={() => void save()}>
+                Save
+              </Button>
+            </div>
+          </motion.div>
         )}
-      >
-        <div className="pointer-events-auto flex items-center gap-3 rounded-xl border bg-panel/95 py-2 pr-2 pl-4 shadow-[0_12px_40px_-16px_rgb(0_0_0/0.35)] backdrop-blur">
-          <span className={cn('text-[12.5px]', error ? 'text-failed' : 'text-muted-foreground')}>{error ?? 'You have unsaved changes'}</span>
-          <Button variant="ghost" size="sm" onClick={() => saved && setS(structuredClone(saved))}>
-            Discard
-          </Button>
-          <Button size="sm" disabled={busy || !dirty} onClick={() => void save()}>
-            Save
-          </Button>
-        </div>
-      </div>
+      </AnimatePresence>
     </div>
   )
 }

@@ -43,3 +43,15 @@ describe('MockSource', () => {
     expect(events.map((e) => e.type)).toEqual(['change_request_edited', 'change_request_withdrawn'])
   })
 })
+
+describe('mock interactivity', () => {
+  it('waits for the user only in the small demo; split and failed play to the end', async () => {
+    vi.useFakeTimers()
+    const m = new MockSource({ speed: 50 })
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(m.playback('p-split')).toMatchObject({ finished: true, interactive: false })
+    expect(m.playback('p-failed')).toMatchObject({ finished: true, interactive: false })
+    expect(m.playback('p-small')).toMatchObject({ finished: false, interactive: true, waitingFor: 'intake_answered' })
+    vi.useRealTimers()
+  })
+})

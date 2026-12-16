@@ -8,6 +8,7 @@ import { Scrubber } from '@/components/graph/scrubber'
 import { ProjectHeader } from './project-header'
 import { RightRail } from './right-rail'
 import { Banners } from './banners'
+import { WaitingChip } from './waiting-chip'
 import { IntakeView, showIntake } from '@/components/intake/intake-view'
 
 export function ProjectView({ route }: { route: Extract<Route, { name: 'project' }> }) {
@@ -71,11 +72,13 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
               </motion.div>
             )}
           </AnimatePresence>
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center px-4 pb-3">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center px-4 pb-3">
+            <WaitingChip head={entry.replayer.head()} projectId={projectId} replaying={entry.cursor !== null} />
             <Scrubber
               className="pointer-events-auto w-full max-w-[760px]"
               events={events}
               cursor={entry.cursor}
+              offline={entry.connection === 'closed'}
               onCursor={(n) => getStore().setCursor(projectId, n)}
             />
           </div>

@@ -52,7 +52,7 @@ export function Timeline({ state, projectId, unitSeqs }: { state: SutraState; pr
           <Switch checked={all} onCheckedChange={setAll} size="sm" />
         </label>
       </div>
-      {rows.length === 0 && <Empty>No events yet.</Empty>}
+      {rows.length === 0 && <Empty>{shown > 0 && !all ? 'Only agent calls and budget so far. Turn them on above to see them.' : 'No events yet.'}</Empty>}
       <ol className="relative px-2 pt-2">
         {rows.map(({ e, index }) => {
           const d = describe(e, state)

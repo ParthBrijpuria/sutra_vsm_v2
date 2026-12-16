@@ -8,7 +8,7 @@ import type { TranscriptLine } from '@/source/types'
 import { clock, since } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { BudgetTable, Chip, Empty, Mono, Section } from '@/components/common/bits'
+import { BudgetTable, CallFailure, Chip, Empty, Mono, Section } from '@/components/common/bits'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { STATE_COLOR } from '@/components/graph/unit-node'
 import { Timeline } from './timeline'
@@ -129,6 +129,7 @@ function Overview({ state, unit }: { state: SutraState; unit: UnitModel }) {
 
   return (
     <div className="space-y-6 p-4">
+      <CallFailure unit={unit} />
       {calls.length > 0 && (
         <Section title="Working now">
           {calls.map((call) => (

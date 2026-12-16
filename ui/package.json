@@ -10,7 +10,8 @@
     "gen:types": "cd .. && uv run python scripts/gen_ui_types.py",
     "lint": "oxlint",
     "preview": "vite preview",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:live": "npm run build && playwright test -c playwright.live.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
