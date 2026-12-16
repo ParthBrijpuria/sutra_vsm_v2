@@ -264,7 +264,7 @@ class DeliverableType(StrEnum):
 class DeliverableItem(Model):
     name: str
     type: DeliverableType
-    entry_point: str = Field(description="Path relative to the workspace")
+    entry_point: str = Field(description="Path relative to the root unit's folder, starting with output/ (after publish, the same path resolves relative to the workspace)")
     run_command: str = ""
     setup_steps: list[str] = Field(default_factory=list)
     serve_command: str = Field(default="", description="For web apps: how to start it locally")

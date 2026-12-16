@@ -956,7 +956,7 @@ export type Name3 = string;
  */
 export type DeliverableType = "web_app" | "static_site" | "script" | "document" | "data" | "other";
 /**
- * Path relative to the workspace
+ * Path relative to the root unit's folder, starting with output/ (after publish, the same path resolves relative to the workspace)
  */
 export type EntryPoint = string;
 export type RunCommand = string;

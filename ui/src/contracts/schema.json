@@ -1987,7 +1987,7 @@
           "$ref": "#/$defs/DeliverableType"
         },
         "entry_point": {
-          "description": "Path relative to the workspace",
+          "description": "Path relative to the root unit's folder, starting with output/ (after publish, the same path resolves relative to the workspace)",
           "title": "Entry Point",
           "type": "string"
         },

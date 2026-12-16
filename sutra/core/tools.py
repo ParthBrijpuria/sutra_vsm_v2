@@ -110,7 +110,7 @@ ROLE_TOOLS: dict[Role, list[str]] = {
         "publish_interface", "post_to_s2", "raise_conflict", "raise_signal",
     ],
     Role.S2: ["read_contract", "resolve_conflict", "raise_signal"],
-    Role.S3: ["read_contract", "check_manifest", "submit_deliverable", "raise_signal", "request_approval"],
+    Role.S3: ["read_contract", "check_manifest", "raise_signal", "request_approval"],  # Sutra submits the integration itself
     Role.S3_STAR: ["read_contract", "raise_signal"],
     Role.S4: ["read_contract", "raise_signal"],
     Role.S5: ["read_contract", "raise_signal", "request_approval"],
