@@ -67,21 +67,6 @@ class IntakeQuestions(Model):
     questions: list[IntakeQuestion] = Field(max_length=5)
 
 
-# ---------------------------------------------------------------- feasibility of a user structure (decision 11)
-class QuickFix(Model):
-    label: str = Field(description="The button text, e.g. 'Raise the budget to $6'")
-    action: str = Field(description="raise_budget | use_units | let_sutra_decide")
-    cost_usd: float = Field(default=0.0, description="raise_budget: the new total budget in USD")
-    turns: int = Field(default=0, description="raise_budget: the new total turns")
-    units: int = Field(default=0, description="use_units: the number of top-level units")
-
-
-class FeasibilityWarning(Model):
-    code: str = Field(description="too_few_units | too_deep | budget_per_unit | budget_scaled")
-    message: str = Field(description="One short line a person reads")
-    fixes: list[QuickFix] = Field(default_factory=list)
-
-
 # ---------------------------------------------------------------- S4 analysis
 class ComplexityDriver(StrEnum):
     TECHNOLOGY = "technology"
@@ -101,9 +86,6 @@ class S4Analysis(Model):
     activities: list[Activity]
     drivers: list[ComplexityDriver]
     notes: str = ""
-    warnings: list[FeasibilityWarning] = Field(
-        default_factory=list, description="Set by Sutra's code at intake (never by S4): problems with a structure "
-        "the user stated, shown beside the structure at approval with quick fixes")
     affected_unit_ids: list[UnitId] = Field(
         default_factory=list, description="For change requests: units whose work the change touches"
     )
