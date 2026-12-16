@@ -143,6 +143,7 @@ class ProjectState:
         # intake
         self.intake_questions: IntakeQuestions | None = None
         self.intake_answers: list[str] | None = None
+        self.intake_notes: str = ""
         self.identity: IdentityStatement | None = None
         self.design: e.DesignProposed | None = None
         self.design_decision: e.DesignDecided | None = None
@@ -346,6 +347,7 @@ class ProjectState:
 
     def _on_intake_answered(self, ev: e.IntakeAnswered) -> None:
         self.intake_answers = ev.answers
+        self.intake_notes = ev.notes
 
     def _on_identity_proposed(self, ev: e.IdentityProposed) -> None:
         self.identity = ev.identity

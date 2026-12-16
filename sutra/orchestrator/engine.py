@@ -29,11 +29,13 @@ from pathlib import Path
 from typing import Any
 
 from sutra.core import events as e
-from sutra.core.documents import FollowUpClassification, FollowUpKind, Policy, PolicyLayerKind, Verdict
+from sutra.core.documents import (
+    FollowUpClassification, FollowUpKind, Policy, PolicyLayerKind, StructureEdit, Verdict,
+)
 from sutra.core.domain import BudgetBundle, ProjectStatus, UnitKind, UnitState
 from sutra.core.protocols import AgentRunner, RoleDriver, WorkspaceManager
 from sutra.core.settings import BUDGET_PRESETS, Settings
-from sutra.orchestrator import guards, ledger, signals, splits
+from sutra.orchestrator import design, guards, ledger, signals, splits
 from sutra.orchestrator.clock import Clock, SystemClock
 from sutra.orchestrator.context import unit_view
 from sutra.orchestrator.metered import EngineUnitRunner
@@ -596,19 +598,27 @@ class ProjectOrchestrator:
                         detail = f"{len(kids)} units: " + ", ".join(c.title for c in kids)
                     else:
                         detail = "The root unit does the work itself"
+                    if ev.warnings:
+                        detail += f" ({len(ev.warnings)} warning{'s' if len(ev.warnings) > 1 else ''})"
                     out.append(e.ApprovalRequested(
                         ts=now, project_id=self.project_id, unit_id=uid, approval_id=f"ap-design-{ev.seq}",
                         kind=e.ApprovalKind.DESIGN, title="Approve identity and first structure",
                         detail=detail, options=["approve", "edit", "cancel"]))
-            case e.DesignDecided(approved=True) if s.project.status == ProjectStatus.INTAKE:
+            case e.DesignDecided(approved=True, structure=edit) if s.project.status == ProjectStatus.INTAKE:
                 out += await self._snapshot("intake approved")
                 out.append(self._status(ProjectStatus.RUNNING))
-                if s.design is not None:
-                    root = s.project.root_unit_id
-                    contract = s.design.contract.model_copy(update={"unit_id": root})
-                    out.append(e.ContractSigned(ts=now, project_id=self.project_id, unit_id=root, contract=contract))
-                    if s.design.structure is not None:  # None: the root stays a leaf unit and does the work
+                if s.design is not None and (edit is None or not edit.split):
+                    # As designed, or "do it itself". A split edit waits for root S3's StructureWritten.
+                    out.append(self._root_contract(s.design.contract))
+                    if edit is None and s.design.structure is not None:  # None: the root stays a leaf unit
                         out += self._guarded(splits.split_events(s, s.design.structure, now))
+            case e.StructureWritten(structure=proposal, contract=contract) if (
+                    s.project.status == ProjectStatus.RUNNING and s.design is not None
+                    and s.project.root_unit_id not in s.contracts
+                    and not any(u.parent_id == s.project.root_unit_id for u in s.units.values())):
+                root = s.project.root_unit_id
+                out.append(self._root_contract(contract or s.design.contract))
+                out += self._guarded(splits.split_events(s, proposal.model_copy(update={"unit_id": root}), now))
             case e.SplitDecided(unit_id=uid, verdict=verdict) if uid in s.units:
                 proposal = None
                 if verdict.verdict == Verdict.APPROVE:
@@ -661,6 +671,15 @@ class ProjectOrchestrator:
             case e.ProjectResumed() | e.RateLimitResumed():
                 await self.notify()
         return out, veto
+
+    def _root_contract(self, contract) -> e.ContractSigned:
+        """The root contract, with the root's budget as it stands (a quick fix may have raised it)."""
+        s, root = self.state, self.state.project.root_unit_id
+        update = {"unit_id": root}
+        if root in s.budgets:
+            update["budget"] = s.budgets[root].allocated
+        return e.ContractSigned(ts=self.now(), project_id=self.project_id, unit_id=root,
+                                contract=contract.model_copy(update=update))
 
     def _guarded(self, events: list[e.EventBase]) -> list[e.EventBase]:
         """Engine-built organisation changes pass the same guards as drivers' (limits become signals)."""
@@ -784,25 +803,53 @@ class ProjectOrchestrator:
         task.add_done_callback(self._side_tasks.discard)
 
     # ------------------------------------------------------------ requests from the user (API)
-    async def answer_intake(self, answers: list[str]) -> None:
+    async def answer_intake(self, answers: list[str], notes: str = "") -> None:
         if self.state.project.status != ProjectStatus.INTAKE:
             raise EngineError("intake is over")
         await self.append(e.IntakeAnswered(ts=self.now(), project_id=self.project_id,
-                                           unit_id=self.state.project.root_unit_id, answers=answers))
+                                           unit_id=self.state.project.root_unit_id,
+                                           answers=design.fill_defaults(self.state.intake_questions, answers),
+                                           notes=notes.strip()))
 
-    async def decide_design(self, approved: bool, edit_notes: str = "") -> None:
+    async def decide_design(self, approved: bool, edit_notes: str = "", *, structure: StructureEdit | None = None,
+                            budget: BudgetBundle | None = None, sutra_decides: bool = False) -> None:
+        """The user's decision on the design (docs/intake-redesign.md). Approving may carry an edited structure
+        (root S3 writes its contracts, then work starts) or a new project total (a quick fix)."""
         s = self.state
         if s.project.status != ProjectStatus.INTAKE or s.design is None:
             raise EngineError("there is no design waiting for a decision")
+        if sutra_decides and not edit_notes.strip():
+            edit_notes = design.SUTRA_DECIDES_NOTE
+        if sutra_decides:
+            approved = False
         now, out = self.now(), []
+        top_up = None
+        if approved:
+            if structure is not None and (problems := design.structure_problems(structure)):
+                raise EngineError("; ".join(problems))
+            root = s.project.root_unit_id
+            if budget is not None:
+                top_up = budget - s.budgets[root].allocated
+                if top_up == BudgetBundle.zero():
+                    top_up, budget = None, None
+            if structure is not None and design.same_structure(structure, s.design):
+                structure = None
+            if structure is None and top_up is not None and s.design.structure is not None:
+                structure = design.structure_edit_of(s.design)  # children's budgets change: S3 rewrites them
+        else:
+            structure, budget = None, None
         pending = [a for a in s.approvals.values() if a.pending and a.request.kind == e.ApprovalKind.DESIGN]
         for a in pending:
             out.append(e.ApprovalResolved(ts=now, project_id=self.project_id, unit_id=a.request.unit_id,
                                           approval_id=a.id, approved=approved,
                                           choice="approve" if approved else ("edit" if edit_notes else "cancel"),
                                           note=edit_notes))
+        if top_up is not None:
+            out.append(e.BudgetToppedUp(ts=now, project_id=self.project_id, unit_id=s.project.root_unit_id,
+                                        amount=top_up, reason="raised at the design approval"))
         out.append(e.DesignDecided(ts=now, project_id=self.project_id, unit_id=s.project.root_unit_id,
-                                   approved=approved, edit_notes=edit_notes))
+                                   approved=approved, edit_notes=edit_notes, structure=structure, budget=budget,
+                                   sutra_decides=sutra_decides))
         if not approved and not edit_notes:  # "Cancel" at intake
             out.append(e.ProjectCancelled(ts=now, project_id=self.project_id))
             out.append(self._status(ProjectStatus.FAILED, reason="Cancelled at intake"))

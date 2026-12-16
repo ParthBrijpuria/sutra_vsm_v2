@@ -511,6 +511,32 @@ startup check for the Claude CLI.
     connection.
   - `sutra --fake`: the demo runner emits three made-up steps per call (a "Demo: working on …" line, a tool, its
     result), so live step lines can be built without the real CLI.
+- **Intake redesign (docs/intake-redesign.md), for UI.** Shapes are in `sutra/core/api.py` and `documents.py`:
+  - `POST /intake/answers` takes `{answers: [str], notes: str}`. `""` or a missing answer means "use the default".
+    The engine records the question's `default` (or "(no preference; use your judgement)"), so `intake_answered`
+    always holds text. `notes` is "Anything else?" (`intake_answered.notes`).
+  - `GET /api/projects/{id}/design` returns `DesignView`, or 404 before a design exists:
+    - `approval_id` (the pending design approval, or null);
+    - `design` (the `design_proposed` event, with `warnings`);
+    - `structure`, the proposal in the editable shape `{split, units: [{title, goal}]}` (the editor's start);
+    - `budget`, the project's current total;
+    - `warnings: [{warning: {code, text, fixes}, actions: [{fix: {kind, label, budget?, units?}, request}]}]`.
+
+    `request` is a ready `DesignDecisionRequest`; POST it to `/design` as it is to apply the fix:
+    - `raise_budget` approves with the new total;
+    - `use_units` is a redesign with the note "Divide the work into N units.";
+    - `sutra_decides` is a redesign with `sutra_decides: true`, where S3 is not bound by the user's structure.
+  - `POST /design` takes `{approved, edit_notes?, structure?, budget?, sutra_decides?}`:
+    - With `approved` and a `structure`:
+      - `split: false` means the root does the work itself; work starts at once.
+      - An unchanged structure applies as designed.
+      - A changed split sets `design_decided.structure`. Status turns Running. Root S3 writes the contracts and
+        appends `structure_written {structure: SplitProposal, contract?}`, then the engine signs the root contract
+        and creates the units. Show "writing contracts" in between; there is no second approval.
+      - A split with fewer than 2 units, or with blank or repeated titles, returns 409.
+    - `budget` is the new project total. The engine appends `budget_topped_up` (reason "raised at the design
+      approval") before `design_decided`, and on a split design root S3 rewrites the contracts for the new budget.
+  - The design approval's `detail` ends with "(N warnings)" when there are any.
 
 ## In progress
 - Nothing. Phase 2 Engine items done (real runs of scenarios 6 and 8 are for the orchestrator).

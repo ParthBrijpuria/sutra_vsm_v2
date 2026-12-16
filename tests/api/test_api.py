@@ -445,3 +445,33 @@ def test_held_unit_note_and_stop_routes(env):
         hold()
         assert client.post(f"{url}/stop").json()["ok"] is True
         assert (orch.state.history[-1].by, orch.state.held) == ("stop", {})
+
+
+def test_design_view_and_edited_structure_routes(env):
+    tmp_path, home = env
+    app, services, ws, _ = make_app(tmp_path, home)
+    with TestClient(app) as client:
+        pid = create(client, tmp_path)["id"]
+        assert client.get(f"/api/projects/{pid}/design").status_code == 404
+        assert client.post(f"/api/projects/{pid}/intake/answers",
+                           json={"answers": [], "notes": "three parts"}).status_code == 200
+        assert services.engine.projects[pid].state.intake_notes == "three parts"
+        budget = services.engine.projects[pid].state.budgets["u-root"].allocated
+        contract = d.Contract(id="k-root", unit_id="u-root", goal="g", acceptance=[], budget=budget)
+        warning = d.DesignWarning(code="too_few_units", text="One unit can't split", fixes=[
+            d.QuickFix(kind=d.QuickFixKind.SUTRA_DECIDES, label="Let Sutra decide")])
+        inject(client, services, pid, e.DesignProposed(**base(client, services, pid), unit_id="u-root",
+                                                       analysis=d.S4Analysis(activities=[], drivers=[]),
+                                                       contract=contract, structure=None, warnings=[warning]))
+        view = client.get(f"/api/projects/{pid}/design").json()
+        assert view["approval_id"] and view["structure"] == {"split": False, "units": []}
+        assert view["warnings"][0]["actions"][0]["request"]["sutra_decides"] is True
+        r = client.post(f"/api/projects/{pid}/design",
+                        json={"approved": True, "structure": {"split": True, "units": [{"title": "Only"}]}})
+        assert r.status_code == 409 and "at least two" in r.json()["detail"]
+        r = client.post(f"/api/projects/{pid}/design", json={"approved": True, "structure": {
+            "split": True, "units": [{"title": "A", "goal": "a"}, {"title": "B", "goal": "b"}]}})
+        assert r.status_code == 200
+        client.portal.call(services.engine.projects[pid].idle)
+        s = services.engine.projects[pid].state
+        assert s.project.status.value == "running" and s.design_decision.structure.units[1].title == "B"

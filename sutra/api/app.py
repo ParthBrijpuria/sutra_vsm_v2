@@ -46,6 +46,7 @@ from sutra.core.settings import Settings
 from sutra.api.health import check_claude_cli
 from sutra.api.home import ProjectEntry, ProjectRegistry, save_settings
 from sutra.orchestrator import Engine, EngineError, ProjectOrchestrator
+from sutra.orchestrator.design import design_view
 from sutra.orchestrator.sessions import session_id
 from sutra.runner.claude import claude_projects_dir, cwd_slug
 from sutra.runner.steps import StepRecorder
@@ -206,13 +207,21 @@ def create_app(services: Services) -> FastAPI:
     # ------------------------------------------------------------ intake and follow-ups
     @app.post("/api/projects/{pid}/intake/answers")
     async def intake_answers(pid: str, req: IntakeAnswersRequest):
-        await project(pid).answer_intake(req.answers)
+        await project(pid).answer_intake(req.answers, req.notes)
         return {"ok": True}
 
     @app.post("/api/projects/{pid}/design")
     async def design(pid: str, req: DesignDecisionRequest):
-        await project(pid).decide_design(req.approved, req.edit_notes)
+        await project(pid).decide_design(req.approved, req.edit_notes, structure=req.structure, budget=req.budget,
+                                         sutra_decides=req.sutra_decides)
         return {"ok": True}
+
+    @app.get("/api/projects/{pid}/design")
+    async def get_design(pid: str):
+        view = design_view(project(pid).state)
+        if view is None:
+            raise HTTPException(404, "no design has been proposed yet")
+        return view.model_dump(mode="json")
 
     @app.post("/api/projects/{pid}/follow-ups")
     async def follow_up(pid: str, req: FollowUpRequest):

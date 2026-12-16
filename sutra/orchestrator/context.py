@@ -34,6 +34,7 @@ def unit_view(state: ProjectState, unit_id: str, settings: Settings) -> UnitView
         policy_chain=state.policy_chain(unit_id),
         identity=state.identity,
         intake_answers=list(state.intake_answers or []),
+        intake_notes=state.intake_notes,
         analysis=state.analyses.get(unit_id),
         budget=budget,
         budget_total=budget.allocated,

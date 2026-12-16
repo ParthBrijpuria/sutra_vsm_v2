@@ -7,6 +7,7 @@ REST (all JSON, prefix /api):
   GET    /api/projects/{id}/events?after=N   -> list[Event]
   POST   /api/projects/{id}/intake/answers   IntakeAnswersRequest
   POST   /api/projects/{id}/design           DesignDecisionRequest
+  GET    /api/projects/{id}/design           -> DesignView (the design waiting for approval, its warnings and quick fixes)
   POST   /api/projects/{id}/follow-ups       FollowUpRequest -> {"follow_up_id": str}
   POST   /api/projects/{id}/follow-ups/{fid}/reclassify  ReclassifyRequest
   PATCH  /api/projects/{id}/change-requests/{cid}        EditChangeRequest (queued only)
@@ -42,9 +43,9 @@ from typing import Literal
 
 from pydantic import Field
 
-from sutra.core.documents import FollowUpKind, Policy
+from sutra.core.documents import DesignWarning, FollowUpKind, Policy, QuickFix, StructureEdit
 from sutra.core.domain import BudgetBundle, Model, ProjectStatus, Role
-from sutra.core.events import ApprovalScope, Event
+from sutra.core.events import ApprovalScope, DesignProposed, Event
 
 
 class ProjectSummary(Model):
@@ -67,12 +68,40 @@ class NewProjectRequest(Model):
 
 
 class IntakeAnswersRequest(Model):
-    answers: list[str]
+    answers: list[str] = Field(default_factory=list,
+                               description='One per question; "" (or a missing one) means use its default')
+    notes: str = Field(default="", description="'Anything else?': free notes for the design")
 
 
 class DesignDecisionRequest(Model):
     approved: bool
     edit_notes: str = ""
+    structure: StructureEdit | None = Field(
+        default=None, description="Approve with the user's edited structure: root S3 writes its contracts, then work "
+        "starts (no second approval). split=False: the root does the work itself.")
+    budget: BudgetBundle | None = Field(default=None, description="Approve with this new project total (a quick fix)")
+    sutra_decides: bool = Field(default=False, description="With approved=false: redesign, not bound by the user's "
+                                "structure (the 'let Sutra decide' quick fix)")
+
+
+class QuickFixAction(Model):
+    fix: QuickFix
+    request: DesignDecisionRequest = Field(description="POST this to /design to apply the fix")
+
+
+class WarningView(Model):
+    warning: DesignWarning
+    actions: list[QuickFixAction] = Field(default_factory=list)
+
+
+class DesignView(Model):
+    """The design waiting for the user's decision, with its warnings and their quick fixes as ready requests."""
+
+    approval_id: str | None = Field(default=None, description="The pending design approval, if any")
+    design: DesignProposed
+    structure: StructureEdit = Field(description="The proposed structure in the editable shape (the editor's start)")
+    budget: BudgetBundle = Field(description="The project's current total")
+    warnings: list[WarningView] = Field(default_factory=list)
 
 
 class FollowUpRequest(Model):
