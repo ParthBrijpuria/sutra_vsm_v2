@@ -107,7 +107,6 @@ def test_scenario_8_crash_restart_replay_resume(live):
     interrupted = [c.call_id for c in p.state.calls_in_flight.values() if c.role == Role.LEAF]
     assert interrupted
     seq_at_kill = p.events[-1].seq
-    finished_before = {c.unit_id for c in leaf_calls(p)} - {c.unit_id for c in p.state.calls_in_flight.values()}
 
     srv.kill()  # crash
     srv.start()  # same home: the registry reopens the project and replays its log
@@ -123,12 +122,8 @@ def test_scenario_8_crash_restart_replay_resume(live):
         assert closed[cid].error == "interrupted: Sutra restarted" and not closed[cid].ok
     assert all(u.state == UnitState.FINAL for u in s.units.values())
     assert not s.calls_in_flight
-    # work that finished before the crash wasn't run again
-    for uid in finished_before:
-        starts = [c for c in leaf_calls(p, uid) if c.seq <= seq_at_kill]
-        assert len(leaf_calls(p, uid)) == len(starts) or s.units[uid].state == UnitState.FINAL
     if not live.real:
-        assert len(leaf_calls(p, POEM)) == 1  # the poem's turn ran once
+        assert len(leaf_calls(p, POEM)) == 1  # work finished before the crash wasn't run again
         facts = leaf_calls(p, FACTS)
         assert len(facts) == 2 and facts[0].session_id == facts[1].session_id  # resumed the same session
         assert facts[1].seq > seq_at_kill
