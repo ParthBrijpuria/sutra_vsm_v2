@@ -172,6 +172,25 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+MODELS_ENV = "SUTRA_E2E_MODELS"
+CHEAP_MODELS = "s5=sonnet,s4=sonnet,s3=haiku,s3*=haiku,leaf=haiku,s2=haiku"
+
+
+def apply_model_override(home: Path) -> None:
+    """`SUTRA_E2E_MODELS=cheap` or `role=model,...` writes those models into the scenario's settings.json."""
+    raw = os.environ.get(MODELS_ENV, "").strip()
+    if not raw:
+        return
+    from sutra.api.home import load_settings, save_settings
+    from sutra.core.domain import Role
+
+    settings = load_settings(home)
+    for pair in (CHEAP_MODELS if raw == "cheap" else raw).split(","):
+        role, _, model = pair.partition("=")
+        settings.models[Role(role.strip())] = model.strip()
+    save_settings(settings, home)
+
+
 class SutraServer:
     """`python -m sutra.cli` in a subprocess with its own SUTRA_HOME. `kill()` is a crash."""
 
@@ -321,6 +340,7 @@ class Scenario:
         self.home = root / "home"
         self.home.mkdir(parents=True, exist_ok=True)
         self.cap = cost_cap()
+        apply_model_override(self.home)
         self.servers: list[SutraServer] = []
         self.projects: list[Project] = []
 
