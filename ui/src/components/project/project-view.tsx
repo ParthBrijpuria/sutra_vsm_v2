@@ -82,7 +82,7 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
             {intake ? (
               <motion.div
                 key="intake"
-                className="min-h-0 flex-1"
+                className="min-h-0 flex-1 pb-28"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0, scale: 0.98 }}
