@@ -116,9 +116,10 @@ ROLE_TOOLS: dict[Role, list[str]] = {
     Role.S5: ["read_contract", "raise_signal", "request_approval"],
 }
 
-# Built-in Claude Code tools per role (Q16). Leaf: everything, sandboxed to its workspace.
+# Built-in Claude Code tools per role (Q16). Leaf: the full working set, sandboxed to its workspace.
 ROLE_BUILTIN_TOOLS: dict[Role, list[str] | str] = {
-    Role.LEAF: "default",
+    # Explicit list, not the CLI default set: ~47k -> ~10k tokens per fresh session (docs/cli-facts.md).
+    Role.LEAF: ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "PowerShell", "WebFetch", "WebSearch"],
     Role.S2: [],
     Role.S3: ["Read", "Glob", "Grep", "Write", "Edit"],  # Write/Edit for integrating children's work
     Role.S3_STAR: ["Read", "Glob", "Grep", "Bash", "PowerShell", "WebFetch"],  # runs checks
