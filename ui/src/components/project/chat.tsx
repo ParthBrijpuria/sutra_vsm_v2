@@ -7,6 +7,7 @@ import { navigate } from '@/hooks/use-route'
 import { BUDGET_PRESETS, PRESET_LABEL, type PresetName } from '@/lib/presets'
 import { bundle, clock } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { MoreText } from '@/components/ui/disclosure'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import {
@@ -107,7 +108,11 @@ function FollowUpItem({ f, state, projectId }: { f: FollowUpModel; state: SutraS
           )}
         </div>
       )}
-      {f.answer && <Bubble from="sutra">{f.answer.text}</Bubble>}
+      {f.answer && (
+        <Bubble from="sutra">
+          <MoreText text={f.answer.text} lines={2} />
+        </Bubble>
+      )}
       {cr && <ChangeRequestCard cr={cr} state={state} projectId={projectId} />}
     </div>
   )
