@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import uuid
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -73,6 +74,42 @@ class Services:
 
 class RollbackRequest(BaseModel):
     to_commit: str
+
+
+_LOCAL_URL = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{1,5})?[^\s\"'<>)\]]*",
+                        re.IGNORECASE)
+_PORT = re.compile(r"(?:--port|-p|\bPORT=|\bport\b|\bhttp\.server)\s*[=:]?\s*(\d{2,5})\b", re.IGNORECASE)
+
+
+def serve_url(item: Any) -> str | None:
+    """The localhost URL a served deliverable says it listens on (Q52).
+
+    The manifest has no URL field, so look where agents state it: a localhost URL in the entry point,
+    the description or the serve command, else a port in the serve command or the description.
+    """
+    for text in (item.entry_point, item.description, item.serve_command):
+        if m := _LOCAL_URL.search(text or ""):
+            return m.group(0).rstrip(".,;:").replace("0.0.0.0", "localhost")
+    for text in (item.serve_command, item.description):
+        if m := _PORT.search(text or ""):
+            return f"http://localhost:{m.group(1)}/"
+    return None
+
+
+def run_kind(item: Any) -> str:
+    """Run means "start it", whichever command applies: the run command, else the serve command."""
+    if item.run_command:
+        return "run"
+    if item.serve_command:
+        return "serve"
+    raise HTTPException(409, f"{item.name!r} has no run or serve command")
+
+
+def multi_line(item: Any, kind: str) -> str | None:
+    """A command that spans lines: cmd.exe would run only its first line, so refuse it (one step per line
+    belongs in setup_steps)."""
+    main = item.serve_command if kind == "serve" else item.run_command
+    return next((c for c in [*item.setup_steps, main] if "\n" in c.strip() or "\r" in c.strip()), None)
 
 
 def summary(orch: ProjectOrchestrator) -> ProjectSummary:
@@ -244,13 +281,17 @@ def create_app(services: Services) -> FastAPI:
         item = deliverable(orch, index)
         if services.deliverable_runner is None:
             raise HTTPException(501, "running deliverables is not available")
+        kind = run_kind(item)
+        if bad := multi_line(item, kind):
+            raise HTTPException(409, f"{item.name!r} has a command that spans several lines, which can't run "
+                                     f"reliably (put each step in setup_steps): {bad.strip()[:200]!r}")
         try:  # only this route, behind the user's click, runs a deliverable (Q65)
             handle = await services.deliverable_runner.start(orch.state.project.workspace, item, user_initiated=True,
-                                                             project_id=pid, index=index)
+                                                             project_id=pid, index=index, kind=kind)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         services.runs[handle.run_id] = handle  # the id its output chunks carry
-        return {"run_id": handle.run_id}
+        return {"run_id": handle.run_id, "kind": kind, "url": serve_url(item) if kind == "serve" else None}
 
     def run_of(pid: str, run_id: str):
         handle = services.runs.get(run_id)

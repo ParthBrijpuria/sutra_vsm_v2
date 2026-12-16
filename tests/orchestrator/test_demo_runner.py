@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from sutra.core.documents import FollowUpKind, Policy, PolicyLayerKind
 from sutra.core.domain import BudgetBundle, ProjectStatus, UnitState
 from sutra.core.settings import Settings
-from sutra.orchestrator.demo import DemoRunner, minimal_from_schema
+from sutra.orchestrator.demo import DemoRunner, minimal_from_schema, ticker_command
 from sutra.vsm.drivers import default_drivers
 
 from .conftest import BUDGET
@@ -42,6 +44,8 @@ async def test_any_goal_runs_to_ready(make_engine, tmp_path, goal):
     assert len(s.units) == 3 and s.manifest is not None and s.run_report_path
     assert s.interfaces["i-notes"].spec.provider == "u-groundwork"
     assert goal in (tmp_path / "ws" / "output" / "result.md").read_text(encoding="utf-8")
+    ticker = next(i for i in s.manifest.items if i.run_command)  # so sutra --fake exercises Run/Stop/log
+    assert ticker.run_command == ticker_command() and (tmp_path / "ws" / ticker.entry_point).is_file()
 
     qid = await orch.follow_up("What did you make?")
     await orch.idle()
@@ -60,3 +64,23 @@ def test_minimal_instance_follows_the_schema():
                              "xs": {"type": "array", "minItems": 1, "items": {"type": "string"}},
                              "o": {"anyOf": [{"type": "null"}, {"type": "boolean"}]}, "skip": {"type": "string"}}}
     assert minimal_from_schema(schema) == {"k": "a", "n": 2, "xs": ["demo"], "o": False}
+
+
+async def test_the_demo_ticker_runs_through_the_shell_and_can_be_stopped(tmp_path):
+    from sutra.core.documents import DeliverableItem, DeliverableType
+    from sutra.workspace.deliverables import DeliverableRunner
+
+    chunks: list[str] = []
+    runner = DeliverableRunner(on_output=lambda out: chunks.append(out.text))
+    item = DeliverableItem(name="Ticker", type=DeliverableType.SCRIPT, entry_point="t.py",
+                           run_command=ticker_command())
+    assert "\n" not in item.run_command
+    handle = await runner.start(tmp_path, item, user_initiated=True)
+    for _ in range(200):
+        if any(c.startswith("tick 2") for c in chunks):
+            break
+        await asyncio.sleep(0.05)
+    assert [c for c in chunks if c.startswith("tick")][:3] == ["tick 0\n", "tick 1\n", "tick 2\n"]
+    assert not handle.done  # still ticking: a run the user can stop
+    await runner.stop(handle.run_id)
+    assert "[stopped]" in DeliverableRunner.read_log(tmp_path, handle.run_id)

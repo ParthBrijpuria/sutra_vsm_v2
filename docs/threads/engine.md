@@ -247,6 +247,23 @@ startup check for the Claude CLI.
     empty budget, because its leftover went back. It then needs a low-budget grant (now enough), or the project
     fails. S3's route-change prompt or check may want to require `extra_budget` for such children.
 
+- **Deliverable Run, from UI's findings (ui.md, 3c96f29):**
+  - **The demo deliverable has a Run.** The DemoRunner's manifest now lists a second item, "Ticker" (script,
+    `output/ticker.py`). Its `run_command` is one line, `"<sys.executable>" -c "...print('tick', i)...sleep(0.25)
+    for 40"`: it prints every 0.25 s for 10 s and exits 0, using the full interpreter path, so it works through
+    cmd.exe with no Python on PATH. Tested with the real `DeliverableRunner` (ticks stream, the run can be stopped).
+  - **Run means "start it".** The run route uses the `run_command`, else the `serve_command` (`kind="serve"`);
+    neither gives 409 "has no run or serve command". It now returns `{"run_id", "kind", "url"}`. `url` is set for
+    served items: the manifest has no URL field, so it is the first localhost URL in the entry point, description
+    or serve command, else a port in the serve command or description (`--port N`, `-p N`, `PORT=N`, `port N`,
+    `http.server N`), else null. Tests with the fake and the real runner.
+  - **Multi-line commands (Windows):** the run route refuses with 409 any run, serve or setup command that spans
+    lines ("put each step in setup_steps"), and starts nothing. I chose refusing over a temp `.cmd` file: a `.cmd`
+    file runs every line even after one fails, changes quoting and `%` handling, and needs cleanup, while
+    `setup_steps` already gives one step per line with stop-on-failure. The route check is a safety net: the
+    agent should hear about it at manifest validation (VSM's `read_manifest` / `check_manifest`), so the
+    rework loop fixes it before Final. Asked VSM through the orchestrator.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =

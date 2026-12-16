@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,14 @@ from sutra.mcp.handlers import SutraToolHandlers, ToolContext
 
 INTERFACE_ID = "i-notes"
 CHILD_SHARE = 0.3  # of the root's allocation, per child (two children fit in the 85% outside the reserve)
+
+
+TICKER = "output/ticker.py"
+TICKER_CODE = "import time; [(print('tick', i, flush=True), time.sleep(0.25)) for i in range(40)]"
+
+
+def ticker_command() -> str:
+    return f'"{sys.executable}" -c "{TICKER_CODE}"'
 
 
 class DemoRunner:
@@ -177,11 +186,17 @@ class DemoRunner:
 
     @staticmethod
     def _manifest(ws: Path, entry_point: str) -> list[str]:
+        """A document plus a script whose Run prints a tick every 0.25 s for 10 s and exits 0, so
+        `sutra --fake` exercises Run, Stop and the saved log. One line, and the interpreter by its full
+        path, so it runs through cmd.exe with no Python on PATH."""
+        write(ws / TICKER, TICKER_CODE + "\n")
         write(ws / "output" / "deliverable.json", json.dumps({
-            "summary": "Demo deliverable", "items": [{
-                "name": "Result", "type": "document", "entry_point": entry_point,
-                "description": "Made by sutra --fake: placeholder content"}]}, indent=2))
-        return ["output/deliverable.json"]
+            "summary": "Demo deliverable", "items": [
+                {"name": "Result", "type": "document", "entry_point": entry_point,
+                 "description": "Made by sutra --fake: placeholder content"},
+                {"name": "Ticker", "type": "script", "entry_point": TICKER, "run_command": ticker_command(),
+                 "description": "Prints a tick every 0.25 s for 10 s (sutra --fake)"}]}, indent=2))
+        return [TICKER, "output/deliverable.json"]
 
 
 class Facts:

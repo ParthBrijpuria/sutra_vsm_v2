@@ -67,9 +67,11 @@ class Hosting:
 class DeliverableRunner:
     def __init__(self) -> None:
         self.started: list = []
+        self.kinds: list = []
 
-    async def start(self, workspace, item, *, user_initiated, project_id="", index=0):
+    async def start(self, workspace, item, *, user_initiated, project_id="", index=0, kind="run"):
         self.started.append((item.name, user_initiated))
+        self.kinds.append(kind)
         return SimpleNamespace(run_id=f"run-{len(self.started)}", project_id=project_id)
 
 
@@ -284,6 +286,7 @@ def test_deliverables_report_and_transcript(env):
         run = client.post(f"/api/projects/{pid}/deliverables/1/run").json()
         assert run["run_id"].startswith("run-")
         assert services.deliverable_runner.started == [("Script", True)]
+        assert run == {"run_id": run["run_id"], "kind": "run", "url": None}
         assert client.post(f"/api/projects/{pid}/deliverables/9/run").status_code == 404
 
         assert client.get(f"/api/projects/{pid}/report").status_code == 404
@@ -350,6 +353,55 @@ def test_deliverable_run_streams_output_stops_and_keeps_a_log(env):
         assert "[stopped]" in client.get(f"/api/projects/{pid}/deliverables/runs/{slow}/log").json()["text"]
         assert client.post(f"/api/projects/{pid}/deliverables/runs/run-nope/stop").status_code == 404
         assert client.get(f"/api/projects/{pid}/deliverables/runs/run-nope/log").status_code == 404
+
+
+def test_run_starts_a_serve_only_item_and_refuses_multi_line_commands(env):
+    tmp_path, home = env
+    app, services, _, _ = make_app(tmp_path, home)
+    with TestClient(app) as client:
+        pid = create(client, tmp_path)["id"]
+        web = dict(type=d.DeliverableType.WEB_APP, entry_point="output/app")
+        manifest = d.DeliverableManifest(summary="s", items=[
+            d.DeliverableItem(name="Site", serve_command="python units/root/backend/server.py",
+                              description="Open http://localhost:8000 after starting it", **web),
+            d.DeliverableItem(name="Dev", serve_command="npx vite --port 5173", **web),
+            d.DeliverableItem(name="Quiet", serve_command="node server.js", **web),
+            d.DeliverableItem(name="Doc", type=d.DeliverableType.DOCUMENT, entry_point="output/r.md"),
+            d.DeliverableItem(name="Two lines", type=d.DeliverableType.SCRIPT, entry_point="output/s.py",
+                              run_command="echo one\necho two"),
+            d.DeliverableItem(name="Bad setup", type=d.DeliverableType.SCRIPT, entry_point="output/s.py",
+                              setup_steps=["pip install a\r\npip install b"], run_command="python output/s.py")])
+        inject(client, services, pid, e.DeliverableManifestWritten(**base(client, services, pid), unit_id="u-root",
+                                                                   manifest=manifest))
+        runs = [client.post(f"/api/projects/{pid}/deliverables/{i}/run") for i in range(6)]
+        assert [r.json()["url"] for r in runs[:3]] == ["http://localhost:8000", "http://localhost:5173/", None]
+        assert all(r.json()["kind"] == "serve" for r in runs[:3])
+        assert services.deliverable_runner.kinds == ["serve"] * 3
+        assert runs[3].status_code == 409 and "no run or serve command" in runs[3].json()["detail"]
+        assert all(r.status_code == 409 and "several lines" in r.json()["detail"] for r in runs[4:])
+        assert len(services.deliverable_runner.started) == 3  # nothing multi-line was started
+
+
+def test_serve_only_item_really_serves_with_the_real_runner(env):
+    from sutra.workspace.deliverables import DeliverableRunner as RealRunner
+
+    tmp_path, home = env
+    runner = RealRunner()
+    app, services, _, _ = make_app(tmp_path, home, deliverable_runner=runner)
+    py = f'"{sys.executable}"'
+    with TestClient(app) as client:
+        pid = create(client, tmp_path)["id"]
+        manifest = d.DeliverableManifest(summary="s", items=[d.DeliverableItem(
+            name="App", type=d.DeliverableType.WEB_APP, entry_point="output/app",
+            serve_command=f"{py} -c \"import time; print('serving on port 8123', flush=True); time.sleep(60)\"")])
+        inject(client, services, pid, e.DeliverableManifestWritten(**base(client, services, pid), unit_id="u-root",
+                                                                   manifest=manifest))
+        r = client.post(f"/api/projects/{pid}/deliverables/0/run")
+        assert r.status_code == 200 and r.json()["kind"] == "serve" and r.json()["url"] == "http://localhost:8123/"
+        run_id = r.json()["run_id"]
+        assert client.post(f"/api/projects/{pid}/deliverables/runs/{run_id}/stop").json() == {"ok": True}
+        log_text = client.get(f"/api/projects/{pid}/deliverables/runs/{run_id}/log").json()["text"]
+        assert "serving on port 8123" in log_text or "[stopped]" in log_text
 
 
 def test_retry_route_refuses_what_is_not_a_driver_failure(env):
