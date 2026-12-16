@@ -28,3 +28,82 @@ def test_cost_cap_cancels_the_project(tmp_path, monkeypatch):
         assert p.state.is_cancelled()
     finally:
         live.close()
+
+
+class LoopingApi:
+    """A stub server whose escalation comes back after every answer, like VSM's stuck loop in s3 run 1."""
+
+    def __init__(self, title: str = "Stuck: Frontend") -> None:
+        from datetime import datetime, timezone
+
+        from sutra.core import events as e
+        from sutra.core.documents import Policy, PolicyLayerKind
+        from sutra.core.domain import BudgetBundle
+
+        self.e, self.title, self.n = e, title, 0
+        self.ts = datetime(2026, 12, 16, tzinfo=timezone.utc)
+        self.events = [e.ProjectCreated(
+            ts=self.ts, project_id="p-loop", name="loop", goal="g", workspace="ws",
+            budget=BudgetBundle(cost_usd=1, turns=10, seconds=60),
+            goal_brief=Policy(kind=PolicyLayerKind.GOAL_BRIEF),
+            organisation_policy=Policy(kind=PolicyLayerKind.ORGANISATION))]
+        self.posts: list[tuple[str, object]] = []
+        self.ask()
+
+    def ask(self) -> None:
+        self.n += 1
+        self.events.append(self.e.ApprovalRequested(
+            ts=self.ts, project_id="p-loop", unit_id="u-frontend", approval_id=f"ap-{self.n}",
+            kind=self.e.ApprovalKind.ESCALATION, title=self.title, detail=f"ask {self.n}"))
+
+    def get(self, path: str):
+        after = int(path.rsplit("after=", 1)[1])
+        out = []
+        for i, ev in enumerate(self.events, start=1):
+            if i > after:
+                out.append(ev.model_copy(update={"seq": i}).model_dump(mode="json"))
+        return out
+
+    def post(self, path: str, body=None):
+        self.posts.append((path, body))
+        if path.startswith("/api/approvals/"):
+            self.events.append(self.e.ApprovalResolved(ts=self.ts, project_id="p-loop", unit_id="u-frontend",
+                                                       approval_id=path.rsplit("/", 1)[1], approved=True))
+            self.ask()
+
+
+def looping_project(approver: Approver, api: LoopingApi):
+    from types import SimpleNamespace
+
+    from .live import Project
+
+    return Project(SimpleNamespace(api=api), "p-loop", approver, cap=1.0)
+
+
+def test_the_same_approval_over_and_over_fails_fast():
+    from .live import ApprovalLoop
+
+    api = LoopingApi()
+    p = looping_project(Approver(), api)
+    with pytest.raises(ApprovalLoop, match=r"6 escalation approvals 'Stuck: Frontend' for u-frontend"):
+        for _ in range(100):
+            p.tick()
+    answered = [x for x, _ in api.posts if x.startswith("/api/approvals/")]
+    assert len(answered) == 5  # the sixth identical ask is not answered ...
+    assert api.posts[-1] == ("/api/projects/p-loop/control", {"action": "cancel"})  # ... the project is cancelled
+
+
+def test_too_many_approvals_in_one_run_fail_fast():
+    from .live import ApprovalLoop
+
+    class Varied(LoopingApi):
+        def ask(self) -> None:
+            self.title = f"Question {self.n}"  # a different title each time: only the total cap applies
+            super().ask()
+
+    api = Varied()
+    p = looping_project(Approver(max_total=12), api)
+    with pytest.raises(ApprovalLoop, match="13 approvals in this run"):
+        for _ in range(100):
+            p.tick()
+    assert len([x for x, _ in api.posts if x.startswith("/api/approvals/")]) == 12

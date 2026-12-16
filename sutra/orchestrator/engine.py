@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Sequence
 from datetime import timedelta
 from pathlib import Path
@@ -47,6 +48,10 @@ log = logging.getLogger("sutra.orchestrator")
 
 ROOT_UNIT_ID = "u-root"
 ROOT_PATH = "units/root"
+# Runaway guard: this many events within RUNAWAY_SECONDS with no agent call in between means a driver loop
+# (e.g. an escalation answered and re-raised forever); the root gets a signal, which holds all work.
+RUNAWAY_EVENTS = 50
+RUNAWAY_SECONDS = 10.0
 # Events whose jobs run whatever the unit's state: follow-ups are answered at any time (Q62),
 # and the failure analysis must run after a stop.
 ANY_TIME_EVENTS = frozenset({"follow_up_received", "follow_up_classified", "project_status_changed"})
@@ -261,6 +266,7 @@ class ProjectOrchestrator:
         self._side_tasks: set[asyncio.Task] = set()
         self._workspace: WorkspaceManager | None = None
         self._paired_signals: set[str] = set()  # signals appended together with their approval
+        self._burst: deque[tuple[float, str, str | None]] = deque()  # events since the last agent call
         self._last_signal: dict[tuple[str | None, e.AlgedonicTrigger], str] = {}  # (unit, trigger) -> signal id
         self._top_ups: dict[str, BudgetBundle] = {}  # follow_up_id -> change-request budget (see Q-E5)
         self.errors: list[str] = []
@@ -331,7 +337,34 @@ class ProjectOrchestrator:
     async def append(self, *events: e.EventBase) -> list[e.EventBase]:
         if not events:
             return []
-        return await self.store.append_many(list(events))
+        return await self.store.append_many([*events, *self._runaway(events)])
+
+    def _runaway(self, events: Sequence[e.EventBase]) -> list[e.EventBase]:
+        """A root signal when more than RUNAWAY_EVENTS events were appended within RUNAWAY_SECONDS with no
+        agent call between them: a driver loop must not fill the log. Counts only what this process
+        appends (never replayed history)."""
+        now = self.engine.clock.monotonic()
+        for ev in events:
+            if isinstance(ev, e.AgentCallStarted):
+                self._burst.clear()
+            else:
+                self._burst.append((now, ev.type, ev.unit_id))
+        while self._burst and now - self._burst[0][0] > RUNAWAY_SECONDS:
+            self._burst.popleft()
+        if len(self._burst) <= RUNAWAY_EVENTS:
+            return []
+        n, burst = len(self._burst), list(self._burst)
+        self._burst.clear()
+        top = ", ".join(f"{t} x{c}" for t, c in Counter(t for _, t, _ in burst).most_common(4))
+        units = ", ".join(sorted({u for _, _, u in burst if u}))[:200] or "the project"
+        log.warning("project %s: %d events in %.0fs with no agent call (%s); holding all work", self.project_id, n,
+                    RUNAWAY_SECONDS, top)
+        root = self.state.project.root_unit_id or None
+        return self._signal_events([signals.SignalSpec(
+            root, e.AlgedonicTrigger.LIMIT_EXCEEDED,
+            f"{n} events in {RUNAWAY_SECONDS:.0f} s with no agent call, which looks like a loop ({top}; units: "
+            f"{units}). All work is on hold until you decide.", "Sutra held a runaway loop")],
+            seq_hint=self.state.last_seq, suffix=f"-runaway-{uuid.uuid4().hex[:6]}")
 
     async def notify(self) -> None:
         async with self._cond:

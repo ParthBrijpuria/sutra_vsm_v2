@@ -76,6 +76,10 @@ class ScenarioTimeout(AssertionError):
     pass
 
 
+class ApprovalLoop(AssertionError):
+    """The run keeps asking the human the same thing: fail fast instead of answering forever."""
+
+
 # ---------------------------------------------------------------- fake scripts
 def step(role: str, unit: str | None = None, purpose: str | None = None, *, structured: Any = None,
          tools: tuple = (), cost: float = 0.01, turns: int = 1, ok: bool = True, error_kind: str | None = None,
@@ -110,6 +114,8 @@ class Approver:
     - signals: `signals[trigger]` is the choice ("grant", "deny", "continue", "stop"); a trigger not
       listed uses `default_signal`; None leaves it pending
     - change requests: approve when `change_requests` is True
+    - loop guard: more than `max_same` approvals of the same kind and title for one unit, or more than
+      `max_total` in all, fail the run (`ApprovalLoop`, the project is cancelled) instead of answering forever
     """
 
     intake_answers: list[str] = field(default_factory=list)
@@ -118,7 +124,22 @@ class Approver:
     signals: dict[str, str | None] = field(default_factory=dict)
     default_signal: str | None = "continue"
     change_requests: bool | None = True
+    max_same: int = 5
+    max_total: int = 60
     decided: list[tuple[str, dict]] = field(default_factory=list)
+    asked: dict[tuple[str | None, str, str], int] = field(default_factory=dict)  # (unit, kind, title) -> count
+
+    def guard(self, ap: ApprovalView) -> str | None:
+        """Count an approval about to be answered; why the run is looping, or None."""
+        key = (ap.request.unit_id, ap.request.kind.value, ap.request.title)
+        self.asked[key] = self.asked.get(key, 0) + 1
+        if self.asked[key] > self.max_same:
+            return (f"{self.asked[key]} {key[1]} approvals {key[2]!r} for {key[0]} (more than {self.max_same}); "
+                    f"latest detail: {ap.request.detail[:300]!r}")
+        total = sum(self.asked.values())
+        if total > self.max_total:
+            return f"{total} approvals in this run (more than {self.max_total})"
+        return None
 
     def decide(self, ap: ApprovalView, state: ProjectState) -> dict | None:
         kind = ap.request.kind
@@ -301,6 +322,12 @@ class Project:
             decision = self.approver.decide(ap, s)
             if decision is None:
                 continue
+            if (loop := self.approver.guard(ap)) is not None:
+                last = [f"{ev.seq} {ev.type} {ev.unit_id or ''}".rstrip() for ev in self.events[-12:]]
+                try:
+                    self.api.post(f"/api/projects/{self.id}/control", {"action": "cancel"})
+                finally:
+                    raise ApprovalLoop(f"approval loop: {loop}; last events: {last}")
             self.approver.decided.append((ap.id, decision))
             self.api.post(f"/api/approvals/{ap.id}", decision)
 

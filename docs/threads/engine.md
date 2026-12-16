@@ -327,6 +327,19 @@ startup check for the Claude CLI.
     name, port, image filter or command-line match. A background server I start for a smoke test gets its PID
     written down at start (e.g. `$!` or `Start-Process -PassThru`) and is stopped by that PID.
 
+- **Loop guards (from real s3 run 1: VSM's stuck escalation answered "continue" 580 times):**
+  - **Harness (`tests/e2e/live.py`):** `Approver.max_same` (5) and `max_total` (60). A sixth approval of the same
+    kind and title for one unit, or the 61st approval in a run, is not answered. The project is cancelled and the
+    test fails at once with `ApprovalLoop`, showing the count, the latest detail and the last 12 events. Tests
+    drive `Project.tick` against a stub server that re-asks after every answer.
+  - **Engine (`ProjectOrchestrator._runaway`, in `append`):** more than `RUNAWAY_EVENTS` (50) events appended
+    within `RUNAWAY_SECONDS` (10 s) with no `AgentCallStarted` in between logs a warning. It also raises a root
+    `limit_exceeded` signal ("Sutra held a runaway loop": count, top event types, units; options continue/stop).
+    A pending root signal holds every driver job at the gate, so the loop stops at once. "stop" fails the project.
+    I chose a signal over a pause because it says why and offers stop. Only events this process appends are
+    counted, never replayed history. Tests: a self-feeding driver is held after about 50 events and can be
+    stopped; a loop with an agent call each round and events spread over time are not flagged.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =

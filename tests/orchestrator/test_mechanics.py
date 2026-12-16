@@ -1217,3 +1217,55 @@ async def test_projection_counts_contract_reviews_per_child(make_engine, new_pro
                                          request_seq=req.seq, decision="guide", notes="test it against the API"))
     assert s.review_pending(k) is None and s.reviews_of(k) == 1 and s.reviews_of(other) == 0
     assert [r.decision for r in s.contract_reviews[k]] == ["guide"]
+
+
+# ------------------------------------------------------------------ runaway driver loops
+def looping_driver(with_call: bool = False) -> FnDriver:
+    """Answers every progress report with another one: a driver loop."""
+    async def work(event, view, runner):
+        if with_call:
+            await call(view, runner, Role.LEAF)
+        return [ev(e.ProgressReported, view, text="again")]
+
+    return FnDriver(Role.LEAF, ["progress_reported"], work)
+
+
+async def test_a_runaway_driver_loop_is_held_by_a_root_signal(make_engine, new_project, runner):
+    from sutra.orchestrator.engine import RUNAWAY_EVENTS
+
+    engine = make_engine([looping_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    await poke(orch, k)
+    await orch.idle(timeout=10)
+    s = orch.state
+    [sig] = [x for x in s.signals.values() if x.trigger == e.AlgedonicTrigger.LIMIT_EXCEEDED]
+    assert sig.unit_id == "u-root" and "with no agent call" in sig.detail and "progress_reported" in sig.detail
+    loops = len([x for x in s.history if x.type == "progress_reported"])
+    assert RUNAWAY_EVENTS / 2 < loops <= RUNAWAY_EVENTS + 2  # held right away, not after thousands
+    [ap] = s.pending_approvals("u-root")
+    assert ap.request.options == ["continue", "stop"]
+    await orch.resolve_approval(ap.id, approved=False, choice="stop")
+    await orch.idle()
+    assert s.project.status == ProjectStatus.FAILED
+
+
+async def test_a_busy_loop_with_agent_calls_is_not_a_runaway(make_engine, new_project, runner,
+                                                                                 clock):
+    engine = make_engine([looping_driver(with_call=True)])  # an agent call in every round
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    runner.script(k, Role.LEAF, *[ok() for _ in range(40)], *[fail(RunErrorKind.AUTH)] * 3)
+    await poke(orch, k)
+    await orch.idle(timeout=10)
+    assert len(runner.calls) > 40
+    assert not [x for x in orch.state.signals.values() if x.trigger == e.AlgedonicTrigger.LIMIT_EXCEEDED]
+
+
+async def test_many_events_spread_over_time_are_not_a_runaway(make_engine, new_project, clock):
+    orch2 = await new_project(make_engine())
+    for i in range(80):  # many events, but spread over time
+        clock.advance(1)
+        await orch2.append(e.ProgressReported(ts=orch2.now(), project_id="p-test", unit_id="u-root", text=str(i)))
+    await orch2.idle()
+    assert not orch2.state.signals
