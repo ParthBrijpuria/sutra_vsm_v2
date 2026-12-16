@@ -5,7 +5,9 @@ import type { SutraEvent } from '@/model/events'
 import { Replayer } from '@/model/replayer'
 import type { SutraState } from '@/model/state'
 import { LiveSource } from '@/source/live'
-import { isMock, type SutraSource } from '@/source/types'
+import { isMock, type AgentStep, type SutraSource } from '@/source/types'
+
+const STEPS_PER_CALL = 200
 import { withToasts } from '@/source/with-toasts'
 
 export interface ProjectEntry {
@@ -30,6 +32,8 @@ export class SutraStore {
   summaries: Record<string, ProjectSummary> = {}
   /** Live output of deliverable runs, by run id. Ephemeral: not part of the event log. */
   runOutput: Record<string, { stream: 'stdout' | 'stderr'; text: string }[]> = {}
+  /** Streamed steps of agent calls, by call id (newest last). Not part of the event log. */
+  steps: Record<string, AgentStep[]> = {}
   /** The project list couldn't be fetched: the backend is down or restarting. */
   serverDown = false
   private listeners = new Set<Listener>()
@@ -124,6 +128,12 @@ export class SutraStore {
       onEvents: (events) => this.receive(p.id, events),
       onRunOutput: (o) => {
         ;(this.runOutput[o.run_id] ??= []).push({ stream: o.stream, text: o.text })
+        this.emit()
+      },
+      onAgentStep: (step) => {
+        const list = (this.steps[step.call_id] ??= [])
+        list.push(step)
+        if (list.length > STEPS_PER_CALL) list.splice(0, list.length - STEPS_PER_CALL)
         this.emit()
       },
       onBacklogDone: () => {

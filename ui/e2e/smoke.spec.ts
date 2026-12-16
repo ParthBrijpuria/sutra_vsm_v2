@@ -2,10 +2,12 @@ import { expect, test, type Page } from '@playwright/test'
 
 // Loads each recorded fixture, plays it to the end, then scrubs back and forth through it.
 // Runs against a production build with `?source=mock`. Every wait is on app state, never on time.
+// `units`: what the root's diagram shows: its role nodes, and a circle per child unit.
 const FIXTURES = [
-  { id: 'p-small', units: ['u-root'], end: 'ready' },
-  { id: 'p-split', units: ['u-root', 'u-be', 'u-fe', 'u-csv', 'u-api', 'u-settle'], end: 'ready' },
-  { id: 'p-failed', units: ['u-root'], end: 'failed' },
+  { id: 'p-small', units: ['role-leaf'], end: 'ready' },
+  { id: 'p-split', units: ['unit-u-be', 'unit-u-fe', 'unit-u-csv'], end: 'ready' },
+  { id: 'p-failed', units: ['role-leaf'], end: 'failed' },
+  { id: 'p-vsm', units: ['unit-u-notes', 'unit-u-practice', 'unit-u-style'], end: 'ready' },
 ]
 
 type Sutra = {
@@ -44,7 +46,7 @@ for (const f of FIXTURES) {
     // The whole recording is in the store and folded to its final status.
     await expect.poll(() => progress(page, f.id)).toMatchObject({ finished: true, status: f.end })
     const { events } = await progress(page, f.id)
-    for (const u of f.units) await expect(page.getByTestId(`unit-${u}`)).toBeVisible()
+    for (const u of f.units) await expect(page.getByTestId(u)).toBeVisible()
     const slider = page.getByRole('slider', { name: 'Replay' })
     await expect(slider).toHaveAttribute('aria-valuemax', String(events))
     expect(events).toBeGreaterThan(10)
@@ -75,13 +77,13 @@ for (const f of FIXTURES) {
     }
     await page.mouse.up()
     expect(last).toBeGreaterThan(events / 2)
-    await expect(page.getByTestId('unit-u-root')).toBeVisible()
+    await expect(page.getByTestId('role-s3')).toBeVisible()
 
     // Back to live: the full tree again.
     await slider.focus()
     await page.keyboard.press('End')
     await expect.poll(() => cursorOf(page, f.id)).toBeNull()
-    for (const u of f.units) await expect(page.getByTestId(`unit-${u}`)).toBeVisible()
+    for (const u of f.units) await expect(page.getByTestId(u)).toBeVisible()
 
     // The side views render at the end of the run.
     for (const tab of ['Approvals', 'Timeline', 'Output', 'Activity']) {

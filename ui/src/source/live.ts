@@ -1,7 +1,7 @@
 import type { ProjectSummary, Settings, StreamMessage } from '@/contracts/types'
 import { API_BASE } from '@/config'
 import { parseEvent, type SutraEvent } from '@/model/events'
-import type { OpenResult, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
+import type { AgentStep, OpenResult, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
 import { ApiError } from '@/lib/toast'
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -84,6 +84,10 @@ export class LiveSource implements SutraSource {
           }
         } else if (msg.kind === 'run_output' && msg.run_output) {
           h.onRunOutput?.(msg.run_output)
+        } else if ((msg.kind as string) === 'agent_step') {
+          // Not in the contract yet: Runtime adds the frame (docs/vsm-view.md, "Live steps").
+          const step = (msg as unknown as { agent_step?: AgentStep }).agent_step
+          if (step) h.onAgentStep?.(step)
         } else if (msg.kind === 'backlog_done') {
           flush()
           h.onBacklogDone?.()

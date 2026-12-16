@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { FastForward, MoreHorizontal, Pause, Play, RotateCcw, Square } from 'lucide-react'
+import { ChevronLeft, FastForward, MoreHorizontal, Pause, Play, RotateCcw, Square } from 'lucide-react'
 import type { SutraState } from '@/model/state'
 import type { ProjectEntry } from '@/store/store'
 import { getStore, useStore } from '@/store/store'
 import { PROJECT_STATUS_LABEL } from '@/model/labels'
 import { money, pct } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { navigate } from '@/hooks/use-route'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -56,7 +57,10 @@ export function ProjectHeader({ state, entry }: { state: SutraState; entry: Proj
   const control = (action: 'pause' | 'resume' | 'cancel') => void getStore().source.control(p.id, { action })
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
+    <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4 max-md:gap-2 max-md:px-2">
+      <Button variant="ghost" size="icon-sm" className="md:hidden" onClick={() => navigate({ name: 'home' })} aria-label="All projects">
+        <ChevronLeft />
+      </Button>
       <div className="flex min-w-0 items-center gap-2.5">
         <h1 className="truncate text-[14px] font-semibold tracking-[-0.01em]" title={p.goal}>
           {p.name || p.goal}

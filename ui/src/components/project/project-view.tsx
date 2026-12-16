@@ -3,7 +3,10 @@ import { AnimatePresence, motion } from 'motion/react'
 import type { Route } from '@/hooks/use-route'
 import { navigate } from '@/hooks/use-route'
 import { getStore, useProjectEntry, useProjectState } from '@/store/store'
-import { OrgGraph } from '@/components/graph/lazy'
+import type { Role } from '@/contracts/types'
+import type { SutraState } from '@/model/state'
+import { VsmView } from '@/components/vsm/lazy'
+import { Intro, TopBar, useIntro } from '@/components/vsm/chrome'
 import { Scrubber } from '@/components/graph/scrubber'
 import { ProjectHeader } from './project-header'
 import { RightRail } from './right-rail'
@@ -12,15 +15,22 @@ import { WaitingChip } from './waiting-chip'
 import { IntakeView, showIntake } from '@/components/intake/intake-view'
 
 export function ProjectView({ route }: { route: Extract<Route, { name: 'project' }> }) {
-  const { projectId, unitId } = route
+  const { projectId } = route
   const entry = useProjectEntry(projectId)
   const state = useProjectState(projectId)
   // Make sure the project is streaming (live mode subscribes on demand).
   useMemo(() => getStore().ensure(projectId), [projectId])
 
   const events = entry?.replayer.all ?? []
-  const select = (id: string | null) =>
-    navigate({ name: 'project', projectId, unitId: id, view: id ? null : route.view })
+  const intro = useIntro()
+  const at = state ? diagramUnit(state, entry?.replayer.head() ?? null, route) : null
+  const go = (r: Partial<Extract<Route, { name: 'project' }>>) =>
+    navigate({ name: 'project', projectId, unitId: null, view: null, at: at === state?.project.rootUnitId ? null : at, role: null, ...r })
+  const onRole = (role: Role) =>
+    route.role?.unit === at && route.role.role === role ? go({ view: route.view }) : go({ role: { unit: at!, role } })
+  const onChild = (id: string) => go({ at: id, view: route.view })
+  const onUnit = (id: string) => go({ unitId: id })
+  const onYou = () => go({ view: 'approvals' })
 
   if (!state || !entry) return null
 
@@ -61,13 +71,23 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ duration: 0.4, ease: [0.2, 0.8, 0.2, 1] }}
               >
-                <OrgGraph
-                  state={state}
-                  events={events}
-                  selectedId={unitId}
-                  onSelect={select}
-                  highlight={highlight}
-                />
+                {at && (
+                  <VsmView
+                    state={state}
+                    events={events}
+                    at={at}
+                    selectedRole={route.role?.unit === at ? route.role.role : null}
+                    onRole={onRole}
+                    onChild={onChild}
+                    onYou={onYou}
+                    highlight={highlight}
+                    live={entry.cursor === null}
+                    receivedAt={entry.receivedAt}
+                  >
+                    <TopBar state={state} at={at} onUnit={onUnit} onHelp={intro.show} />
+                  </VsmView>
+                )}
+                <Intro open={intro.open} onClose={intro.close} />
                 <Banners state={state} projectId={projectId} />
               </motion.div>
             )}
@@ -83,8 +103,21 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
             />
           </div>
         </div>
-        <RightRail state={state} projectId={projectId} unitId={unitId} view={route.view} />
+        <RightRail state={state} events={events} projectId={projectId} route={route} at={at} />
       </div>
     </div>
   )
+}
+
+/**
+ * The unit whose diagram fills the canvas: the route's `at`, else the root. A unit opened in the
+ * panel without `at` shows where it sits (its parent's diagram). While scrubbing back to before
+ * the unit existed, its nearest ancestor that did.
+ */
+function diagramUnit(s: SutraState, head: SutraState | null, route: Extract<Route, { name: 'project' }>): string | null {
+  const root = s.project.rootUnitId ?? head?.project.rootUnitId ?? null
+  const wanted = route.at ?? (route.unitId ? ((head ?? s).units[route.unitId]?.parentId ?? route.unitId) : route.role?.unit) ?? root
+  let cur: string | null = wanted
+  while (cur && !s.units[cur]) cur = (head ?? s).units[cur]?.parentId ?? null
+  return cur ?? (root && s.units[root] ? root : null)
 }

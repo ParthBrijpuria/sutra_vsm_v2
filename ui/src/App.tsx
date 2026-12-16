@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils'
 import { useEffect } from 'react'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Sidebar } from '@/components/shell/sidebar'
@@ -9,7 +10,7 @@ import { NewProjectView } from '@/components/intake/new-project'
 import { SettingsView } from '@/components/settings/settings-view'
 import { ConnectionStrip } from '@/components/shell/connection-strip'
 import { Toaster } from '@/components/common/toaster'
-import { preloadGraph } from '@/components/graph/lazy'
+import { preloadVsm } from '@/components/vsm/lazy'
 
 export default function App() {
   const route = useRoute()
@@ -20,7 +21,7 @@ export default function App() {
     store.startPolling()
     // Fetch the graph chunk while the user reads the sidebar.
     const idle = window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 200))
-    idle(() => preloadGraph())
+    idle(() => preloadVsm())
   }, [])
 
   useEffect(() => {
@@ -40,7 +41,7 @@ export default function App() {
     <TooltipProvider delayDuration={300}>
       <div className="flex h-full bg-background">
         <Sidebar route={route} />
-        <main className="relative flex min-w-0 flex-1 flex-col">
+        <main className={cn('relative flex min-w-0 flex-1 flex-col', route.name === 'home' && 'max-md:hidden')}>
           <ConnectionStrip />
           {route.name === 'project' && <ProjectView key={route.projectId} route={route} />}
           {route.name === 'home' && <HomeView />}

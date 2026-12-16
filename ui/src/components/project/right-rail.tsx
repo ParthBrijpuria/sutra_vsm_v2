@@ -1,6 +1,8 @@
 import { AnimatePresence, motion } from 'motion/react'
 import type { SutraState } from '@/model/state'
-import { navigate } from '@/hooks/use-route'
+import type { SutraEvent } from '@/model/events'
+import { navigate, type Route } from '@/hooks/use-route'
+import { RolePanel } from './role-panel'
 import { cn } from '@/lib/utils'
 import { UnitDetail } from './unit-detail'
 import { ApprovalsPanel, heldUnits, pendingApprovals } from './approvals'
@@ -17,16 +19,53 @@ const TABS = [
 
 export type RailTab = (typeof TABS)[number]['key']
 
-export function RightRail({ state, projectId, unitId, view }: { state: SutraState; projectId: string; unitId: string | null; view: string | null }) {
+/**
+ * The right panel (decision 17): a role → its role panel; a unit title → the unit panel;
+ * You → Approvals; nothing selected → the project tabs.
+ */
+export function RightRail({
+  state,
+  events,
+  projectId,
+  route,
+  at,
+}: {
+  state: SutraState
+  events: readonly SutraEvent[]
+  projectId: string
+  route: Extract<Route, { name: 'project' }>
+  at: string | null
+}) {
+  const { unitId, view } = route
   const unit = unitId ? state.units[unitId] : null
+  const role = route.role && state.units[route.role.unit] ? route.role : null
   const tab = (TABS.find((t) => t.key === view)?.key ?? null) as RailTab
   const pending = pendingApprovals(state).length + heldUnits(state).length
-  const go = (key: RailTab) => navigate({ name: 'project', projectId, unitId: null, view: key })
+  const keepAt = at && at !== state.project.rootUnitId ? at : null
+  const go = (key: RailTab) => navigate({ name: 'project', projectId, unitId: null, view: key, at: keepAt })
 
   return (
     <aside className="flex w-[400px] shrink-0 flex-col border-l bg-background max-lg:hidden" data-testid="right-rail">
       <AnimatePresence mode="wait" initial={false}>
-        {unit ? (
+        {role ? (
+          <motion.div
+            key={`r-${role.unit}-${role.role}`}
+            className="flex min-h-0 flex-1 flex-col"
+            initial={{ opacity: 0, x: 12 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 12 }}
+            transition={{ duration: 0.18 }}
+          >
+            <RolePanel
+              state={state}
+              events={events}
+              unitId={role.unit}
+              role={role.role}
+              onClose={() => navigate({ name: 'project', projectId, unitId: null, view: null, at: keepAt })}
+              onUnit={() => navigate({ name: 'project', projectId, unitId: role.unit, view: null, at: keepAt })}
+            />
+          </motion.div>
+        ) : unit ? (
           <motion.div
             key={`u-${unit.id}`}
             className="flex min-h-0 flex-1 flex-col"
@@ -35,7 +74,7 @@ export function RightRail({ state, projectId, unitId, view }: { state: SutraStat
             exit={{ opacity: 0, x: 12 }}
             transition={{ duration: 0.18 }}
           >
-            <UnitDetail state={state} projectId={projectId} unit={unit} onClose={() => navigate({ name: 'project', projectId, unitId: null, view })} />
+            <UnitDetail state={state} projectId={projectId} unit={unit} onClose={() => navigate({ name: 'project', projectId, unitId: null, view, at: keepAt })} />
           </motion.div>
         ) : (
           <motion.div key="tabs" className="flex min-h-0 flex-1 flex-col" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>

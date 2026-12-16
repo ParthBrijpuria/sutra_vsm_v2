@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { CallFailure, Chip, Mono } from '@/components/common/bits'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
-import { OrgGraph } from '@/components/graph/lazy'
+import { VsmView } from '@/components/vsm/lazy'
 
 export function showIntake(s: SutraState) {
   return s.project.status === 'intake' && !s.intake.decision?.approved && !s.project.cancelled
@@ -350,8 +350,8 @@ function PreviewCard({ state }: { state: SutraState }) {
         </div>
       </div>
       {structure?.reason && <p className="px-5 pt-1 text-[12.5px]">{structure.reason}</p>}
-      <div className="mt-3 h-[300px] border-t">
-        <OrgGraph state={preview} events={[]} selectedId={null} onSelect={() => {}} />
+      <div className="mt-3 h-[380px] border-t">
+        <VsmView state={preview} events={[]} at="root" preview />
       </div>
     </motion.section>
   )

@@ -26,6 +26,7 @@ import type {
   UnitKind,
   UnitState,
 } from '@/contracts/types'
+import type { Outcome } from './vsm'
 
 export type Bundle = BudgetBundle
 
@@ -110,6 +111,8 @@ export interface UnitModel {
   held: { seq: number; ts: string; reason: string } | null
   /** Roles that gave up (driver_failed) and wait for the user's Retry; retried ones are dropped. */
   driverFailures: DriverFailureModel[]
+  /** What each role last did ("✓ passed 6/6"), for the VSM view's "just finished" chip (model/vsm.ts). */
+  outcomes: Partial<Record<Role, Outcome>>
   /** Last seq each meta-system role (or the leaf) was active. Drives the S2–S5 dots. */
   lastActive: Partial<Record<Role, number>>
   callCount: number

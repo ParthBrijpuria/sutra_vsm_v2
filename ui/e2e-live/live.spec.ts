@@ -19,12 +19,25 @@ const head = (page: Page, id: string) =>
     const p = (window as unknown as Win).__sutra.projects[id]
     if (!p) return null
     const h = p.replayer.head()
-    return { status: h.project.status, units: Object.keys(h.units).length, events: p.replayer.length }
+    const root = h.project.rootUnitId ? h.units[h.project.rootUnitId] : null
+    return { status: h.project.status, units: Object.keys(h.units).length, children: root?.children.length ?? 0, events: p.replayer.length }
   }, id)
+
+/** The root's diagram draws a circle per child unit, or its own Workers node when it has none. */
+const drawsTheRoot = async (page: Page, id: string) => {
+  const h = (await head(page, id))!
+  if (h.children === 0) return (await page.getByTestId('role-leaf').count()) === 1
+  return (await page.getByTestId(/^unit-/).count()) === h.children
+}
 
 const projectIdOf = (page: Page) => new URL(page.url()).hash.match(/#\/p\/([^/]+)/)?.[1] ?? ''
 
 test.describe.configure({ mode: 'serial' })
+
+// The VSM view's one-time intro is covered by the mock tests.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('sutra.vsm-intro-seen', '1'))
+})
 
 test('a fresh install shows the welcome and the live source', async ({ page }) => {
   await page.goto('/')
@@ -90,7 +103,7 @@ test('create, answer intake, approve, and watch it run to Ready', async ({ page 
 
   // The graph takes over and grows; approve anything that comes up until the project is Ready.
   await expect(page.getByTestId('intake')).toBeHidden({ timeout: 30_000 })
-  await expect(page.getByTestId(/^unit-/).first()).toBeVisible()
+  await expect(page.getByTestId('role-s3')).toBeVisible()
   // Then wait on state only: either the project ends, or something needs us (an approval or a
   // driver failure). Approve, wait for that approval to resolve, repeat.
   let maxUnits = 0
@@ -125,8 +138,8 @@ test('create, answer intake, approve, and watch it run to Ready', async ({ page 
   expect((await head(page, id))?.status).toBe('ready')
   expect(maxUnits).toBeGreaterThanOrEqual(1)
   await expect(page.getByText('Ready', { exact: true }).first()).toBeVisible()
-  // Every unit in the state is drawn (React Flow renders on the next frames: poll, don't count once).
-  await expect.poll(async () => (await page.getByTestId(/^unit-/).count()) === (await head(page, id))!.units).toBe(true)
+  // The root's diagram is drawn (React Flow renders on the next frames: poll, don't count once).
+  await expect.poll(() => drawsTheRoot(page, id)).toBe(true)
 
   // Output: deliverables and the run report are there.
   await page.getByRole('tab', { name: /^Output/ }).click()
@@ -142,7 +155,7 @@ test('create, answer intake, approve, and watch it run to Ready', async ({ page 
     })
     .toBe(true)
   expect((await head(page, id))?.status).toBe('ready')
-  await expect.poll(async () => (await page.getByTestId(/^unit-/).count()) === (await head(page, id))!.units).toBe(true)
+  await expect.poll(() => drawsTheRoot(page, id)).toBe(true)
 
   // The scrubber replays the live project too.
   const slider = page.getByRole('slider', { name: 'Replay' })

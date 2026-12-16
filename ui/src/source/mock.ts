@@ -7,6 +7,7 @@ import type {
 import { type EventOf, type SutraEvent, parseJsonl } from '@/model/events'
 import type { StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
 import { ApiError } from '@/lib/toast'
+import { DEMO_FIXTURES } from './demo-fixtures'
 
 const raw = import.meta.glob('../../../fixtures/events/*.jsonl', {
   query: '?raw',
@@ -14,10 +15,12 @@ const raw = import.meta.glob('../../../fixtures/events/*.jsonl', {
   eager: true,
 }) as Record<string, string>
 
-/** The recorded fixtures, keyed by file name (small, split, failed). */
-export const FIXTURES: Record<string, SutraEvent[]> = Object.fromEntries(
-  Object.entries(raw).map(([path, text]) => [path.split('/').pop()!.replace('.jsonl', ''), parseJsonl(text)]),
-)
+/** The fixtures, keyed by name: recorded (small, split, failed) and generated (vsm, big). */
+export const FIXTURES: Record<string, SutraEvent[]> = {
+  ...Object.fromEntries(Object.entries(raw).map(([path, text]) => [path.split('/').pop()!.replace('.jsonl', ''), parseJsonl(text)])),
+  // Generated: every interaction of the VSM view, and a 50-unit organisation (demo-fixtures.ts).
+  ...DEMO_FIXTURES,
+}
 
 /** Events the user makes. With "wait for me" on, interactive playback stops before each until the user acts. */
 const USER_EVENTS = new Set(['intake_answered', 'design_decided', 'approval_resolved'])

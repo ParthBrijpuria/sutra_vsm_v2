@@ -26,7 +26,13 @@ export function Sidebar({ route }: { route: Route }) {
   }))
 
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+    <aside
+      className={cn(
+        'flex h-full w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground',
+        // Phone width: the sidebar is the home screen, and steps aside for everything else.
+        route.name === 'home' ? 'max-md:w-full max-md:border-r-0' : 'max-md:hidden',
+      )}
+    >
       <div className="flex h-12 items-center gap-2 px-4">
         <Logo className="size-5" />
         <span className="text-[15px] font-semibold tracking-tight">Sutra</span>

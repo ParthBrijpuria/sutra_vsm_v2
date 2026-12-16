@@ -1,5 +1,6 @@
 import type { Policy } from '@/contracts/types'
 import type { SutraEvent } from './events'
+import { outcomesOf } from './vsm'
 import { type Bundle, type SutraState, type UnitModel, ZERO, emptyState } from './state'
 
 const add = (a: Bundle, b: Bundle): Bundle => ({
@@ -43,6 +44,7 @@ function newUnit(id: string, seq: number, ts: string): UnitModel {
     lastFailure: null,
     driverFailures: [],
     lastActive: {},
+    outcomes: {},
     callCount: 0,
     blockedOn: null,
     paused: false,
@@ -666,6 +668,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       s.runReportPath = e.path
       break
   }
+  for (const o of outcomesOf(e, s)) s.units[o.unit].outcomes[o.role] = o.outcome
   return s
 }
 

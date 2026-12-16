@@ -6,6 +6,7 @@ import type {
   HealthStatus,
   NewProjectRequest,
   ProjectSummary,
+  Role,
   RunOutput,
   Settings,
 } from '@/contracts/types'
@@ -15,6 +16,11 @@ export interface StreamHandlers {
   onEvents: (events: SutraEvent[]) => void
   /** Ephemeral output of a deliverable run (not an event; the full log is kept by the engine). */
   onRunOutput?: (o: RunOutput) => void
+  /**
+   * One streamed step of a running agent call (docs/vsm-view.md 10, 22–23), not an event. Sent
+   * once the server streams steps (an `agent_step` frame on /api/stream); until then never called.
+   */
+  onAgentStep?: (s: AgentStep) => void
   onBacklogDone?: () => void
   onStatus?: (status: 'connecting' | 'open' | 'closed') => void
 }
@@ -88,3 +94,16 @@ export type RunStart = { runId: string; kind: 'run' | 'serve'; url: string | nul
 
 /** What Open did: a URL for the browser, or the server opened the file in the default app itself. */
 export type OpenResult = { url: string | null; opened: boolean }
+
+/** A streamed step of an agent call: one tool call, or the first line of the agent's narration (≤200 chars, secrets masked). */
+export interface AgentStep {
+  project_id: string
+  unit_id: string
+  role: Role
+  call_id: string
+  ts: string
+  kind: 'tool' | 'text' | 'result'
+  tool?: string | null
+  summary: string
+  ok?: boolean | null
+}

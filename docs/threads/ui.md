@@ -155,7 +155,30 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
 
 ## In progress
 
-Nothing.
+**VSM view (docs/vsm-view.md), UI stages a–c.** It replaces the organisation canvas. One renderer for live and replay, driven by the fold.
+- **a. The unit diagram as the home view** (`components/vsm/`). **Done.** Phone width: the sidebar is the home screen and steps aside on project pages, with a back button in the header.
+ 
+  - Fixed Beer layout computed in `vsm/layout.ts`: You on top; Policy, Strategist and Manager stacked; the Auditor to the side; the Coordinator band; Workers (one node for a leaf unit, otherwise one circle per child with its own role lights); an Environment strip as a placeholder.
+  - Role state (idle / working / just finished / waiting on you) comes from a pure `model/vsm.ts` over the fold. The fold gains a per-role `outcomes` record ("✓ passed 6/6", "split into 2").
+  - The Coordinator is dimmed for a unit with no children ("nothing to coordinate").
+  - Plain names, codes small, and a one-time "How Sutra organises work" overlay.
+  - The right panel: role → a role panel stub (calls from events); unit title → today's unit panel; You → Approvals.
+  - The intake preview uses the same diagram. org-graph, edges and unit-node are removed; ELK stays for the mini-map.
+  - Mock: a generated "every interaction" project and a 50-unit organisation (`source/demo-fixtures.ts`).
+- **b. Drill-in:**
+  - Clicking a child circle makes the canvas that unit's diagram. The route carries `at`.
+  - Breadcrumbs (Root › Backend › Settlement); the last crumb opens the unit panel.
+  - A corner mini-map of the whole tree (ELK) with the current unit highlighted; click to drill.
+  - The drill level is kept while scrubbing. If the unit doesn't exist yet, the diagram falls back to its nearest existing ancestor.
+- **c. Pulses:**
+  - Labelled pulses on edges, for real events only, mapped by `model/vsm.ts` `diagramPulses(event, state, at)` from the spec's event-to-edge table.
+  - Each label shows for ~2 s; hovering an edge shows its recent messages in full.
+  - The You node; the alarm line (algedonic signals and policy blocks from any depth go straight to You, in red).
+  - Motion only on change, off under prefers-reduced-motion, skipped while scrubbing fast.
+- **Seams for d–e:**
+  - `StreamHandlers.onAgentStep` and the live `agent_step` frame go into a per-call step store; role nodes show the latest step if one exists.
+  - The role panel takes its calls from one function, so routes can feed it later.
+- **Tests:** vitest for layout, role state and the pulse map; mock e2e per interaction (contract, submission, audit pass and fail, rework, split, alarm, approval), drill-in, mini-map and the 50-unit organisation. Checked in light, dark and at phone width.
 
 ## Waiting on others (not blocking)
 

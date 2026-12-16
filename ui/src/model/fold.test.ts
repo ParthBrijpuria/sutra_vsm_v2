@@ -4,8 +4,8 @@ import { foldEvents } from './fold'
 import { Replayer } from './replayer'
 
 describe('fixtures', () => {
-  it('loads all three recordings', () => {
-    expect(Object.keys(FIXTURES).sort()).toEqual(['failed', 'small', 'split'])
+  it('loads the three recordings and the two generated projects', () => {
+    expect(Object.keys(FIXTURES).sort()).toEqual(['big', 'failed', 'small', 'split', 'vsm'])
     for (const events of Object.values(FIXTURES)) {
       const seqs = events.map((e) => e.seq)
       expect(seqs).toEqual([...seqs].sort((a, b) => a - b))
