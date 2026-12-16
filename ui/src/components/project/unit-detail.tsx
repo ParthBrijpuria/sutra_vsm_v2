@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Check, CircleDashed, Pause, Play, Square, X } from 'lucide-react'
-import type { Role } from '@/contracts/types'
+import type { AuditResult, Role } from '@/contracts/types'
 import type { SutraState, UnitModel } from '@/model/state'
 import { ROLE_LABEL, STATE_LABEL } from '@/model/labels'
 import { getStore, useProjectEntry } from '@/store/store'
@@ -14,7 +14,7 @@ import { STATE_COLOR } from '@/components/graph/colors'
 import { Timeline } from './timeline'
 import { HeldCard } from './held'
 import { FileChip } from '@/components/common/file-chip'
-import { AuditBody, ContractChanges, ContractReviews, RevisedBadge, openReviewOf } from './contract-parts'
+import { AuditResultView, ContractChanges, ContractReviews, RevisedBadge, openReviewOf } from './contract-parts'
 
 const TABS = ['Overview', 'Events', 'Outputs', 'Transcript'] as const
 type Tab = (typeof TABS)[number]
@@ -303,7 +303,7 @@ function Outputs({ unit, state, projectId }: { unit: UnitModel; state: SutraStat
       body: a.result.summary,
       paths: [],
       tone: a.result.passed ? 'good' : 'bad',
-      audit: true,
+      audit: a.result,
     })),
   ].sort((a, b) => b.seq - a.seq)
   if (items.length === 0) return <Empty>No outputs yet.</Empty>
@@ -315,7 +315,11 @@ function Outputs({ unit, state, projectId }: { unit: UnitModel; state: SutraStat
             {it.kind}
             {it.ts && <span className="text-faint"> · {clock(it.ts)}</span>}
           </div>
-          {'audit' in it ? <AuditBody summary={it.body} /> : <p className="mt-1 text-[12.5px] leading-relaxed">{it.body}</p>}
+          {'audit' in it ? (
+            <AuditResultView result={it.audit as AuditResult} contract={state.units[(it.audit as AuditResult).unit_id]?.contract ?? null} />
+          ) : (
+            <p className="mt-1 text-[12.5px] leading-relaxed">{it.body}</p>
+          )}
           {it.paths.length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-1">
               {it.paths.map((p) => (

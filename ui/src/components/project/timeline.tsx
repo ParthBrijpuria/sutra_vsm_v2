@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
+import { ChevronRight } from 'lucide-react'
 import type { SutraState } from '@/model/state'
 import type { SutraEvent } from '@/model/events'
 import { describe, type EventTone } from '@/model/labels'
@@ -7,6 +8,8 @@ import { since } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Switch } from '@/components/ui/switch'
 import { Empty } from '@/components/common/bits'
+import { auditLine, firstSentence, hasMore } from '@/lib/short'
+import { AuditResultView } from './contract-parts'
 
 export const TONE_DOT: Record<EventTone, string> = {
   neutral: 'bg-foreground/40',
@@ -57,8 +60,9 @@ export function Timeline({ state, projectId, unitSeqs }: { state: SutraState; pr
         {rows.map(({ e, index }) => {
           const d = describe(e, state)
           const current = index === shown
+          const short = shortForm(e, state)
           return (
-            <li key={e.seq}>
+            <TimelineRow key={e.seq} detail={short?.detail}>
               <button
                 type="button"
                 onClick={() => getStore().setCursor(projectId, index)}
@@ -69,13 +73,60 @@ export function Timeline({ state, projectId, unitSeqs }: { state: SutraState; pr
                 title="Replay up to this event"
               >
                 <span className={cn('mt-[7px] size-1.5 shrink-0 rounded-full', TONE_DOT[d.tone])} />
-                <span className={cn('min-w-0 flex-1 text-[12.5px] leading-snug', d.tone === 'muted' && 'text-muted-foreground')}>{d.text}</span>
+                <span className={cn('min-w-0 flex-1 text-[12.5px] leading-snug', d.tone === 'muted' && 'text-muted-foreground')}>{short?.text ?? d.text}</span>
                 <span className="tabular mt-px shrink-0 text-[10.5px] text-faint group-hover:text-muted-foreground">+{since(start, e.ts) || '0s'}</span>
               </button>
-            </li>
+            </TimelineRow>
           )
         })}
       </ol>
     </div>
   )
+}
+
+/** A row, with a chevron that opens its detail when it has one (decision 12: short first). */
+function TimelineRow({ detail, children }: { detail?: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  if (!detail) return <li>{children}</li>
+  return (
+    <li>
+      <div className="flex items-start">
+        <div className="min-w-0 flex-1">{children}</div>
+        <button
+          type="button"
+          className="mt-1 rounded p-1 text-faint hover:bg-accent hover:text-foreground"
+          aria-expanded={open}
+          aria-label={open ? 'Hide details' : 'Show details'}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <ChevronRight className={cn('size-3.5 transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
+        </button>
+      </div>
+      {open && <div className="mb-1.5 ml-6 mr-2 border-l-2 border-border/70 pl-2.5 text-[12px] leading-relaxed">{detail}</div>}
+    </li>
+  )
+}
+
+/** The short line for events people read at length (audits, rework, answers), with the rest as detail. */
+function shortForm(e: SutraEvent, state: SutraState): { text: string; detail?: ReactNode } | null {
+  const name = (id: string | null | undefined) => (id && state.units[id]?.title) || id || 'project'
+  if (e.type === 'audit_completed') {
+    const contract = state.units[e.result.unit_id]?.contract ?? null
+    return {
+      text: `${name(e.unit_id)} S3* audit of ${name(e.result.unit_id)}: ${auditLine(e.result, contract?.acceptance ?? [])}`,
+      detail: <AuditResultView result={e.result} contract={contract} className="mt-0" />,
+    }
+  }
+  if (e.type === 'rework_routed') {
+    const short = firstSentence(e.reason)
+    return {
+      text: `Rework sent to ${name(e.to_unit_id)}: ${short}`,
+      detail: hasMore(e.reason, short) ? <p className="whitespace-pre-wrap">{e.reason}</p> : undefined,
+    }
+  }
+  if (e.type === 'question_answered') {
+    const short = firstSentence(e.answer)
+    return { text: `Answered: ${short}`, detail: hasMore(e.answer, short) ? <p className="whitespace-pre-wrap">{e.answer}</p> : undefined }
+  }
+  return null
 }

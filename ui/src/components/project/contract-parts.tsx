@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { ChevronRight, ShieldAlert } from 'lucide-react'
-import type { Contract } from '@/contracts/types'
+import type { AuditResult, Contract } from '@/contracts/types'
 import type { ContractReviewModel, SutraState, UnitModel } from '@/model/state'
 import { REVIEW_DECISION_LABEL, REVIEW_TRIGGER_LABEL, parseAuditSummary } from '@/model/labels'
 import { bundle, clock } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Chip, Mono } from '@/components/common/bits'
+import { Disclosure } from '@/components/ui/disclosure'
+import { auditLine, criterionTitle, firstSentence, hasMore } from '@/lib/short'
 
 // ------------------------------------------------------------------ revised contracts
 
@@ -170,5 +172,56 @@ export function AuditBody({ summary }: { summary: string }) {
         </p>
       )}
     </div>
+  )
+}
+
+/**
+ * An audit result, short first (decision 12): "✓ 6/6" or "✗ failed: <criterion title>", opening to
+ * each criterion's verdict and evidence, then the auditor's summary.
+ */
+export function AuditResultView({ result, contract, className }: { result: AuditResult; contract: Contract | null; className?: string }) {
+  const criteria = contract?.acceptance ?? []
+  const line = auditLine(result, criteria)
+  const title = (id: string) => {
+    const c = criteria.find((x) => x.id === id)
+    return c ? criterionTitle(c) : id
+  }
+  return (
+    <Disclosure
+      className={cn('mt-1', className)}
+      testId="audit-result"
+      label="Audit details"
+      summaryClassName={cn('font-medium', result.passed ? 'text-final' : 'text-failed')}
+      summary={line}
+    >
+      <ul className="space-y-1.5">
+        {result.results.map((r) => (
+          <li key={r.criterion_id} className="flex gap-1.5">
+            <span className={cn('shrink-0 font-medium', r.passed ? 'text-final' : 'text-failed')}>{r.passed ? '✓' : '✗'}</span>
+            <span className="min-w-0">
+              <span className="font-medium">{title(r.criterion_id)}</span>
+              {r.evidence && <span className="block text-muted-foreground">{r.evidence}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {result.summary && <AuditBody summary={result.summary} />}
+    </Disclosure>
+  )
+}
+
+/** A rework instruction, short first: its first sentence, the full instruction inside. */
+export function ReworkText({ reason, prefix, className }: { reason: string; prefix?: React.ReactNode; className?: string }) {
+  const short = firstSentence(reason)
+  const line = (
+    <>
+      {prefix}
+      {short}
+    </>
+  )
+  return (
+    <Disclosure className={className} testId="rework" label="Full rework instruction" summary={line}>
+      {hasMore(reason, short) ? <p className="whitespace-pre-wrap">{reason}</p> : undefined}
+    </Disclosure>
   )
 }
