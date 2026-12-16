@@ -12,6 +12,7 @@ import { BudgetTable, CallFailure, Chip, Empty, Mono, Section } from '@/componen
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { STATE_COLOR } from '@/components/graph/colors'
 import { Timeline } from './timeline'
+import { AuditBody, ContractChanges, ContractReviews, RevisedBadge, openReviewOf } from './contract-parts'
 
 const TABS = ['Overview', 'Events', 'Outputs', 'Transcript'] as const
 type Tab = (typeof TABS)[number]
@@ -146,7 +147,7 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
         </Section>
       )}
 
-      <Section title="Contract">
+      <Section title={<span className="flex items-center gap-1.5">Contract <RevisedBadge unit={unit} /></span>}>
         {c ? (
           <div className="space-y-3">
             <p className="text-[13.5px] leading-relaxed">{c.goal}</p>
@@ -161,7 +162,10 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
                       <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-faint" />
                     )}
                     <div className="min-w-0 space-y-0.5">
-                      <div>{a.description}</div>
+                      <div>
+                        {a.description}
+                        {openReviewOf(unit, a.id) && <span className="ml-1.5 rounded bg-blocked/12 px-1 py-px text-[10.5px] font-medium text-blocked">Under review</span>}
+                      </div>
                       {a.check ? <Mono>{a.check}</Mono> : <span className="text-[11px] text-faint">Judged by S3*</span>}
                       {r?.evidence && <div className="text-[11.5px] text-muted-foreground">{r.evidence}</div>}
                     </div>
@@ -175,6 +179,8 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
                 {c.consumes?.map((id) => <Chip key={id}>Receives {iface(id)}</Chip>)}
               </div>
             ) : null}
+            <ContractChanges unit={unit} ifaceName={iface} />
+            <ContractReviews unit={unit} state={state} />
           </div>
         ) : (
           <p className="text-[12.5px] text-muted-foreground">No contract signed yet.</p>
@@ -294,6 +300,7 @@ function Outputs({ unit, state }: { unit: UnitModel; state: SutraState }) {
       body: a.result.summary,
       paths: [],
       tone: a.result.passed ? 'good' : 'bad',
+      audit: true,
     })),
   ].sort((a, b) => b.seq - a.seq)
   if (items.length === 0) return <Empty>No outputs yet.</Empty>
@@ -305,7 +312,7 @@ function Outputs({ unit, state }: { unit: UnitModel; state: SutraState }) {
             {it.kind}
             {it.ts && <span className="text-faint"> · {clock(it.ts)}</span>}
           </div>
-          <p className="mt-1 text-[12.5px] leading-relaxed">{it.body}</p>
+          {'audit' in it ? <AuditBody summary={it.body} /> : <p className="mt-1 text-[12.5px] leading-relaxed">{it.body}</p>}
           {it.paths.length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-1">
               {it.paths.map((p) => (

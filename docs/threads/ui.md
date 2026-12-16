@@ -106,6 +106,15 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - `sutra --fake`'s demo now has a runnable "Ticker", and the live test runs it: refused start, run with live output, Stop, run to Exit 0, reload, saved log. The suite has no skips left. `npm run e2e:live`: 5/5 in each of 5 runs in a row.
   - `runDeliverable` returns `{runId, kind, url}`. While a serve item runs, its URL shows as an "Open localhost:PORT" link. The UI keeps the URL per run, because the server doesn't log it, so after a reload the card falls back to the normal Open. Checked with a scratch serve-only item; the test asserts the link's href whenever the route reports a serve URL.
   - A refused start (409 for a multi-line command, or any other error) shows on the card with Dismiss instead of as a toast, because it stays true until the manifest changes. The test fakes the route's exact 409. The VSM manifest check already rejects multi-line commands before Ready, so in practice this 409 is a backstop.
+- **Contract reviews and revised contracts** (contract 2e0d1bf):
+  - The fold pairs `contract_review_requested` with its `contract_reviewed` (by `request_seq`) in `UnitModel.contractReviews`. Every `contract_signed` goes into `contractVersions`, so a second one is a revision.
+  - Unit detail, Contract section:
+    - a "Revised" badge (×N after several revisions), and "What changed in this revision": goal, criteria added/removed/changed, budget, interfaces, notes;
+    - a criterion with an open review is tagged "Under review";
+    - the review history: "Root reviewing criterion c1", with the criterion quoted as it read at review time, a trigger chip and the reason; then "Revised / Guided / Escalated: notes", or a pending "Waiting for Root's S3 to decide".
+  - Timeline: "Root reviewing criterion c1 of Backend (leaf blocked): …", "Revised Backend's contract: …", "Contract revised with Backend: …". Scrubber markers "Contract review" and "Contract escalated" (red).
+  - Audit summaries are parsed (`parseAuditSummary`): "Sutra's code checks failed: a; b" becomes a red box listing each check, apart from what S3* said. A "Resubmitted unchanged…" prefix becomes a chip. The trailing "Sutra audited files and contract <key>" line is hidden. Scrubber marker: "Code checks failed".
+  - Checked in light and dark by injecting events into the mock demo. 43 vitest tests. Mock e2e 5/5; live e2e 5/5.
 
 ## In progress
 

@@ -1,4 +1,12 @@
-import type { AlgedonicTrigger, ApprovalKind, ProjectStatus, Role, UnitState } from '@/contracts/types'
+import type {
+  AlgedonicTrigger,
+  ApprovalKind,
+  Decision as ContractReviewDecision,
+  ProjectStatus,
+  Role,
+  Trigger as ContractReviewTrigger,
+  UnitState,
+} from '@/contracts/types'
 import { bundle, money } from '@/lib/format'
 import type { SutraEvent } from './events'
 import type { SutraState } from './state'
@@ -33,6 +41,47 @@ export const ROLE_SHORT: Record<Role, string> = {
   's3*': 'S3*',
   s4: 'S4',
   s5: 'S5',
+}
+
+export const REVIEW_TRIGGER_LABEL: Record<ContractReviewTrigger, string> = {
+  repeated_failure: 'Repeated failed audits',
+  leaf_blocked: 'Leaf blocked',
+  continues_exhausted: 'Out of continues',
+  empty_note: 'Empty note',
+}
+
+export const REVIEW_DECISION_LABEL: Record<ContractReviewDecision, string> = {
+  revise: 'Revised',
+  guide: 'Guided',
+  escalate: 'Escalated',
+}
+
+/** The parts of an audit summary (sutra/vsm/drivers/audit.py writes the prefixes and the trailing key). */
+export interface AuditSummary {
+  /** Resubmitted with the same files and contract, so the previous audit stands. */
+  unchanged: boolean
+  /** Sutra's own code checks that failed ("Sutra's code checks failed: a; b"), or null if none did. */
+  codeChecks: string[] | null
+  /** What S3* said, without Sutra's bookkeeping. */
+  text: string
+}
+
+const UNCHANGED = 'Resubmitted unchanged (same files, same contract), so the last audit stands: '
+const CODE_FAILED = "Sutra's code checks failed"
+const SEEN_KEY = /\n?Sutra audited files and contract [0-9a-f]{12}\s*$/
+
+export function parseAuditSummary(summary: string): AuditSummary {
+  let rest = summary.replace(SEEN_KEY, '')
+  const unchanged = rest.startsWith(UNCHANGED)
+  if (unchanged) rest = rest.slice(UNCHANGED.length)
+  let codeChecks: string[] | null = null
+  if (rest.startsWith(CODE_FAILED)) {
+    const nl = rest.indexOf('\n')
+    const line = nl < 0 ? rest : rest.slice(0, nl)
+    codeChecks = line.slice(CODE_FAILED.length).replace(/^\s*[:.]\s*/, '').split(/;\s*/).filter(Boolean)
+    rest = nl < 0 ? '' : rest.slice(nl + 1)
+  }
+  return { unchanged, codeChecks, text: rest.trim() }
 }
 
 export const TRIGGER_LABEL: Record<AlgedonicTrigger, string> = {
@@ -98,8 +147,23 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
       return { text: `${e.title} created${e.parent_id ? ` under ${name(e.parent_id)}` : ''}`, tone: 'info' }
     case 'unit_kind_changed':
       return { text: `${name(e.unit_id)} became a viable system`, tone: 'info' }
-    case 'contract_signed':
-      return { text: `Contract signed with ${name(e.contract.unit_id)}: ${e.contract.goal}`, tone: 'neutral' }
+    case 'contract_signed': {
+      const id = e.contract.unit_id || e.unit_id
+      const version = s?.units[id ?? '']?.contractVersions.findIndex((v) => v.seq === e.seq) ?? -1
+      return version > 0
+        ? { text: `Contract revised with ${name(id)}: ${e.contract.goal}`, tone: 'info' }
+        : { text: `Contract signed with ${name(id)}: ${e.contract.goal}`, tone: 'neutral' }
+    }
+    case 'contract_review_requested':
+      return {
+        text: `${name(e.parent_unit_id)} reviewing ${e.criterion_id ? `criterion ${e.criterion_id}` : 'the contract'} of ${name(e.unit_id)} (${REVIEW_TRIGGER_LABEL[e.trigger].toLowerCase()}): ${e.reason}`,
+        tone: 'warn',
+      }
+    case 'contract_reviewed':
+      return {
+        text: `${REVIEW_DECISION_LABEL[e.decision]} ${name(e.unit_id)}'s contract${e.notes ? `: ${e.notes}` : ''}`,
+        tone: e.decision === 'escalate' ? 'bad' : 'info',
+      }
     case 'analysis_recorded':
       return { text: `S4 analysis: ${e.analysis.activities.map((a) => a.name).join(', ')}`, tone: 'neutral' }
     case 'split_proposed':
@@ -145,7 +209,7 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
       return { text: `${name(e.unit_id)} submitted: ${e.summary}`, tone: 'info' }
     case 'audit_completed':
       return {
-        text: `${name(e.unit_id)} S3* ${e.result.passed ? 'passed' : 'rejected'} ${name(e.result.unit_id)}: ${e.result.summary}`,
+        text: auditText(e.result.passed, name(e.unit_id), name(e.result.unit_id), parseAuditSummary(e.result.summary)),
         tone: e.result.passed ? 'good' : 'bad',
       }
     case 'rework_routed':
@@ -230,6 +294,13 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
   }
 }
 
+function auditText(passed: boolean, auditor: string, subject: string, a: AuditSummary) {
+  const said = a.text ? `: ${a.text}` : ''
+  if (a.codeChecks) return `Sutra's code checks failed for ${subject}: ${a.codeChecks.join('; ')}${a.text ? `. S3* also said: ${a.text}` : ''}`
+  if (a.unchanged) return `${subject} resubmitted unchanged; ${auditor} S3*'s last audit stands${said}`
+  return `${auditor} S3* ${passed ? 'passed' : 'rejected'} ${subject}${said}`
+}
+
 /** Events worth a marker on the replay scrubber. */
 export function milestoneOf(e: SutraEvent): { tone: EventTone; label: string } | null {
   switch (e.type) {
@@ -242,7 +313,11 @@ export function milestoneOf(e: SutraEvent): { tone: EventTone; label: string } |
     case 'approval_requested':
       return { tone: 'warn', label: e.title }
     case 'audit_completed':
-      return e.result.passed ? null : { tone: 'bad', label: 'Audit rejected' }
+      return e.result.passed ? null : { tone: 'bad', label: parseAuditSummary(e.result.summary).codeChecks ? 'Code checks failed' : 'Audit rejected' }
+    case 'contract_review_requested':
+      return { tone: 'warn', label: 'Contract review' }
+    case 'contract_reviewed':
+      return { tone: e.decision === 'escalate' ? 'bad' : 'info', label: `Contract ${REVIEW_DECISION_LABEL[e.decision].toLowerCase()}` }
     case 'conflict_raised':
       return { tone: 'warn', label: 'Conflict' }
     case 'driver_failed':

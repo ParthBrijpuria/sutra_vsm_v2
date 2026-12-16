@@ -22,6 +22,8 @@ function newUnit(id: string, seq: number, ts: string): UnitModel {
     checks: {},
     policy: EMPTY_POLICY,
     contract: null,
+    contractVersions: [],
+    contractReviews: [],
     analysis: null,
     createdSeq: seq,
     createdTs: ts,
@@ -192,9 +194,36 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       break
     case 'contract_signed': {
       const id = e.contract.unit_id || e.unit_id!
-      unit(s, id, e).contract = e.contract
+      const u = unit(s, id, e)
+      u.contract = e.contract
+      u.contractVersions.push({ seq: e.seq, ts: e.ts, contract: e.contract })
       touch(s, id, e)
       if (e.unit_id) markActive(s, s.units[id].parentId ?? id, 's3', e.seq)
+      break
+    }
+    case 'contract_review_requested': {
+      const u = unit(s, e.unit_id!, e)
+      u.contractReviews.push({
+        seq: e.seq,
+        ts: e.ts,
+        parentId: e.parent_unit_id,
+        criterionId: e.criterion_id || null,
+        trigger: e.trigger,
+        reason: e.reason,
+        outcome: null,
+      })
+      touch(s, e.unit_id, e)
+      touch(s, e.parent_unit_id, e)
+      markActive(s, e.parent_unit_id, 's3', e.seq)
+      break
+    }
+    case 'contract_reviewed': {
+      const u = unit(s, e.unit_id!, e)
+      const review = u.contractReviews.find((r) => r.seq === e.request_seq)
+      if (review) review.outcome = { seq: e.seq, ts: e.ts, decision: e.decision, notes: e.notes ?? '' }
+      touch(s, e.unit_id, e)
+      touch(s, e.parent_unit_id, e)
+      markActive(s, e.parent_unit_id, 's3', e.seq)
       break
     }
     case 'analysis_recorded': {

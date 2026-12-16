@@ -151,6 +151,62 @@ describe('Unit detail', () => {
   })
 })
 
+describe('Contract reviews', () => {
+  const base = () => {
+    const s = foldUntil('split')
+    let seq = FIXTURES.split.at(-1)!.seq
+    const ts = '2026-12-16T11:00:00Z'
+    const ev = (e: Record<string, unknown>) => applyEvent(s, { seq: ++seq, ts, project_id: 'p-split', ...e } as SutraEvent)
+    return { s, ev, next: () => seq + 1 }
+  }
+
+  it('shows the review, then the revised contract with a diff, and code checks apart from S3*', async () => {
+    quietStore()
+    const { s, ev, next } = base()
+    ev({ unit_id: 'u-be', type: 'audit_completed', result: { unit_id: 'u-be', level: 'deliverable', passed: false, results: [],
+      summary: "Sutra's code checks failed: deliverable manifest: entry point missing; tests: 2 failing\nThe API returns floats.\nSutra audited files and contract 0123456789ab" } })
+    const requestSeq = next()
+    ev({ unit_id: 'u-be', type: 'contract_review_requested', parent_unit_id: 'u-root', criterion_id: 'c1', trigger: 'repeated_failure', reason: 'Failed three audits on the same criterion' })
+    const view = render(
+      <TooltipProvider>
+        <UnitDetail state={s} projectId="p-split" unit={s.units['u-be']} onClose={() => {}} />
+      </TooltipProvider>,
+    )
+    await flush()
+    const review = screen.getByTestId('contract-review')
+    expect(review).toHaveTextContent('Root reviewing criterion c1')
+    expect(review).toHaveTextContent('Failed three audits on the same criterion')
+    expect(review).toHaveTextContent("Waiting for Root's S3")
+    expect(screen.getByText('Under review')).toBeInTheDocument()
+    expect(screen.queryByTestId('contract-revised')).toBeNull()
+
+    ev({ unit_id: 'u-be', type: 'contract_reviewed', parent_unit_id: 'u-root', request_seq: requestSeq, decision: 'revise', notes: 'Amounts in paise' })
+    ev({ unit_id: 'u-root', type: 'contract_signed', contract: { id: 'k-u-be-2', unit_id: 'u-be', goal: 'API, storage and settlement logic',
+      acceptance: [{ id: 'c1', description: 'Backend works as described, amounts in integer paise', check: '' }],
+      budget: { cost_usd: 3, turns: 150, seconds: 1800 }, provides: ['i-api'], consumes: [], notes: '' } })
+    view.rerender(
+      <TooltipProvider>
+        <UnitDetail state={structuredClone(s)} projectId="p-split" unit={structuredClone(s.units['u-be'])} onClose={() => {}} />
+      </TooltipProvider>,
+    )
+    await flush()
+    expect(screen.getByTestId('contract-review')).toHaveTextContent('Revised: Amounts in paise')
+    expect(screen.queryByText('Under review')).toBeNull()
+    expect(screen.getByTestId('contract-revised')).toHaveTextContent('Revised')
+    await userEvent.click(screen.getByRole('button', { name: /What changed/ }))
+    const diff = screen.getByTestId('contract-diff')
+    expect(within(diff).getByText('Backend works as described', { selector: '.line-through' })).toBeInTheDocument()
+    expect(within(diff).getByText('Backend works as described, amounts in integer paise')).toBeInTheDocument()
+    expect(diff).toHaveTextContent('Budget')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Outputs' }))
+    const checks = screen.getByTestId('code-checks-failed')
+    expect(within(checks).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['deliverable manifest: entry point missing', 'tests: 2 failing'])
+    expect(screen.getByText('The API returns floats.')).toBeInTheDocument()
+    expect(screen.queryByText(/Sutra audited files and contract/)).toBeNull()
+  })
+})
+
 describe('Intake', () => {
   it('collects answers and sends them', async () => {
     const { source } = quietStore()

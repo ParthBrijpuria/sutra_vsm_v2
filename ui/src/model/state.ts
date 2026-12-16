@@ -9,6 +9,8 @@ import type {
   CheckLevel,
   Conflict,
   Contract,
+  Decision as ContractReviewDecision,
+  Trigger as ContractReviewTrigger,
   DeliverableManifest,
   FailureAnalysis,
   FollowUpClassification,
@@ -62,6 +64,24 @@ export interface AuditRecord {
   result: AuditResult
 }
 
+/** One signed version of a unit's contract. A later contract_signed for the same unit is a revision. */
+export interface ContractVersion {
+  seq: number
+  ts: string
+  contract: Contract
+}
+
+/** A parent S3's review of a child's contract (contract_review_requested, then contract_reviewed). */
+export interface ContractReviewModel {
+  seq: number
+  ts: string
+  parentId: string
+  criterionId: string | null
+  trigger: ContractReviewTrigger
+  reason: string
+  outcome: { seq: number; ts: string; decision: ContractReviewDecision; notes: string } | null
+}
+
 export interface UnitModel {
   id: string
   parentId: string | null
@@ -73,6 +93,10 @@ export interface UnitModel {
   checks: Partial<Record<CheckLevel, boolean>>
   policy: Policy
   contract: Contract | null
+  /** Every signed contract, oldest first; `contract` is the last. */
+  contractVersions: ContractVersion[]
+  /** Reviews of this unit's contract by its parent's S3, oldest first. */
+  contractReviews: ContractReviewModel[]
   analysis: S4Analysis | null
   createdSeq: number
   createdTs: string
