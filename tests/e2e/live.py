@@ -84,6 +84,10 @@ class UnitHeldFailure(AssertionError):
     """A unit is held waiting for a human's note and the scenario gave none: fail fast with its reason."""
 
 
+class DriverFailure(AssertionError):
+    """A role driver failed again after the harness retried it (or can't be retried): fail fast with its error."""
+
+
 # ---------------------------------------------------------------- fake scripts
 def step(role: str, unit: str | None = None, purpose: str | None = None, *, structured: Any = None,
          tools: tuple = (), cost: float = 0.01, turns: int = 1, ok: bool = True, error_kind: str | None = None,
@@ -120,6 +124,9 @@ class Approver:
     - change requests: approve when `change_requests` is True
     - held units (`UnitHeld`): sent `held_notes[unit_id]`, else `held_note`; with neither the run fails at
       once (`UnitHeldFailure`, with the unit's reason). A held unit is never stopped by the harness
+    - driver failures (`DriverFailed`): retried via POST /units/{uid}/retry, as the UI's Retry button does, up to
+      `driver_retries` times per (unit, role); one more failure, or one that isn't retryable, fails the run at
+      once (`DriverFailure`, with the error and the last events; the project is cancelled)
     - loop guard: more than `max_same` approvals of the same kind and title for one unit, or more than
       `max_total` in all, fail the run (`ApprovalLoop`, the project is cancelled) instead of answering forever
     """
@@ -134,8 +141,10 @@ class Approver:
     held_notes: dict[str, str] = field(default_factory=dict)
     max_same: int = 5
     max_total: int = 60
+    driver_retries: int = 1
     decided: list[tuple[str, dict]] = field(default_factory=list)
     asked: dict[tuple[str | None, str, str], int] = field(default_factory=dict)  # (unit, kind, title) -> count
+    retried: dict[tuple[str | None, str], list[int]] = field(default_factory=dict)  # (unit, role) -> failure seqs
 
     def guard(self, ap: ApprovalView) -> str | None:
         """Count an approval about to be answered; why the run is looping, or None."""
@@ -359,6 +368,21 @@ class Project:
                                        f"{hold.reason!r}; last events: {last}")
             self.approver.decided.append((f"held-{hold.seq}", {"note": note}))
             self.api.post(f"/api/projects/{self.id}/units/{uid}/note", {"note": note})
+        for seq, fail in sorted(s.driver_failures.items()):
+            key = (fail.unit_id, fail.role.value)
+            done = self.approver.retried.setdefault(key, [])
+            if seq in done:
+                continue  # retried; the DriverRetried event is on its way
+            if not fail.retryable or len(done) >= self.approver.driver_retries:
+                last = [f"{ev.seq} {ev.type} {ev.unit_id or ''}".rstrip() for ev in self.events[-12:]]
+                why = "not retryable" if not fail.retryable else f"failed again after {len(done)} retry(s)"
+                try:
+                    self.api.post(f"/api/projects/{self.id}/control", {"action": "cancel"})
+                finally:
+                    raise DriverFailure(f"driver {fail.role.value}@{fail.unit_id} {why}: {fail.error[:500]}; "
+                                        f"last events: {last}")
+            done.append(seq)
+            self.api.post(f"/api/projects/{self.id}/units/{fail.unit_id}/retry", {"failure_seq": seq})
 
     def report_pending(self) -> bool:
         """Ready, but the run report hasn't been rewritten since: VSM's ReportDriver rewrites the file when

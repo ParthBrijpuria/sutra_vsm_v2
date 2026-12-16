@@ -158,6 +158,61 @@ def test_a_unit_held_again_and_again_is_a_loop():
     assert len([x for x, _ in api.posts if x.endswith("/note")]) == 5
 
 
+class FailingApi(LoopingApi):
+    """A stub server whose S3 driver fails; a retry runs it again, which fails `fails` more times in all."""
+
+    def __init__(self, fails: int = 1, retryable: bool = True) -> None:
+        self.fails, self.retryable = fails, retryable
+        super().__init__()
+
+    def ask(self) -> None:
+        self.n += 1
+        if self.n <= self.fails:
+            self.events.append(self.e.DriverFailed(
+                ts=self.ts, project_id="p-loop", unit_id="u-root", role="s3", trigger_seq=1,
+                error=f"S3 first structure invalid after its repair ({self.n})", retryable=self.retryable))
+
+    def post(self, path: str, body=None):
+        self.posts.append((path, body))
+        if path.endswith("/retry"):
+            self.events.append(self.e.DriverRetried(ts=self.ts, project_id="p-loop", unit_id="u-root",
+                                                    role="s3", failure_seq=body["failure_seq"]))
+            self.ask()
+
+
+def test_a_failed_driver_is_retried_once_like_the_ui_would():
+    api = FailingApi(fails=1)
+    p = looping_project(Approver(), api)
+    for _ in range(3):
+        p.tick()
+    assert api.posts == [("/api/projects/p-loop/units/u-root/retry", {"failure_seq": 2})]
+    assert not p.state.driver_failures
+
+
+def test_a_driver_that_fails_again_after_its_retry_fails_the_run_with_its_error():
+    from .live import DriverFailure
+
+    api = FailingApi(fails=2)
+    p = looping_project(Approver(), api)
+    with pytest.raises(DriverFailure, match=r"driver s3@u-root failed again after 1 retry\(s\): "
+                                            r"S3 first structure invalid after its repair \(2\); last events: .*"
+                                            r"driver_retried"):
+        for _ in range(5):
+            p.tick()
+    retries = [x for x, _ in api.posts if x.endswith("/retry")]
+    assert len(retries) == 1 and api.posts[-1] == ("/api/projects/p-loop/control", {"action": "cancel"})
+
+
+def test_a_driver_failure_that_cannot_be_retried_fails_at_once():
+    from .live import DriverFailure
+
+    api = FailingApi(fails=1, retryable=False)
+    p = looping_project(Approver(), api)
+    with pytest.raises(DriverFailure, match="not retryable"):
+        p.tick()
+    assert api.posts == [("/api/projects/p-loop/control", {"action": "cancel"})]
+
+
 def test_waiting_for_ready_also_waits_for_the_report_written_after_it():
     """The race behind the flaky s4 [fake]: the run report is rewritten after Ready; a check that reads it
     between the Ready event and that rewrite can see a half-written file."""

@@ -406,6 +406,12 @@ startup check for the Claude CLI.
     - the kill lands 6 s into a leaf turn (`MID_TURN_S`), with a longer goal (a 40-line poem and 20 facts);
     - it fails clearly if the project ends first;
     - it refreshes right before the kill, and asserts that the restart closed a leaf call as "interrupted".
+- **The live harness retries a failed driver once** (real s8 run 1 stalled on a `DriverFailed`):
+  - `tick` posts `/units/{uid}/retry` with the failure's seq, as the UI's Retry does, up to
+    `Approver.driver_retries` (1) per (unit, role);
+  - a further failure of that driver, or one that isn't retryable, cancels the project and raises `DriverFailure`
+    with the error and the last 12 events;
+  - stub tests: retried once and recovered; failed again; not retryable.
 
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
