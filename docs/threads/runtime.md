@@ -138,6 +138,11 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
   - **Not my code or my commands.** Runtime kills only trees it started, by PID: `kill_process_tree` runs `taskkill /PID <its own child> /T /F` and the job is closed. No test or command of mine uses `/IM`, `-Name`, a port or a pattern. Today I ran pytest on my suites, one `claude -p` cost probe in my scratchpad, and read-only `Get-CimInstance` listings. I also checked that a probe I ran left nothing behind. I killed nothing.
   - **The likely culprit is the units themselves.** The saved transcripts of the earlier s2 run (15:07–15:10 UTC) show leaf and S3* sessions running broad kills: `Get-NetTCPConnection -LocalPort 8000 ... | Stop-Process -Id $_.OwningProcess`, `pkill -f "python server.py"`, and `Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { CreationDate in a window and CommandLine -match 'server\.py$' } | Stop-Process`. The 15:35 rerun has no saved artifacts, so I can't prove it, but a unit stopping "whatever is on port N" or "python.exe processes matching X" would take down the demo server or the run's own `sutra` process if they matched. The sandbox now blocks all of these.
 
+- **`raise_signal` declines repeats (VSM 187a635):** before appending, the handler calls `sutra.vsm.signals.redundant_signal(events, unit, trigger, now)`, imported only when needed. If it gives a reason, the tool returns `{"ok": false, "declined": reason}` and appends nothing.
+  - `now` is the handler's injected clock, which is `utc_now` in production.
+  - If VSM can't be imported, the signal is raised as before: it is never silently dropped.
+  - Tests cover: declined while the same signal waits for the human, with nothing appended; another unit is not a repeat; a child's `repeated_audit_failure` goes to its parent first.
+
 ## In progress
 - **`check_manifest` (VSM Q16, orchestrator request 2026-12-16):**
   - A new MCP tool for the `leaf` and `s3` roles. Input `{}`, read-only (no event, no permission prompt).

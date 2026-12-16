@@ -195,6 +195,15 @@ class SutraToolHandlers:
         return {"ok": True}
 
     async def _t_raise_signal(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        # VSM 187a635: decline a signal the human has already been asked about (pending, or just decided).
+        try:
+            from sutra.vsm.signals import redundant_signal
+        except ImportError:  # VSM unavailable: a signal is never silently dropped
+            redundant_signal = None
+        if redundant_signal is not None:
+            reason = redundant_signal(await self.store.read(ctx.project_id), ctx.unit_id, data.trigger, self.clock())
+            if reason:
+                return {"ok": False, "declined": reason}
         signal_id = self.new_id("sig")
         await self._append(
             ev.AlgedonicSignalRaised(**self._base(ctx), signal_id=signal_id, trigger=data.trigger, detail=data.detail)

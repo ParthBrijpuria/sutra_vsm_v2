@@ -199,3 +199,29 @@ async def test_check_manifest_role_gate_and_no_workspace(env):
         await h.call(ctx(Role.S4, "u-root"), "check_manifest", {})
     assert await h.call(ctx(), "check_manifest", {}) == {
         "ok": False, "problems": ["the project has no workspace (no project_created event)"]}
+
+
+# ------------------------------------------------------------ raise_signal declines repeats (VSM 187a635)
+async def test_raise_signal_declined_while_the_same_signal_waits_for_the_human(env):
+    store, h = env
+    first = await h.call(ctx(), "raise_signal", {"trigger": "s3_s4_deadlock", "detail": "S4 and S3 disagree"})
+    assert first["ok"] is True
+    await store.append(ev.ApprovalRequested(ts=T, project_id=P, unit_id="u-a", approval_id="ap-1",
+                                            kind=ev.ApprovalKind.SIGNAL, title="t", detail="d",
+                                            signal_id=first["signal_id"]))
+    before = len(store.all(P))
+    again = await h.call(ctx(), "raise_signal", {"trigger": "s3_s4_deadlock", "detail": "still"})
+    assert again["ok"] is False and "already waiting" in again["declined"]
+    assert len(store.all(P)) == before  # nothing appended
+    # another unit, or another trigger, is not a repeat
+    other = await h.call(ctx(unit="u-root"), "raise_signal", {"trigger": "s3_s4_deadlock", "detail": "x"})
+    assert other["ok"] is True and store.all(P)[-1].type == "algedonic_signal_raised"
+
+
+async def test_raise_signal_repeated_audit_failure_goes_to_the_parent_first(env):
+    """VSM's third rule: a child's repeated_audit_failure is for its parent's S3 to renegotiate first."""
+    store, h = env
+    before = len(store.all(P))
+    out = await h.call(ctx(), "raise_signal", {"trigger": "repeated_audit_failure", "detail": "3 fails"})
+    assert out["ok"] is False and out["declined"]
+    assert len(store.all(P)) == before
