@@ -3,6 +3,19 @@
 Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scripts/`, `tests/runner|mcp|workspace/`.
 
 ## Done
+- **Orchestrator items (2026-12-16):**
+  - `test_real_mcp_server_process` is hardened.
+    - It waits until the relay (on an OS-chosen free port) accepts connections, then starts the server with an explicit cwd and `PYTHONPATH`.
+    - Startup (the MCP handshake) has a 60 s limit and the whole test a 120 s limit.
+    - It retries once, and only when startup failed; a wrong answer after startup fails at once.
+    - `stdio_client` kills the server's process tree on exit, including after a timeout.
+    - The full `uv run pytest -q` ran 3×. The relay test passed every time. Run 1 had 2 VSM prompt-test failures that didn't recur.
+  - **`publish_interface` now calls VSM's `sutra.vsm.interfaces.check_interface`** through `sutra/mcp/interfaces.py`.
+    - That adapter loads the project's events and its workspace (from `project_created`) and runs the check off the event loop.
+    - It is the default validator of `SutraToolHandlers`, so fake and real runs behave the same.
+    - VSM is imported lazily. If it can't be imported, the publish is rejected ("interface check unavailable"), never silently accepted.
+    - The injected validator's signature is now `(ToolContext, interface_id, path)`.
+    - Tested against `split.jsonl`: a valid publish passes, a missing file and a wrong provider fail with VSM's messages. **Note:** VSM's `interfaces.py` was uncommitted when I tested; the test skips if it's absent.
 - **Run button per 54aab3c (2026-12-16).** `DeliverableRunner(store, on_output=callback)`:
   - `start(workspace, item, user_initiated=True, project_id=…, index=…, kind="run"|"serve")` writes `deliverable_run_started {run_id, index, command}` (the run or serve command; setup steps show up in the output as `$ …` lines) and returns a `RunHandle`.
   - Each stdout or stderr line goes to `on_output(RunOutput(run_id, stream, text))`. The text keeps its `\n`. **The callback may be sync or async**, and its exceptions are swallowed so a broken listener can't stop a run. Output chunks are never events.

@@ -1,7 +1,9 @@
 """The relay end to end: the real MCP server process talking stdio, forwarding to the relay."""
 
+import asyncio
 import json
 import sys
+from pathlib import Path
 from datetime import datetime, timezone
 
 import pytest
@@ -73,28 +75,64 @@ async def test_violation_from_sync_client(relay):
     assert e.type == "policy_violation_blocked" and e.tool_name == "Write" and e.unit_id == "u-a"
 
 
+REPO = Path(__file__).resolve().parents[2]
+STARTUP_TIMEOUT_S = 60  # spawn + import + MCP initialize, generous for a loaded machine
+TEST_TIMEOUT_S = 120
+
+
+async def _wait_relay_ready(r) -> None:
+    """The relay listens on a free port chosen by the OS; check it accepts connections."""
+    for _ in range(50):
+        try:
+            _, w = await asyncio.open_connection(r.host, r.port)
+            w.close()
+            return
+        except OSError:
+            await asyncio.sleep(0.1)
+    raise AssertionError("relay never accepted connections")
+
+
 async def test_real_mcp_server_process(relay, tmp_path):
     r, store = relay
+    await _wait_relay_ready(r)
     token = r.register(ToolContext(P, "u-a", Role.LEAF))
     cfg = tmp_path / "sutra-mcp.json"
     cfg.write_text(json.dumps({
         "project_id": P, "unit_id": "u-a", "role": "leaf", "tools": ROLE_TOOLS[Role.LEAF],
         "permission_prompts": True, "relay": {"host": r.host, "port": r.port, "token": token},
     }))
-    params = StdioServerParameters(command=sys.executable, args=["-m", "sutra.mcp.server", "--config", str(cfg)])
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "sutra.mcp.server", "--config", str(cfg)], cwd=str(REPO),
+        env={"PYTHONPATH": str(REPO), "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"},
+    )
     errlog_path = tmp_path / "server-stderr.txt"
-    with errlog_path.open("w", encoding="utf-8") as errlog:
-        try:
-            await _exercise_server(params, errlog, store)
-        except BaseException as exc:
-            errlog.flush()
-            raise AssertionError(f"MCP server failed; its stderr:\n{errlog_path.read_text(encoding='utf-8')}") from exc
+    # One retry, only for a slow or failed startup; a wrong answer after startup fails at once.
+    # (Exceptions may arrive wrapped in an ExceptionGroup by anyio, so a flag decides, not the type.)
+    for attempt in (1, 2):
+        state = {"started": False}
+        with errlog_path.open("w", encoding="utf-8") as errlog:
+            try:
+                async with asyncio.timeout(TEST_TIMEOUT_S):
+                    await _exercise_server(params, errlog, store, state)
+                return
+            except BaseException as exc:  # noqa: BLE001
+                if isinstance(exc, (KeyboardInterrupt, asyncio.CancelledError)):
+                    raise
+                errlog.flush()
+                if not state["started"] and attempt == 1:
+                    continue
+                what = "failed" if state["started"] else "never started"
+                raise AssertionError(f"MCP server {what}; its stderr:\n{errlog_path.read_text(encoding='utf-8')}") from exc
 
 
-async def _exercise_server(params, errlog, store):
+async def _exercise_server(params, errlog, store, state):
+    # stdio_client terminates the server's process tree when this block exits, including
+    # on timeout or failure, so no server outlives the test.
     async with stdio_client(params, errlog=errlog) as (read, write):
-        async with ClientSession(read, write, read_timeout_seconds=60) as session:
-            await session.initialize()
+        async with ClientSession(read, write, read_timeout_seconds=STARTUP_TIMEOUT_S) as session:
+            async with asyncio.timeout(STARTUP_TIMEOUT_S):
+                await session.initialize()
+            state["started"] = True
             names = {t.name for t in (await session.list_tools()).tools}
             assert names == set(ROLE_TOOLS[Role.LEAF]) | {"permission_prompt"}
 

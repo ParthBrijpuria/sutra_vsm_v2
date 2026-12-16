@@ -125,7 +125,8 @@ async def test_conflicts_signals_approvals(env):
 async def test_publish_interface_with_validator(env):
     store, _ = env
 
-    async def validator(project_id, interface_id, path):
+    async def validator(caller, interface_id, path):
+        assert caller.unit_id == "u-a"
         return [] if path.endswith(".json") else ["not json"]
 
     h = SutraToolHandlers(store, clock=lambda: T, interface_validator=validator)

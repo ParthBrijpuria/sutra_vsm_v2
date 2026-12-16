@@ -26,8 +26,8 @@ from sutra.core.tools import PERMISSION_TOOL, ROLE_TOOLS, TOOL_INPUTS
 
 Clock = Callable[[], datetime]
 IdFactory = Callable[[str], str]
-# (project_id, interface_id, path) -> list of problems; empty means valid.
-InterfaceValidator = Callable[[str, str, str], Awaitable[list[str]]]
+# (caller, interface_id, path) -> list of problems; empty means valid.
+InterfaceValidator = Callable[["ToolContext", str, str], Awaitable[list[str]]]
 
 
 def utc_now() -> datetime:
@@ -63,6 +63,11 @@ class SutraToolHandlers:
         self.store = store
         self.clock = clock
         self.new_id = new_id
+        if interface_validator is None:
+            # Default: VSM's S2 registry check (sutra.mcp.interfaces), the same in fake and real runs.
+            from sutra.mcp.interfaces import vsm_interface_validator
+
+            interface_validator = vsm_interface_validator(store)
         self.interface_validator = interface_validator
 
     # ------------------------------------------------------------ public
@@ -136,9 +141,7 @@ class SutraToolHandlers:
         return {"ok": True, "status": "submitted for audit"}
 
     async def _t_publish_interface(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
-        problems: list[str] = []
-        if self.interface_validator is not None:
-            problems = await self.interface_validator(ctx.project_id, data.interface_id, data.path)
+        problems = await self.interface_validator(ctx, data.interface_id, data.path)
         await self._append(
             ev.InterfacePublished(
                 **self._base(ctx), interface_id=data.interface_id, path=data.path,
