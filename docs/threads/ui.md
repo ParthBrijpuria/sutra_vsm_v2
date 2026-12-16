@@ -32,9 +32,29 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
 
 - **Answers to Q2/Q3** (54aab3c, fb4619c): `deliverable_run_started` / `deliverable_run_finished` folded into `deliverableRuns`; `run_output` WebSocket frames collected per run in the store (ephemeral, not in the event log); `stopDeliverableRun` and `deliverableRunLog` on both sources. The mock simulates output and finishes scripts on its own; servers run until stopped. Approvals link to change requests and signals by id (order fallback only for older streams). Tests: `src/source/mock.test.ts`.
 
+- **Milestone 3 done** (every other view, component tests, Playwright smoke):
+  - Right rail (400px): Activity / Approvals / Timeline / Output tabs; it becomes the unit detail panel when a unit is selected. The chat composer stays open at the bottom.
+  - **Unit detail**: breadcrumb, state and ticks, unit Pause/Resume/Cancel. Overview shows working now, contract criteria with S3* evidence, budget bundle with reserve, meta-system activity, S2 decision board (**superseded decisions struck through via `ConflictResolved.replaces`**), conflicts, splits with rubric scores, and policy. Further tabs: Events, Outputs, Transcript.
+  - **Approvals**: a waiting list and a decided list. Permissions offer Allow once / For this unit / For this run / Deny. Signals, escalations and change requests carry their options and an optional note. Read-only while scrubbed back.
+  - **Timeline**: newest first, quiet events hidden behind a switch; clicking a row moves the scrubber there.
+  - **Chat**: intake history, questions answered inline, a reclassify link, change-request cards (status, queue position, routes, edit/withdraw while queued, links to approvals and diffs). Top-up preset defaults to Small.
+  - **Intake**: goal, S5 questions with an answer form, identity card (statement, TASCOI, root contract), S4 analysis, preview graph (the proposed structure folded into a throwaway state and drawn by the same graph), and a sticky Approve / Edit (notes → Redesign) / Cancel bar.
+  - **New project**: goal box, budget bundle cards, optional name, workspace and goal brief (scope, must-not list).
+  - **Failure view**: cause, failed and still-usable units, suggested fixes (each one sends a change request with a Medium top-up). Status banners above the graph: failed, open signals, rate limit, paused, cancelled.
+  - **Deliverables**: Open, Show in folder, Run/Stop with live `run_output` streaming (full log as a fallback), how-to-run instructions.
+  - **Changes**: diff per change request in a dialog, rollback with a confirm step, snapshot list. **Run report**: stats, identity, splits, conflicts, rework, full report.
+  - **Settings**: models per role, depth cap, concurrency, reserve %, retries, algedonic thresholds, organisation rules / never-do / ask-before-outbound, read-only budget presets. **Connector allowlist starts empty, with "Add Gmail" offered** and the other connectors from the CLI in a menu. A save bar appears for unsaved changes. CLI health is shown at the top.
+  - Bugs fixed along the way:
+    - Scrubbing to 0 unmounted the scrubber and dropped keyboard focus.
+    - Views treated "no store entry" as replay mode, which disabled their actions.
+  - Tests:
+    - `src/components/components.test.tsx` (jsdom): sidebar sections, permission scopes, signal options, scrubber keys, unit detail contract and superseded board, intake answers and decision bar, change-request edit/withdraw, failure suggestions, settings connectors. 25 vitest tests in total.
+    - `e2e/smoke.spec.ts` (`npm run e2e`, starts its own Vite on :5287): each fixture plays to the end, then scrubs with Home/arrows/drag/End and opens each tab, with no page errors; Settings shows Gmail offered; New project starts intake. 5/5 pass.
+  - agy was not used. All code is Opus.
+
 ## In progress
 
-- Milestone 3: unit detail, approvals, timeline, chat box with change-request cards, intake flow, failure view, deliverables, run report, diffs/rollback, Settings, component tests and the Playwright smoke test.
+Nothing. Waiting for review feedback on milestones 2 and 3.
 
 ## Blocked on
 

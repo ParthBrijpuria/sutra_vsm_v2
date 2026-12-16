@@ -1,0 +1,231 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from 'vitest'
+import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import type { SutraEvent } from '@/model/events'
+import { applyEvent } from '@/model/fold'
+import { FIXTURES } from '@/source/mock'
+import { foldUntil, quietStore } from '@/test/helpers'
+import { Sidebar } from './shell/sidebar'
+import { ApprovalCard, ApprovalsPanel } from './project/approvals'
+import { Scrubber } from './graph/scrubber'
+import { UnitDetail } from './project/unit-detail'
+import { IntakeView } from './intake/intake-view'
+import { ChangeRequestCard } from './project/chat'
+import { FailureView } from './project/output'
+import { GMAIL, SettingsView } from './settings/settings-view'
+
+const flush = () => act(() => new Promise((r) => setTimeout(r, 0)))
+
+describe('Sidebar', () => {
+  it('groups projects into approval, ready and failed sections', async () => {
+    const { store } = quietStore()
+    // p-small waits at its design approval; p-split is finished; p-failed failed.
+    const cut = FIXTURES.small.findIndex((x) => x.type === 'approval_resolved' && x.approval_id === 'ap-design')
+    store.receive('p-small', FIXTURES.small.slice(0, cut))
+    store.receive('p-split', FIXTURES.split)
+    store.receive('p-failed', FIXTURES.failed)
+    render(
+      <TooltipProvider>
+        <Sidebar route={{ name: 'home' }} />
+      </TooltipProvider>,
+    )
+    await flush()
+    const nav = screen.getByRole('navigation', { name: 'Projects' })
+    const headings = within(nav)
+      .getAllByText(/^(Needs your approval|Running|Ready|Failed)/)
+      .map((h) => h.textContent?.replace(/\d+$/, ''))
+    expect(headings).toEqual(['Needs your approval', 'Ready', 'Failed'])
+    expect(within(nav).getByText(/campus food/)).toBeInTheDocument()
+    expect(screen.getByText('New project')).toBeInTheDocument()
+  })
+})
+
+describe('Approvals', () => {
+  const pending = () => foldUntil('split', (e) => e.type === 'approval_resolved' && e.approval_id === 'ap-perm')
+
+  it('offers once / unit / run / deny for a permission and sends the scope', async () => {
+    const { source } = quietStore()
+    const spy = vi.spyOn(source, 'decideApproval').mockResolvedValue(undefined)
+    const s = pending()
+    const a = s.approvals['ap-perm']
+    expect(a.status).toBe('pending')
+    render(<ApprovalCard approval={a} state={s} projectId="p-split" />)
+    expect(screen.getByText('npm install', { selector: 'pre' })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'For this unit' }))
+    expect(spy).toHaveBeenLastCalledWith('p-split', 'ap-perm', expect.objectContaining({ approved: true, scope: 'unit' }))
+    await user.click(screen.getByRole('button', { name: 'For this run' }))
+    expect(spy).toHaveBeenLastCalledWith('p-split', 'ap-perm', expect.objectContaining({ approved: true, scope: 'run' }))
+    await user.click(screen.getByRole('button', { name: 'Deny' }))
+    expect(spy).toHaveBeenLastCalledWith('p-split', 'ap-perm', expect.objectContaining({ approved: false }))
+  })
+
+  it('shows a signal with its options and lists what is decided', async () => {
+    const { source } = quietStore()
+    const spy = vi.spyOn(source, 'decideApproval').mockResolvedValue(undefined)
+    const s = foldUntil('split', (e) => e.type === 'approval_resolved' && e.approval_id === 'ap-sig')
+    render(<ApprovalsPanel state={s} projectId="p-split" />)
+    const card = screen.getByTestId('approval-ap-sig')
+    expect(within(card).getByText(/Algedonic signal/)).toBeInTheDocument()
+    await userEvent.setup().click(within(card).getByRole('button', { name: 'Grant' }))
+    expect(spy).toHaveBeenLastCalledWith('p-split', 'ap-sig', expect.objectContaining({ approved: true, choice: 'grant' }))
+    expect(screen.getByText('Decided')).toBeInTheDocument()
+  })
+})
+
+describe('Scrubber', () => {
+  function Harness({ events, onCursor }: { events: SutraEvent[]; onCursor: (n: number | null) => void }) {
+    const [cursor, setCursor] = useState<number | null>(null)
+    return (
+      <Scrubber
+        events={events}
+        cursor={cursor}
+        onCursor={(n) => {
+          setCursor(n)
+          onCursor(n)
+        }}
+      />
+    )
+  }
+
+  it('moves through events from the keyboard and returns to live at the end', async () => {
+    const events = FIXTURES.small
+    const seen: (number | null)[] = []
+    render(<Harness events={events} onCursor={(n) => seen.push(n)} />)
+    const slider = screen.getByRole('slider', { name: 'Replay' })
+    slider.focus()
+    const user = userEvent.setup()
+    await user.keyboard('{Home}')
+    await user.keyboard('{ArrowRight}{ArrowRight}')
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}')
+    await user.keyboard('{ArrowLeft}')
+    await user.keyboard('{End}')
+    expect(seen).toEqual([0, 1, 2, 12, 11, null])
+  })
+})
+
+describe('Unit detail', () => {
+  it('shows the contract, audits and strikes superseded board decisions', async () => {
+    quietStore()
+    const s = foldUntil('split')
+    const last = FIXTURES.split.at(-1)!
+    applyEvent(s, {
+      ...last,
+      seq: last.seq + 1,
+      unit_id: 'u-be',
+      type: 'conflict_resolved',
+      conflict_id: 'cf1',
+      resolution: 'Paise only',
+      escalated_to_s3: false,
+      replaces: ['b1'],
+    } as SutraEvent)
+    render(
+      <TooltipProvider>
+        <UnitDetail state={s} projectId="p-split" unit={s.units['u-be']} onClose={() => {}} />
+      </TooltipProvider>,
+    )
+    await flush()
+    expect(screen.getByRole('heading', { name: 'Backend' })).toBeInTheDocument()
+    expect(screen.getByText('API, storage and settlement logic')).toBeInTheDocument()
+    expect(screen.getByText('Backend works as described')).toBeInTheDocument()
+    const b1 = screen.getByText(/float rupees/, { selector: 'li' })
+    const b2 = screen.getByText(/integer paise/, { selector: 'li' })
+    expect(b1).toHaveClass('line-through')
+    expect(b2).not.toHaveClass('line-through')
+  })
+})
+
+describe('Intake', () => {
+  it('collects answers and sends them', async () => {
+    const { source } = quietStore()
+    const spy = vi.spyOn(source, 'answerIntake').mockResolvedValue(undefined)
+    const s = foldUntil('small', (e) => e.type === 'intake_answered')
+    render(<IntakeView state={s} projectId="p-small" />, { wrapper: TooltipProvider })
+    await flush()
+    const send = screen.getByRole('button', { name: 'Send answers' })
+    expect(send).toBeDisabled()
+    const user = userEvent.setup()
+    await user.type(screen.getByRole('textbox', { name: 'Who is the main audience?' }), 'Students')
+    await user.click(send)
+    expect(spy).toHaveBeenCalledWith('p-small', ['Students'])
+  })
+
+  it('shows the identity card and approves or redesigns', async () => {
+    const { source } = quietStore()
+    const spy = vi.spyOn(source, 'decideDesign').mockResolvedValue(undefined)
+    const s = foldUntil('small', (e) => e.type === 'design_decided')
+    render(<IntakeView state={s} projectId="p-small" />, { wrapper: TooltipProvider })
+    await flush()
+    const card = screen.getByTestId('identity-card')
+    expect(within(card).getByText(/one-page report/)).toBeInTheDocument()
+    expect(within(card).getByText('Write the report')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Edit/ }))
+    await user.type(screen.getByPlaceholderText(/What should change/), 'Split research from writing')
+    await user.click(screen.getByRole('button', { name: 'Redesign' }))
+    expect(spy).toHaveBeenLastCalledWith('p-small', false, 'Split research from writing')
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await user.click(screen.getByRole('button', { name: /Approve/ }))
+    expect(spy).toHaveBeenLastCalledWith('p-small', true)
+  })
+})
+
+describe('Change request card', () => {
+  it('edits and withdraws a queued change request', async () => {
+    const { source } = quietStore()
+    const edit = vi.spyOn(source, 'editChangeRequest').mockResolvedValue(undefined)
+    const withdraw = vi.spyOn(source, 'removeChangeRequest').mockResolvedValue(undefined)
+    const s = foldUntil('split', (e) => e.type === 'change_routed')
+    const cr = Object.values(s.changeRequests)[0]
+    cr.status = 'queued'
+    cr.approvalId = null
+    render(<ChangeRequestCard cr={cr} state={s} projectId="p-split" />)
+    expect(screen.getByText(/Queued · #1/)).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Edit change request' }))
+    const box = screen.getByRole('textbox')
+    await user.clear(box)
+    await user.type(box, 'Add dark mode only')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(edit).toHaveBeenCalledWith('p-split', cr.id, 'Add dark mode only')
+    await user.click(screen.getByRole('button', { name: 'Withdraw change request' }))
+    expect(withdraw).toHaveBeenCalledWith('p-split', cr.id)
+  })
+})
+
+describe('Failure view', () => {
+  it('names the cause and sends a suggestion as a change request', async () => {
+    const { source } = quietStore()
+    const spy = vi.spyOn(source, 'sendFollowUp').mockResolvedValue(undefined as never)
+    const s = foldUntil('failed')
+    render(<FailureView state={s} projectId="p-failed" />)
+    expect(screen.getByText(/budget ran out/i)).toBeInTheDocument()
+    const first = s.failure!.suggestions[0]
+    await userEvent.setup().click(screen.getByText(first.title))
+    expect(spy).toHaveBeenCalledWith('p-failed', first.change_request, expect.objectContaining({ cost_usd: expect.any(Number) }))
+  })
+})
+
+describe('Settings', () => {
+  it('has no connectors by default, offers Gmail, and saves', async () => {
+    const { source } = quietStore()
+    const put = vi.spyOn(source, 'putSettings')
+    render(
+      <TooltipProvider>
+        <SettingsView />
+      </TooltipProvider>,
+    )
+    await screen.findByText('Settings')
+    const box = screen.getByTestId('connectors')
+    expect(within(box).getByText(/No connectors/)).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(within(box).getByRole('button', { name: /Add Gmail/ }))
+    expect(within(box).getByText('Gmail')).toBeInTheDocument()
+    expect(within(box).queryByRole('button', { name: /Add Gmail/ })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ organisation_policy: expect.objectContaining({ allowed_connectors: [GMAIL] }) }))
+  })
+})

@@ -234,7 +234,8 @@ export interface SutraState {
   units: Record<string, UnitModel>
   unitOrder: string[]
   interfaces: Record<string, InterfaceModel>
-  boards: Record<string, { seq: number; decision: BoardDecision }[]>
+  /** Decision boards by owning unit. Superseded decisions stay for history but are no longer in force. */
+  boards: Record<string, { seq: number; decision: BoardDecision; supersededSeq: number | null }[]>
   s2Messages: { seq: number; at: string | null; topic: string; text: string; deliveredTo: string[] }[]
   conflicts: Record<string, ConflictModel>
   rework: { seq: number; from: string; to: string; reason: string }[]

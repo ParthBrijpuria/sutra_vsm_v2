@@ -261,7 +261,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       break
     }
     case 'board_decision_posted':
-      ;(s.boards[e.board_of] ??= []).push({ seq: e.seq, decision: e.decision })
+      ;(s.boards[e.board_of] ??= []).push({ seq: e.seq, decision: e.decision, supersededSeq: null })
       markActive(s, e.board_of, 's2', e.seq)
       touch(s, e.board_of, e)
       break
@@ -291,6 +291,8 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       const c = s.conflicts[e.conflict_id]
       if (c) {
         c.resolution = { seq: e.seq, text: e.resolution, escalatedToS3: e.escalated_to_s3 ?? false }
+        const replaced = new Set(e.replaces ?? [])
+        for (const entry of s.boards[c.at] ?? []) if (replaced.has(entry.decision.id)) entry.supersededSeq = e.seq
         markActive(s, c.at, e.escalated_to_s3 ? 's3' : 's2', e.seq)
       }
       break

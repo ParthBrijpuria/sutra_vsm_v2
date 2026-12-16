@@ -56,6 +56,10 @@ describe('fold: split', () => {
     expect(s.interfaces['i-api'].published?.valid).toBe(true)
     expect(s.units['u-be'].splits[0].verdict?.verdict).toBe('approve')
     expect(s.boards['u-be']).toHaveLength(2)
+    const replaced = s.conflicts.cf1.resolution && FIXTURES.split.find((e) => e.type === 'conflict_resolved')
+    if (replaced && replaced.type === 'conflict_resolved' && replaced.replaces?.length) {
+      expect(s.boards['u-be'].filter((b) => b.supersededSeq !== null).map((b) => b.decision.id)).toEqual(replaced.replaces)
+    }
     expect(s.units['u-fe'].blockedOn).toBeNull()
   })
   it('resolves approvals and links the signal and change request', () => {
@@ -132,11 +136,16 @@ describe('fold: contract additions', () => {
       { type: 'change_request_edited', unit_id: null, change_request_id: 'crx', text: 'Add pie charts' },
       { type: 'change_request_queued', unit_id: null, change_request_id: 'cry', follow_up_id: 'fx', text: 'Remove me', position: 2 },
       { type: 'change_request_withdrawn', unit_id: null, change_request_id: 'cry' },
+      { type: 'conflict_raised', unit_id: 'u-be', conflict: { id: 'cf2', description: 'x', unit_ids: ['u-api'] }, detected_by: 'agent' },
+      { type: 'conflict_resolved', unit_id: 'u-be', conflict_id: 'cf2', resolution: 'Use paise', replaces: ['b1'] },
     ].map((e) => ({ ...e, seq: ++seq, ts, project_id: 'p-split' })) as unknown as typeof base
     const s = foldEvents([...base, ...extra])
     expect(s.units['u-fe'].policy.forbidden).toContain('Deploy')
     expect(s.changeRequests.crx.text).toBe('Add pie charts')
     expect(s.changeRequests.crx.edited).toBe(true)
     expect(s.changeRequests.cry.status).toBe('withdrawn')
+    const board = s.boards['u-be']
+    expect(board.find((b) => b.decision.id === 'b1')?.supersededSeq).not.toBeNull()
+    expect(board.find((b) => b.decision.id === 'b2')?.supersededSeq).toBeNull()
   })
 })

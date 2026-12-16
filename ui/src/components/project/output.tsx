@@ -1,0 +1,448 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { motion } from 'motion/react'
+import {
+  AppWindow,
+  CircleAlert,
+  Code2,
+  Database,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  GitCommitHorizontal,
+  History,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Square,
+} from 'lucide-react'
+import type { DeliverableItem } from '@/contracts/types'
+import type { SutraState } from '@/model/state'
+import { getStore, useProjectEntry, useStore } from '@/store/store'
+import { navigate } from '@/hooks/use-route'
+import { BUDGET_PRESETS } from '@/lib/presets'
+import { clock, duration, money, plural } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Chip, Empty, Mono, Section } from '@/components/common/bits'
+import { ConfirmDialog } from '@/components/common/confirm-dialog'
+
+export function OutputPanel({ state, projectId }: { state: SutraState; projectId: string }) {
+  const failed = state.project.status === 'failed'
+  return (
+    <div className="space-y-7 p-4">
+      {failed && <FailureView state={state} projectId={projectId} />}
+      <Deliverables state={state} projectId={projectId} />
+      <Changes state={state} projectId={projectId} />
+      <RunReport state={state} projectId={projectId} />
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ failure view (Q63)
+
+export function FailureView({ state, projectId }: { state: SutraState; projectId: string }) {
+  const f = state.failure
+  const [sent, setSent] = useState<string | null>(null)
+  const name = (id: string) => state.units[id]?.title ?? id
+  const send = async (text: string) => {
+    setSent(text)
+    await getStore().source.sendFollowUp(projectId, text, BUDGET_PRESETS.medium)
+    navigate({ name: 'project', projectId, unitId: null, view: null })
+  }
+  return (
+    <section className="space-y-4 rounded-xl border border-failed/35 bg-[color-mix(in_oklch,var(--background),var(--state-failed)_4%)] p-4" data-testid="failure-view">
+      <div className="flex items-start gap-2.5">
+        <CircleAlert className="mt-0.5 size-4 shrink-0 text-failed" />
+        <div className="space-y-1">
+          <h3 className="text-[14px] font-semibold">The project failed</h3>
+          <p className="text-[12.5px] leading-relaxed text-muted-foreground">{f?.cause ?? state.project.statusReason ?? 'No cause recorded yet.'}</p>
+        </div>
+      </div>
+      {f && (
+        <>
+          <div className="grid grid-cols-2 gap-3 text-[12px]">
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-muted-foreground">Failed here</div>
+              {f.failed_unit_ids.map((id) => (
+                <button key={id} type="button" onClick={() => navigate({ name: 'project', projectId, unitId: id, view: null })} className="block text-left font-medium text-failed hover:underline">
+                  {name(id)}
+                </button>
+              ))}
+            </div>
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-muted-foreground">Completed, still usable</div>
+              {f.completed_unit_ids.length ? (
+                f.completed_unit_ids.map((id) => (
+                  <div key={id} className="font-medium text-final">
+                    {name(id)}
+                  </div>
+                ))
+              ) : (
+                <div className="text-faint">Nothing yet</div>
+              )}
+            </div>
+          </div>
+          {f.suggestions.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[11px] text-muted-foreground">Suggested fixes · each one sends a change request; only the failed branch reopens</div>
+              {f.suggestions.map((sg) => (
+                <button
+                  key={sg.title}
+                  type="button"
+                  disabled={sent !== null}
+                  onClick={() => void send(sg.change_request)}
+                  className={cn(
+                    'group flex w-full items-start gap-2.5 rounded-lg border bg-card px-3 py-2.5 text-left transition-colors hover:border-foreground/30 disabled:opacity-60',
+                    sent === sg.change_request && 'border-final/50',
+                  )}
+                >
+                  <Sparkles className="mt-0.5 size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[12.5px] font-medium">{sg.title}</span>
+                    <span className="block text-[11.5px] text-muted-foreground">{sg.change_request}</span>
+                  </span>
+                  <span className="shrink-0 self-center text-[11px] text-muted-foreground group-hover:text-foreground">{sent === sg.change_request ? 'Sent' : 'Send'}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+// ------------------------------------------------------------------ deliverables (Q45, Q50–Q52)
+
+const TYPE_ICON = { web_app: AppWindow, static_site: AppWindow, script: Code2, document: FileText, data: Database, other: FileText }
+const TYPE_LABEL = { web_app: 'Web app', static_site: 'Static site', script: 'Script', document: 'Document', data: 'Data', other: 'File' }
+
+function Deliverables({ state, projectId }: { state: SutraState; projectId: string }) {
+  const m = state.manifest
+  return (
+    <Section title="Deliverables">
+      {!m ? (
+        <Empty className="rounded-xl border border-dashed py-6">
+          {state.project.status === 'failed' ? 'No deliverable was produced.' : 'The deliverables appear here once the root is Final.'}
+        </Empty>
+      ) : (
+        <div className="space-y-3">
+          {m.summary && <p className="text-[12.5px] text-muted-foreground">{m.summary}</p>}
+          {m.items.map((item, i) => (
+            <DeliverableCard key={`${item.name}-${i}`} item={item} index={i} state={state} projectId={projectId} />
+          ))}
+        </div>
+      )}
+    </Section>
+  )
+}
+
+function DeliverableCard({ item, index, state, projectId }: { item: DeliverableItem; index: number; state: SutraState; projectId: string }) {
+  const Icon = TYPE_ICON[item.type]
+  const web = item.type === 'web_app' || item.type === 'static_site'
+  const runnable = !!(item.run_command || item.serve_command)
+  const runs = state.deliverableRunOrder.map((id) => state.deliverableRuns[id]).filter((r) => r.index === index)
+  const latest = runs.at(-1)
+  const running = latest && !latest.finished
+  const entry = useProjectEntry(projectId)
+  const replaying = !!entry && entry.cursor !== null
+  const [opening, setOpening] = useState(false)
+  const src = getStore().source
+
+  const open = async () => {
+    setOpening(true)
+    try {
+      const url = await src.openDeliverable(projectId, index)
+      if (url) window.open(url, '_blank', 'noopener')
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  return (
+    <article className="overflow-hidden rounded-xl border bg-card shadow-xs" data-testid={`deliverable-${index}`}>
+      <div className="flex items-start gap-3 p-3.5">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-subtle">
+          <Icon className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <h4 className="truncate text-[13.5px] font-medium">{item.name}</h4>
+            <Chip>{TYPE_LABEL[item.type]}</Chip>
+          </div>
+          {item.description && <p className="mt-0.5 text-[12px] text-muted-foreground">{item.description}</p>}
+          <Mono className="mt-1 inline-block">{item.entry_point}</Mono>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-1.5 px-3.5 pb-3">
+        {(web || item.type === 'document') && (
+          <Button size="sm" onClick={() => void open()} disabled={opening}>
+            <ExternalLink /> {web ? 'Open' : 'Open'}
+          </Button>
+        )}
+        <Button size="sm" variant="outline" onClick={() => void src.revealDeliverable(projectId, index)}>
+          <FolderOpen /> Show in folder
+        </Button>
+        {runnable &&
+          (running ? (
+            <Button size="sm" variant="outline" onClick={() => void src.stopDeliverableRun(projectId, latest.runId)}>
+              <Square /> Stop
+            </Button>
+          ) : (
+            <Button size="sm" variant={web ? 'outline' : 'default'} disabled={replaying} onClick={() => void src.runDeliverable(projectId, index)}>
+              <Play /> Run
+            </Button>
+          ))}
+      </div>
+      {(item.setup_steps?.length || item.run_command || item.serve_command) && (
+        <div className="space-y-1.5 border-t bg-subtle/40 px-3.5 py-2.5 text-[12px]">
+          <div className="text-[11px] text-muted-foreground">How to run it yourself</div>
+          <ol className="space-y-1">
+            {item.setup_steps?.map((s) => (
+              <li key={s}>
+                <Mono>{s}</Mono>
+              </li>
+            ))}
+            {(item.serve_command || item.run_command) && (
+              <li>
+                <Mono>{item.serve_command || item.run_command}</Mono>
+              </li>
+            )}
+          </ol>
+          <p className="text-[11px] text-faint">From {item.entry_point.split('/').slice(0, -1).join('/') || 'the workspace'} in {state.project.workspace}</p>
+        </div>
+      )}
+      {latest && <RunOutputView projectId={projectId} runId={latest.runId} command={latest.command} finished={latest.finished} />}
+    </article>
+  )
+}
+
+function RunOutputView({
+  projectId,
+  runId,
+  command,
+  finished,
+}: {
+  projectId: string
+  runId: string
+  command: string
+  finished: SutraState['deliverableRuns'][string]['finished']
+}) {
+  const live = useStore((s) => s.runOutput[runId] ?? null, [runId])
+  const [log, setLog] = useState<string | null>(null)
+  const box = useRef<HTMLPreElement>(null)
+  // After a reload the live frames are gone: fetch the saved log instead.
+  useEffect(() => {
+    if (!live && finished) void getStore().source.deliverableRunLog(projectId, runId).then(setLog).catch(() => setLog(null))
+  }, [live, finished, projectId, runId])
+  useEffect(() => {
+    box.current?.scrollTo({ top: box.current.scrollHeight })
+  }, [live?.length])
+  return (
+    <div className="border-t" data-testid="run-output">
+      <div className="flex items-center gap-2 px-3.5 py-2 text-[11px] text-muted-foreground">
+        {finished ? (
+          <span className={cn('size-1.5 rounded-full', finished.exitCode === 0 ? 'bg-final' : finished.exitCode === null ? 'bg-faint' : 'bg-failed')} />
+        ) : (
+          <span className="relative flex size-1.5">
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-working opacity-60" />
+            <span className="relative inline-flex size-1.5 rounded-full bg-working" />
+          </span>
+        )}
+        <span className="truncate font-mono">{command}</span>
+        <span className="ml-auto shrink-0">
+          {finished ? (finished.exitCode === null ? 'Stopped' : `Exit ${finished.exitCode}`) : 'Running'}
+        </span>
+      </div>
+      <pre ref={box} className="scrollbar-thin max-h-56 overflow-auto bg-[oklch(0.17_0.003_286)] px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-[oklch(0.9_0_0)]">
+        {live
+          ? live.map((l, i) => (
+              <span key={i} className={l.stream === 'stderr' ? 'text-[oklch(0.78_0.12_60)]' : undefined}>
+                {l.text}
+              </span>
+            ))
+          : (log ?? 'Waiting for output…')}
+      </pre>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ changes per change request (Q60)
+
+function Changes({ state, projectId }: { state: SutraState; projectId: string }) {
+  const crs = state.changeRequestOrder.map((id) => state.changeRequests[id]).filter((c) => c.startCommit)
+  const [diff, setDiff] = useState<{ title: string; text: string } | null>(null)
+  const [rollback, setRollback] = useState<{ commit: string; label: string } | null>(null)
+  const src = getStore().source
+  const show = async (title: string, from: string, to: string) => setDiff({ title, text: await src.diff(projectId, from, to) })
+  const lastRollback = state.rollbacks.at(-1)
+
+  return (
+    <Section title="Changes" aside={<History className="size-3.5 text-faint" />}>
+      {crs.length === 0 && state.snapshots.length === 0 ? (
+        <Empty className="rounded-xl border border-dashed py-6">Snapshots of the workspace appear here: at intake approval, at Final, and around each change request.</Empty>
+      ) : (
+        <div className="space-y-3">
+          {crs.map((c) => (
+            <div key={c.id} className="rounded-xl border p-3">
+              <p className="text-[12.5px]">{c.text}</p>
+              <div className="mt-2 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <Mono>{c.startCommit!.slice(0, 7)}</Mono>→<Mono>{c.endCommit ? c.endCommit.slice(0, 7) : 'running'}</Mono>
+                <div className="ml-auto flex gap-1">
+                  {c.endCommit && (
+                    <Button size="xs" variant="outline" onClick={() => void show(c.text, c.startCommit!, c.endCommit!)}>
+                      View diff
+                    </Button>
+                  )}
+                  {c.endCommit && (
+                    <Button size="xs" variant="ghost" onClick={() => setRollback({ commit: c.startCommit!, label: `before “${c.text}”` })}>
+                      <RotateCcw /> Roll back
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+          <ol className="space-y-1.5 pl-1">
+            {[...state.snapshots].reverse().map((s) => (
+              <li key={s.seq} className="flex items-center gap-2 text-[12px]">
+                <GitCommitHorizontal className="size-3.5 shrink-0 text-faint" />
+                <Mono>{s.commit.slice(0, 7)}</Mono>
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">{s.label}</span>
+                {lastRollback?.toCommit === s.commit && <Chip>current</Chip>}
+                <span className="text-[10.5px] text-faint">{clock(s.ts)}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      <Dialog open={!!diff} onOpenChange={(o) => !o && setDiff(null)}>
+        <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle className="text-[14px]">{diff?.title}</DialogTitle>
+          </DialogHeader>
+          <DiffView text={diff?.text ?? ''} />
+        </DialogContent>
+      </Dialog>
+      <ConfirmDialog
+        open={!!rollback}
+        onOpenChange={(o) => !o && setRollback(null)}
+        title="Roll back the workspace?"
+        description={`The workspace goes back to the snapshot ${rollback?.label ?? ''}. The event log keeps the full history.`}
+        confirmLabel="Roll back"
+        destructive
+        onConfirm={() => rollback && void src.rollback(projectId, rollback.commit)}
+      />
+    </Section>
+  )
+}
+
+export function DiffView({ text }: { text: string }) {
+  return (
+    <pre className="scrollbar-thin max-h-[60vh] overflow-auto rounded-lg border bg-subtle/40 py-2 font-mono text-[11.5px] leading-relaxed" data-testid="diff">
+      {text.split('\n').map((l, i) => (
+        <div
+          key={i}
+          className={cn(
+            'px-3',
+            l.startsWith('+') && !l.startsWith('+++') && 'bg-final/10 text-[color-mix(in_oklch,var(--state-final),var(--foreground)_35%)]',
+            l.startsWith('-') && !l.startsWith('---') && 'bg-failed/10 text-[color-mix(in_oklch,var(--state-failed),var(--foreground)_35%)]',
+            (l.startsWith('diff ') || l.startsWith('@@')) && 'text-muted-foreground',
+            l.startsWith('diff ') && 'mt-2 font-semibold first:mt-0',
+          )}
+        >
+          {l || ' '}
+        </div>
+      ))}
+    </pre>
+  )
+}
+
+// ------------------------------------------------------------------ run report (Q45)
+
+function RunReport({ state, projectId }: { state: SutraState; projectId: string }) {
+  const [full, setFull] = useState<string | null>(null)
+  const units = Object.values(state.units)
+  const splits = units.flatMap((u) => u.splits.map((s) => ({ u, s })))
+  const conflicts = Object.values(state.conflicts)
+  const rework = state.rework
+  const root = state.project.rootUnitId ? state.units[state.project.rootUnitId] : null
+  const total = root ? root.budget.allocated.cost_usd + root.budget.drawnIn.cost_usd : state.project.budget.cost_usd
+  const elapsed = state.lastTs && state.project.createdTs ? (Date.parse(state.lastTs) - Date.parse(state.project.createdTs)) / 1000 : 0
+  const maxDepth = Math.max(0, ...units.map((u) => u.depth))
+  const stats = useMemo(
+    () => [
+      { label: 'Units', value: String(units.length), sub: `depth ${maxDepth}` },
+      { label: 'Spent', value: money(state.totals.spent.cost_usd), sub: `of ${money(total)}` },
+      { label: 'Agent calls', value: String(state.totals.calls), sub: `${state.totals.spent.turns} turns` },
+      { label: 'Elapsed', value: duration(elapsed), sub: plural(rework.length, 'rework') },
+    ],
+    [units.length, maxDepth, state.totals, total, elapsed, rework.length],
+  )
+
+  return (
+    <Section
+      title="Run report"
+      aside={
+        state.runReportPath ? (
+          <Button size="xs" variant="ghost" onClick={() => void getStore().source.report(projectId).then(setFull)}>
+            Full report
+          </Button>
+        ) : undefined
+      }
+    >
+      <div className="grid grid-cols-2 gap-2">
+        {stats.map((s, i) => (
+          <motion.div key={s.label} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }} className="rounded-xl border px-3 py-2.5">
+            <div className="text-[11px] text-muted-foreground">{s.label}</div>
+            <div className="tabular text-[17px] font-semibold tracking-tight">{s.value}</div>
+            <div className="text-[11px] text-faint">{s.sub}</div>
+          </motion.div>
+        ))}
+      </div>
+      {state.intake.identity && (
+        <div className="rounded-xl border p-3">
+          <div className="text-[11px] text-muted-foreground">Identity</div>
+          <p className="mt-1 text-[12.5px] leading-relaxed">{state.intake.identity.statement}</p>
+        </div>
+      )}
+      <ul className="space-y-2 text-[12.5px]">
+        {splits.map(({ u, s }) => (
+          <li key={`${u.id}-${s.seq}`} className="flex gap-2">
+            <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-working" />
+            <span>
+              <span className="font-medium">{u.title}</span> split into {s.proposal.children.map((c) => c.title).join(', ')}: {s.proposal.reason}
+              {s.verdict && <span className="text-muted-foreground"> ({s.verdict.verdict})</span>}
+            </span>
+          </li>
+        ))}
+        {conflicts.map((c) => (
+          <li key={c.conflict.id} className="flex gap-2">
+            <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-blocked" />
+            <span>
+              Conflict in {state.units[c.at]?.title ?? c.at}: {c.conflict.description}
+              {c.resolution && <span className="text-muted-foreground"> → {c.resolution.text}</span>}
+            </span>
+          </li>
+        ))}
+        {rework.map((r) => (
+          <li key={r.seq} className="flex gap-2">
+            <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-failed" />
+            <span>
+              Rework sent to {state.units[r.to]?.title ?? r.to}: {r.reason}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <Dialog open={full !== null} onOpenChange={(o) => !o && setFull(null)}>
+        <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-[14px]">Run report</DialogTitle>
+          </DialogHeader>
+          <pre className="scrollbar-thin max-h-[62vh] overflow-auto text-[12.5px] leading-relaxed whitespace-pre-wrap">{full}</pre>
+        </DialogContent>
+      </Dialog>
+    </Section>
+  )
+}

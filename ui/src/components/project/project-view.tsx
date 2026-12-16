@@ -23,7 +23,8 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
 
   if (!state || !entry) return null
 
-  if (state.count === 0) {
+  // Only an empty log means "nothing yet": scrubbing to 0 must keep the scrubber mounted.
+  if (events.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
         {entry.backlogDone ? 'No events yet.' : 'Connecting…'}

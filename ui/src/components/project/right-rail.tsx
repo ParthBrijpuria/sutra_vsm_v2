@@ -1,10 +1,74 @@
+import { AnimatePresence, motion } from 'motion/react'
 import type { SutraState } from '@/model/state'
+import { navigate } from '@/hooks/use-route'
+import { cn } from '@/lib/utils'
+import { UnitDetail } from './unit-detail'
+import { ApprovalsPanel, pendingApprovals } from './approvals'
+import { Timeline } from './timeline'
+import { ChatThread, Composer } from './chat'
+import { OutputPanel } from './output'
 
-export function RightRail({ state, unitId }: { state: SutraState; projectId: string; unitId: string | null; view: string | null }) {
-  const u = unitId ? state.units[unitId] : null
+const TABS = [
+  { key: null, label: 'Activity' },
+  { key: 'approvals', label: 'Approvals' },
+  { key: 'timeline', label: 'Timeline' },
+  { key: 'output', label: 'Output' },
+] as const
+
+export type RailTab = (typeof TABS)[number]['key']
+
+export function RightRail({ state, projectId, unitId, view }: { state: SutraState; projectId: string; unitId: string | null; view: string | null }) {
+  const unit = unitId ? state.units[unitId] : null
+  const tab = (TABS.find((t) => t.key === view)?.key ?? null) as RailTab
+  const pending = pendingApprovals(state).length
+  const go = (key: RailTab) => navigate({ name: 'project', projectId, unitId: null, view: key })
+
   return (
-    <aside className="hidden w-[380px] shrink-0 flex-col border-l bg-background lg:flex">
-      <div className="p-4 text-sm text-muted-foreground">{u ? u.title : 'Activity'}</div>
+    <aside className="flex w-[400px] shrink-0 flex-col border-l bg-background max-lg:hidden" data-testid="right-rail">
+      <AnimatePresence mode="wait" initial={false}>
+        {unit ? (
+          <motion.div
+            key={`u-${unit.id}`}
+            className="flex min-h-0 flex-1 flex-col"
+            initial={{ opacity: 0, x: 12 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 12 }}
+            transition={{ duration: 0.18 }}
+          >
+            <UnitDetail state={state} projectId={projectId} unit={unit} onClose={() => navigate({ name: 'project', projectId, unitId: null, view })} />
+          </motion.div>
+        ) : (
+          <motion.div key="tabs" className="flex min-h-0 flex-1 flex-col" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+            <nav className="flex h-11 shrink-0 items-end gap-4 border-b px-4" role="tablist">
+              {TABS.map((t) => (
+                <button
+                  key={t.label}
+                  role="tab"
+                  aria-selected={tab === t.key}
+                  onClick={() => go(t.key)}
+                  className={cn(
+                    'relative flex h-full items-center gap-1.5 text-[13px] transition-colors',
+                    tab === t.key ? 'font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {t.label}
+                  {t.key === 'approvals' && pending > 0 && (
+                    <span className="tabular rounded-full bg-blocked px-1.5 text-[10.5px] font-semibold text-white dark:text-black">{pending}</span>
+                  )}
+                  {tab === t.key && <motion.span layoutId="rail-tab" className="absolute inset-x-0 -bottom-px h-[1.5px] rounded-full bg-foreground" />}
+                </button>
+              ))}
+            </nav>
+            <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
+              {tab === null && <ChatThread state={state} projectId={projectId} />}
+              {tab === 'approvals' && <ApprovalsPanel state={state} projectId={projectId} />}
+              {tab === 'timeline' && <Timeline state={state} projectId={projectId} />}
+              {tab === 'output' && <OutputPanel state={state} projectId={projectId} />}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <Composer state={state} projectId={projectId} />
     </aside>
   )
 }
