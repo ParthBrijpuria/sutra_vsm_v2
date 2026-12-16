@@ -220,6 +220,9 @@ class ConflictResolved(EventBase):
     conflict_id: str
     resolution: str
     escalated_to_s3: bool = False
+    replaces: list[str] = Field(
+        default_factory=list, description="Board decision ids no longer in force; projections drop them"
+    )
 
 
 # ---------------------------------------------------------------- work and audit

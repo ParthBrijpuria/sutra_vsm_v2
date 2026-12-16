@@ -1653,6 +1653,14 @@
           "default": false,
           "title": "Escalated To S3",
           "type": "boolean"
+        },
+        "replaces": {
+          "description": "Board decision ids no longer in force; projections drop them",
+          "items": {
+            "type": "string"
+          },
+          "title": "Replaces",
+          "type": "array"
         }
       },
       "required": [

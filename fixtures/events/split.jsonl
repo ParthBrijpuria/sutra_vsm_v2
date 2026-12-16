@@ -55,7 +55,7 @@
 {"seq":55,"ts":"2026-12-16T10:02:22.700000Z","project_id":"p-split","unit_id":"u-be","type":"agent_call_finished","call_id":"c7","role":"s2","ok":true,"cost_usd":0.002,"turns":1,"duration_ms":5000,"error":""}
 {"seq":56,"ts":"2026-12-16T10:02:22.800000Z","project_id":"p-split","unit_id":"u-be","type":"budget_consumed","role":"s2","amount":{"cost_usd":0.002,"turns":1,"seconds":5}}
 {"seq":57,"ts":"2026-12-16T10:02:24.800000Z","project_id":"p-split","unit_id":"u-be","type":"conflict_raised","conflict":{"id":"cf1","description":"Float rupees vs integer paise","unit_ids":["u-api","u-settle"],"proposed_fix":"Use integer paise everywhere","needs_contract_change":false},"detected_by":"auto_check"}
-{"seq":58,"ts":"2026-12-16T10:02:26.800000Z","project_id":"p-split","unit_id":"u-be","type":"conflict_resolved","conflict_id":"cf1","resolution":"Integer paise everywhere; API converts for display","escalated_to_s3":false}
+{"seq":58,"ts":"2026-12-16T10:02:26.800000Z","project_id":"p-split","unit_id":"u-be","type":"conflict_resolved","conflict_id":"cf1","resolution":"Integer paise everywhere; API converts for display","escalated_to_s3":false,"replaces":[]}
 {"seq":59,"ts":"2026-12-16T10:02:27.300000Z","project_id":"p-split","unit_id":"u-api","type":"agent_call_started","call_id":"c8","role":"leaf","session_id":"sess-u-api-leaf","model":"sonnet","purpose":"work"}
 {"seq":60,"ts":"2026-12-16T10:02:41.300000Z","project_id":"p-split","unit_id":"u-api","type":"agent_call_finished","call_id":"c8","role":"leaf","ok":true,"cost_usd":0.15,"turns":10,"duration_ms":14000,"error":""}
 {"seq":61,"ts":"2026-12-16T10:02:41.400000Z","project_id":"p-split","unit_id":"u-api","type":"budget_consumed","role":"leaf","amount":{"cost_usd":0.15,"turns":10,"seconds":14}}

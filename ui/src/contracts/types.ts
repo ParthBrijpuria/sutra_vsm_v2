@@ -521,6 +521,10 @@ export type ConflictId = string;
 export type Resolution = string;
 export type EscalatedToS3 = boolean;
 /**
+ * Board decision ids no longer in force; projections drop them
+ */
+export type Replaces = string[];
+/**
  * Assigned by the event store on append
  */
 export type Seq27 = number;
@@ -1670,6 +1674,7 @@ export interface ConflictResolved {
   conflict_id: ConflictId;
   resolution: Resolution;
   escalated_to_s3?: EscalatedToS3;
+  replaces?: Replaces;
 }
 /**
  * This interface was referenced by `SutraContracts`'s JSON-Schema
