@@ -142,7 +142,7 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
     - Stop asks for confirmation first.
     - Both are disabled while replaying.
   - Timeline: "Backend is waiting for your note: …", then "You sent Backend a note: …", "You stopped Backend" or "Backend picked up new work and carries on". Scrubber markers "Waiting for your note" and "Unit stopped".
-  - Source: `sendUnitNote` → `POST /units/{uid}/note {note}` and `stopUnit` → `POST /units/{uid}/stop`, with toasts on failure. Engine's routes are pending; the mock emits `unit_released` and refuses an empty note or a unit that isn't held.
+  - Source: `sendUnitNote` → `POST /units/{uid}/note {note}` and `stopUnit` → `POST /units/{uid}/stop`, with toasts on failure. Engine's routes landed in c937897: note is trimmed, 422 if blank; both return 409 unless the unit is held, and 404 for an unknown unit. The paths match. The mock mirrors them: it emits `unit_released` and refuses an empty note or a unit that isn't held. There's no live e2e, because `sutra --fake` never holds a unit; the mock tests cover it.
   - 48 vitest tests; mock e2e 5/5, live e2e 5/5. Checked in light and dark. The screenshot script spawned `vite preview` itself and killed that child.
 
 ## In progress
@@ -151,7 +151,7 @@ Nothing.
 
 ## Waiting on others (not blocking)
 
-- Engine: `POST /api/projects/{id}/units/{uid}/note {note}` and `.../stop` for held units. The UI calls them already; the mock stands in until they land.
+Nothing.
 
 ## Questions for the orchestrator
 
