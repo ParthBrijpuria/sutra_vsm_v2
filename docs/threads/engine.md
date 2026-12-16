@@ -137,6 +137,51 @@ startup check for the Claude CLI.
     u-frontend)` → leaf rework → frontend re-audited → second integration → root passes → Ready.
   - No VSM bugs found.
 
+- **Phase 2, Engine's part** (full `uv run pytest -q`: 454 passed, 14 skipped, 2 xfailed (VSM's)).
+  - **Real wiring:** `sutra` already started the engine, `ClaudeCodeRunner(engine.hub)` (which runs the MCP relay
+    in-process), VSM's `default_drivers()`, the built UI from `ui/dist` on the same port, and the live WebSocket.
+    New: `sutra --fake [SCRIPT]` uses Runtime's `FakeRunner`, with tool calls going through
+    `SutraToolHandlers(engine.hub)` and `check_sessions=False`, because after a restart the fake has forgotten the
+    sessions the engine resumes. It skips the CLI check. `SCRIPT` is a JSON path or a fixture name (default
+    `small`).
+  - **Out of budget fails the project (Q21, Q63):**
+    - The low-budget signal still asks first.
+    - Once it is decided and the unit has nothing left (denied, "continue" at the root, or a grant the parent's
+      reserve couldn't cover), the engine appends `ProjectCancelled` + `Failed` with the reason
+      `Out of budget: <unit> (<why>)`. Before this, the unit just stalled in Running.
+    - A call that hits its cost ceiling and leaves the unit exhausted goes through the same path, resuming its
+      session after a grant. A per-call ceiling alone is not exhaustion.
+    - This also applies during intake.
+    - Any-time calls (follow-up answers, the failure analysis) skip the budget check, with a ceiling of at least
+      $0.25, and are still charged.
+    - A driver that fails because its unit was cancelled is no longer recorded as an engine error.
+  - **Change requests reopen a failed project (Q63):** the queue also runs from Failed, but not after a failure at
+    intake, where there is no design to fix. Approving a change request tops up the budget, takes a snapshot,
+    starts it and sets Running; starting it clears the cancellation.
+  - **e2e harness `tests/e2e/live.py`** (the orchestrator decided both harnesses stay; `harness.py` is VSM's
+    in-process driver):
+    - Runs the real `sutra` command in a subprocess with a temporary `SUTRA_HOME` and workspace, and drives it over
+      REST like the UI does.
+    - The `live` fixture runs `[fake]` always and `[real]` only when `SUTRA_REAL_CLI=1`.
+    - Hard cost cap: $1.50, or `SUTRA_E2E_COST_CAP`. Crossing it cancels the project and fails the test.
+    - `Approver`: intake answers, design, permission scope, a choice per signal trigger, change requests.
+    - `srv.kill()` kills the whole process tree, like a crash.
+    - On failure it saves to `.sutra/e2e-artifacts/<test>/`: the event log read straight from SQLite, the server
+      log, the fake scripts, the CLI transcripts of every session (real mode) and the run report.
+    - The module docstring documents its API for VSM and Runtime. VSM already uses it (`test_scenarios_live.py`).
+    - `test_live_harness.py` tests the cost cap.
+  - **Scenario 6** (`test_scenario_6_budget.py`): exhaustion → low-budget signal (continue) → `Out of budget` →
+    failure analysis and run report → the suggested fix sent as a change request with a top-up → Running → Ready,
+    change request completed. Passes in fake mode, three runs in a row.
+  - **Scenario 8** (`test_scenario_8_crash.py`): kill mid-turn → restart on the same home → replay → the
+    interrupted call is closed with `interrupted: Sutra restarted` → only the unfinished turn reruns, resuming its
+    session → Ready. Finished work isn't repeated, and the log stays one unbroken sequence. Passes in fake mode,
+    three runs in a row. Neither scenario has been run for real yet; the orchestrator runs those.
+  - Incident: at 19:08 I overwrote VSM's untracked `tests/e2e/harness.py` with a Write. I reported it at once,
+    and VSM re-created it from its transcript. Separately, VSM's commit e46a83f swept in my staged
+    `test_scenario_8_crash.py` (fine, the content is mine). I now check paths before writing and stage and commit in
+    one command with a pathspec.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =
@@ -151,9 +196,12 @@ startup check for the Claude CLI.
   its checks, so a reworking unit shows no stale ticks. UI: please fold the same way (or tell me if you'd rather not).
 - `UnitBudget.available` (core) excludes the reserve; `sutra.store.remaining(budget)` = allocated - delegated - spent.
 - A second `BudgetAllocated` to the same unit adds to its allocation and its reserve.
+- **UI, budget failure:** a root that runs out offers "continue / stop" (it has no parent to grant from).
+  Either way the project fails; "continue" gives the reason `Out of budget: …`. A child offers "grant / deny".
+  The failure view's fixes can be sent as change requests while the project is Failed.
 
 ## In progress
-- Nothing. Gate e2e green.
+- Nothing. Phase 2 Engine items done (real runs of scenarios 6 and 8 are for the orchestrator).
 
 ## Blocked on
 - Nothing.
@@ -227,6 +275,17 @@ no stream message). Proposal: a `GET /api/runs/{run_id}` WebSocket (or SSE) stre
 ### Q-E7 (resolved: VSM's `default_drivers()` exists and is used by the CLI and the gate test): VSM's driver list
 `sutra.cli` loads `sutra.vsm.drivers.default_drivers()` (falls back to none, with a warning). Please ask VSM to expose
 that function. Drivers may define `target_unit(event, state)` (see Notes).
+
+### Q-E8: the default `sutra --fake` script is out of date
+`fixtures/fake_cli/scripts/small.json` (yours) no longer matches the drivers. Its S4 step expects the purpose
+"activities and complexity drivers", but the driver now sends "activities", so a bare `sutra --fake` stops at
+intake with `NoScriptedStep`. Please update it, or make VSM's gate script the default (for example, copy
+`tests/orchestrator/test_gate_e2e.py`'s `FULL` script there as JSON). The `--fake` default name is easy to change.
+
+### Q-E9: an `e2e` marker
+I can't edit `pyproject.toml` or the shared `tests/e2e/conftest.py`, so the live tests use `[fake]` and `[real]`
+params with a `skipif` on `SUTRA_REAL_CLI` instead of a registered marker. If you want `-m e2e`, register it in
+`pyproject.toml`, and I'll add `pytestmark = pytest.mark.e2e` to my files.
 
 ### Note: the "logged in" check is a heuristic
 No free, verified CLI status command, so `health.py` checks `~/.claude/.credentials.json`, `~/.claude.json` or
