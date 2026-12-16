@@ -12,7 +12,7 @@ EXPECTED_TURNS = {
     Role.S3: {"first_structure", "judge_split", "integrate", "route_rework", "route_change", "decide_conflict"},
     Role.S3_STAR: {"audit"},
     Role.S2: {"check_decision", "resolve_conflict"},
-    Role.LEAF: {"start", "unblocked", "rework", "change_request", "notice", "split_decided", "continue"},
+    Role.LEAF: {"start", "unblocked", "rework", "change_request", "notice", "split_decided", "continue", "guidance"},
 }
 
 

@@ -108,7 +108,8 @@ def manifest(summary: str, *items: dict) -> str:
 
 
 async def drive(orch, scenario: Scenario, *, wait: Callable[[float], Awaitable[None]], timeout_s: float,
-                approve_all: bool = True, on_tick: Callable[[Any], None] | None = None) -> None:
+                approve_all: bool = True, on_tick: Callable[[Any], None] | None = None,
+                escalation_note: str = "Keep going: finish the work and submit it.") -> None:
     """Take a created project from intake to Ready the way a user would: answer the intake questions,
     approve the design, approve every approval that comes up (permissions, change requests), and send
     the scenario's follow-ups when their moment comes. `wait(seconds)` lets the project make progress.
@@ -134,6 +135,9 @@ async def drive(orch, scenario: Scenario, *, wait: Callable[[float], Awaitable[N
                 if not designed:
                     designed = True
                     await orch.resolve_approval(a.id, approved=True)
+            elif a.request.kind.value == "escalation" and approve_all:  # first option, with the human's note
+                await orch.resolve_approval(a.id, approved=True, choice=(a.request.options or [""])[0],
+                                            note=escalation_note)
             elif approve_all:
                 await orch.resolve_approval(a.id, approved=True)
         for item in list(pending_follow_ups):

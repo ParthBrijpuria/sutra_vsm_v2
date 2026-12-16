@@ -84,6 +84,18 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
     - `tests/e2e/test_manifest_rework.py`: a scripted root leaf writes a wrong manifest; the rework reason names each error; the schema and example are in the start and rework turns; the leaf fixes it; Ready.
     - `drive()` gained an `on_tick` hook.
 
+- **Real-run fix, the stall after rework** (real s1: the rework turn ended without `submit_deliverable` and the project sat Running forever). No leaf turn ends in silence now (`drivers/stall.py`):
+  - Every leaf turn ends with a marker event written by the job that ran it: `ProgressReported` "Leaf's report: [status] words".
+  - `LeafWatchDriver` (role leaf, so it shares the leaf's session lock) wakes on that marker. Its view then holds the turn's tool events and anything the leaf job returned.
+    - If the unit owes a deliverable and is waiting on nothing, it sends a `continue` turn that states what's missing ("You haven't called submit_deliverable since …", including the rework reason). "Waiting" means a submission since its latest assignment, a pending split proposal, an S2 block, or a pending approval.
+    - After 3 continues it raises an escalation approval for the human, `ap-stuck-<unit>-<seq>`, with the leaf's words. The options are "continue with my note" and "stop this unit".
+    - On approval, the human's note comes back as a `guidance` turn, and the continue count restarts. On "stop this unit", Sutra does nothing more.
+  - A leaf reporting the new `blocked` outcome is escalated at once.
+  - The events decide whether a submission happened; a missing outcome no longer counts as done.
+  - LeafDriver's in-turn continue loop is gone; the watcher replaces it.
+  - Why the marker and not AgentCallFinished: the leaf job's own events (an escalation) are appended after AgentCallFinished. A job woken by AgentCallFinished could build its view before they were applied (seen in the blocked branch).
+  - Tests: `tests/vsm/test_drivers_stall.py` covers every branch: silent turn, needs_more_turns words, the continue limit leading to escalation, blocked, submitted or waiting, guidance and stop. `tests/e2e/test_leaf_stall.py` runs the continue, escalate and blocked branches end to end with FakeRunner to Ready. `drive()` answers escalations with a note.
+
 ## In progress
 - Waiting for real transcripts from the orchestrator to tune the prompts.
 

@@ -88,6 +88,7 @@ class LeafStatus(StrEnum):
     SPLIT_PROPOSED = "split_proposed"  # called propose_split this turn
     WAITING_FOR_INPUTS = "waiting_for_inputs"  # prepared what it could; needs an input that isn't published yet
     NEEDS_MORE_TURNS = "needs_more_turns"  # not finished; wants to keep working
+    BLOCKED = "blocked"  # can't finish without help; the note says what stops it (a human is asked)
 
 
 class LeafOutcome(Model):
@@ -95,4 +96,4 @@ class LeafOutcome(Model):
     instead of leaving the unit idle with nothing submitted."""
 
     status: LeafStatus
-    note: str = Field(default="", description="One line: what is done, or what is left")
+    note: str = Field(default="", description="One line: what is done, what is left, or what blocks you")

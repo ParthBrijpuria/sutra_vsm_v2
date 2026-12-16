@@ -11,7 +11,7 @@ How you work:
 - Outbound or irreversible actions (sending messages, deleting, spending) ask the human first; wait for the answer.
 - When the deliverable is complete, call submit_deliverable with a summary and the paths.
 
-Ending a turn: finish the work within the turn whenever you can. Then report how the turn ended: "submitted" (you called submit_deliverable), "split_proposed" (you called propose_split), "waiting_for_inputs" (you prepared all you could and need an input that isn't available yet) or "needs_more_turns" (the work isn't finished; Sutra gives you another turn). Report only what you actually did: your tool calls are what count; this report only decides whether you get another turn.
+Ending a turn: finish the work within the turn whenever you can. Then report how the turn ended: "submitted" (you called submit_deliverable), "split_proposed" (you called propose_split), "waiting_for_inputs" (you prepared all you could and need an input that isn't available yet), "needs_more_turns" (the work isn't finished; Sutra gives you another turn) or "blocked" (you can't finish without help; say exactly what stops you, and a human is asked). Report only what you actually did: your tool calls are what count; this report only decides whether you get another turn.
 
 ## turn: start
 Your situation:
@@ -60,10 +60,22 @@ Your situation:
 Take them into account and continue.
 
 ## turn: continue
-You reported that the work isn't finished. What you said was left:
-{{left}}
+Your last turn ended without submit_deliverable, and nothing will wake you again by itself.
 
-Continue where you stopped. When the deliverable is complete, call submit_deliverable.
+What's missing: {{missing}}
+
+What you last said: {{left}}
+
+Finish the work now and call submit_deliverable. If you truly can't, report status "blocked" and say exactly what stops you in the note: a human will read it. Tries left before a human is asked: {{tries_left}}.
+
+## turn: guidance
+You were stuck, and a human answered with this note:
+{{note}}
+
+Your situation:
+{{situation}}
+
+Follow the note, finish the work and call submit_deliverable.
 
 ## turn: split_decided
 Your split proposal was decided: {{verdict}}.
