@@ -31,6 +31,22 @@ from sutra.vsm.lifecycle import basefn, ready_to_integrate, rework_events
 from sutra.vsm.manifest import manifest_help
 
 S4_ADVICE_AFTER = 2  # Q38: S4 wakes after two audit failures
+ADVICE = "audit failures advice"
+
+
+def earlier_advice(history, me: str) -> str | None:
+    """S4's advice given since the unit's last fresh audit (one not reused unchanged), if any: the same failures get
+    the same advice, so S4 isn't asked again (real s3 run 2: three S4 calls, 18 turns, on one unchanged failure)."""
+    fresh = max((e.seq for e in history if isinstance(e, ev.AuditCompleted) and e.result.unit_id == me
+                 and not e.result.passed and not e.result.summary.startswith(UNCHANGED)), default=None)
+    if fresh is None:
+        return None
+    asked = next((e.seq for e in reversed(history) if isinstance(e, ev.AgentCallStarted) and e.unit_id == me
+                  and e.seq > fresh and e.purpose == ADVICE), None)
+    if asked is None:
+        return None
+    return next((e.analysis.notes or "(no notes)" for e in history if isinstance(e, ev.AnalysisRecorded)
+                 and e.unit_id == me and e.seq > asked), None)
 
 
 def _parent(event, state) -> str | None:
@@ -122,11 +138,14 @@ class ReworkDriver(BaseDriver):
         base = basefn(view.project.id, self.now)
         out: list = []
         advice = "(none)"
-        if view.audit_failures_in_row >= S4_ADVICE_AFTER:
+        reused = earlier_advice(view.history, me) if view.audit_failures_in_row >= S4_ADVICE_AFTER else None
+        if reused is not None:
+            advice = reused
+        elif view.audit_failures_in_row >= S4_ADVICE_AFTER:
             recent = [e.result for e in view.history if isinstance(e, ev.AuditCompleted) and e.result.unit_id == me]
             analysis = await self.decide(
                 # self-contained (the recent audits are in the prompt): a one-off session, not the growing S4 one
-                runner, view, "audit_failures", S4Analysis, role=Role.S4, purpose="audit failures advice", ephemeral=True,
+                runner, view, "audit_failures", S4Analysis, role=Role.S4, purpose=ADVICE, ephemeral=True,
                 failures=view.audit_failures_in_row, contract=render.contract(view.contract),
                 audits="\n".join(f"- {r.summary}" for r in recent[-5:]) or "(none)")
             analysis = analysis.model_copy(update={"affected_unit_ids": []})
@@ -145,8 +164,9 @@ class ReworkDriver(BaseDriver):
                 problems.append("assign the rework to at least one operational unit, or fix it here")
             return problems
 
+        # self-contained (audit, children, advice are in the prompt): a one-off session, not the growing S3 one
         plan = await self.decide(runner, view, "route_rework", ReworkPlan, purpose="route rework", check=check,
-                                 audit=problem + hint_text, children=children, advice=advice)
+                                 ephemeral=True, audit=problem + hint_text, children=children, advice=advice)
         for a in plan.assignments:
             out += rework_events(tree, me, a.unit_id, a.reason, base)
         if not plan.assignments and plan.fix_here:

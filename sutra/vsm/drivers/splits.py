@@ -25,7 +25,9 @@ from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm import render
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import unit_budget
-from sutra.vsm.rubric import check_proposal, check_verdict, joint_criteria_in, normalise_proposal
+from sutra.vsm.rubric import (
+    check_proposal, check_verdict, joint_criteria_in, normalise_proposal, process_criteria_in,
+)
 
 
 class SplitJudgeDriver(BaseDriver):
@@ -64,6 +66,7 @@ class SplitJudgeDriver(BaseDriver):
         def check(v: RubricVerdict) -> list[str]:
             if v.counter is not None:
                 v = v.model_copy(update={"counter": normalise_proposal(v.counter, proposer_id, proposer_path)})
+                return check_verdict(v, available) + [f"counter-proposal: {p}" for p in process_criteria_in(v.counter)]
             return check_verdict(v, available)
 
         def advise(v: RubricVerdict) -> list[str]:
@@ -73,7 +76,7 @@ class SplitJudgeDriver(BaseDriver):
                     joint_criteria_in(normalise_proposal(v.counter, proposer_id, proposer_path))]
 
         problems = check_proposal(proposal, available)
-        joint = joint_criteria_in(proposal)
+        joint = joint_criteria_in(proposal) + process_criteria_in(proposal)
         if joint:
             notes_joint = ("\n\nCriteria that may not be checkable inside one child (if you approve, the children "
                            "can't verify them; counter with them rewritten instead):\n" + "\n".join(f"- {p}" for p in joint))

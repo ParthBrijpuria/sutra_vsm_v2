@@ -6,6 +6,8 @@
 - `answer_of(result)`: the structured answer. Normally `structured_output`; if the CLI returned
   none, the first JSON object in the reply text (a fenced ```json block or a bare `{...}`), so
   an answer the model wrote into prose is not lost. Validation still decides whether it's usable.
+  Fields a model leaked into a string as tool-call markup (`...</reason>\n<parameter name="revised_criterion">{...}`,
+  real s3 run 2) are moved back out to the top level when that key is missing.
 """
 
 from __future__ import annotations
@@ -59,8 +61,29 @@ class _Recursive(Exception):
 
 def answer_of(result: AgentResult) -> dict | None:
     if isinstance(result.structured, dict):
-        return result.structured
-    return json_in_text(result.text)
+        return salvage_leaked(result.structured)
+    value = json_in_text(result.text)
+    return salvage_leaked(value) if value is not None else None
+
+
+_LEAK = re.compile(r"\s*</\w+>\s*<parameter name=\"(\w+)\">")
+
+
+def salvage_leaked(data: dict) -> dict:
+    """Top-level string fields with leaked `</field>\n<parameter name="x">value` markup: the text before the markup
+    stays in the field; each leaked value (JSON if it parses) becomes key `x` unless the answer already has it."""
+    out = dict(data)
+    for key, value in data.items():
+        if not isinstance(value, str) or not _LEAK.search(value):
+            continue
+        parts = _LEAK.split(value)
+        out[key] = parts[0].strip()
+        for name, raw in zip(parts[1::2], parts[2::2], strict=False):
+            raw = re.sub(r"\s*</parameter>\s*$", "", raw).strip()
+            if out.get(name) in (None, "", [], {}):
+                parsed = _loads(raw) if raw.startswith(("{", "[")) else None
+                out[name] = parsed if parsed is not None else raw
+    return out
 
 
 def json_in_text(text: str) -> dict | None:

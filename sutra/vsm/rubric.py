@@ -111,6 +111,29 @@ def check_proposal(proposal: SplitProposal, available: BudgetBundle | None = Non
     return problems
 
 
+OWN_SHARE = 0.15  # of what a splitting unit can carve, kept for its own S3/S4/S5 turns (integration, reviews)
+OWN_MIN_TURNS = 25
+
+
+def own_share_problems(proposal: SplitProposal, available: BudgetBundle) -> list[str]:
+    """Advice: children's budgets that leave the splitting unit too little for its own work. The real s3 run 2 failed
+    "Out of budget: Root (no turns left)" with $3 unspent: the children took 200 of the root's 221 turns, and the
+    root's own identity, reviews and a 13-turn integration needed more."""
+    total = BudgetBundle.zero()
+    for c in proposal.children:
+        total = total + c.budget
+    want_turns = max(OWN_MIN_TURNS, round(available.turns * OWN_SHARE))
+    left_turns, left_cost = available.turns - total.turns, available.cost_usd - total.cost_usd
+    problems = []
+    if left_turns < want_turns:
+        problems.append(f"the children's budgets leave this unit {left_turns} turns for its own work (integrating, "
+                        f"reviewing, routing rework); keep at least {want_turns}: lower the children's turns")
+    if left_cost < available.cost_usd * OWN_SHARE:
+        problems.append(f"the children's budgets leave this unit {left_cost:.2f} USD for its own work; keep at least "
+                        f"{available.cost_usd * OWN_SHARE:.2f} USD")
+    return problems
+
+
 # ---------------------------------------------------------------- criteria a unit can check itself
 # A unit's acceptance criteria must be checkable inside that unit, with its own files and tools (the s2
 # real run: a frontend criterion needed a live browser run against the backend, which no frontend can do).
@@ -162,6 +185,42 @@ def joint_criteria_in(proposal: SplitProposal) -> list[str]:
     kids = [(c.key, c.title) for c in proposal.children]
     return [p for c in proposal.children
             for p in joint_criteria(c.key, c.title, c.acceptance, [k for k in kids if k[0] != c.key])]
+
+
+# ---------------------------------------------------------------- criteria about Sutra's own actions
+# The real s3 run 2: "propose_split is called once, with exactly two children" failed five audits. The auditor
+# sees the unit's files, not Sutra's records, and Sutra enforces how its tools are used anyway.
+_SUTRA_TOOLS = ("propose_split|submit_deliverable|report_progress|publish_interface|post_to_s2|raise_conflict|"
+                "raise_signal|check_manifest|request_approval|read_contract|resolve_conflict")
+_PROCESS = [
+    re.compile(rf"\b({_SUTRA_TOOLS})\b[^.;]{{0,30}}?\b(?:is|are|was|were|gets?|been)\s+(?:called|invoked|used|run)\b",
+               re.I),
+    re.compile(rf"\b(?:calls?|calling|invokes?|invoking|uses?|using|via|through)\s+(?:the\s+)?`?({_SUTRA_TOOLS})\b",
+               re.I),
+    re.compile(r"\b(reports?\s+(?:its\s+|the\s+)?progress(?:\s+to\s+sutra)?)\b(?!\s*(?:file|\.md|in\s|to\s+(?!sutra)))",
+               re.I),
+    re.compile(r"\b((?:sutra|the parent|parent s3)(?:'s)?\s+(?:records?|event log|logs?|approv\w*|decision))\b", re.I),
+]
+
+
+def process_criteria(key: str, criteria) -> list[str]:
+    """Criteria that check a Sutra action (a tool call, a progress report, Sutra's records) instead of an outcome in
+    the unit's files: no auditor can verify them. A hard rule where criteria are first written."""
+    problems = []
+    for a in criteria:
+        text = f"{a.description} {a.check}"
+        m = next((m for pattern in _PROCESS if (m := pattern.search(text))), None)
+        if m:
+            problems.append(
+                f"{key!r} criterion {a.id!r} checks a Sutra action ({m.group(0)!r}), not an outcome. Auditors see "
+                "only the unit's files, never Sutra's records, and Sutra itself enforces how its tools are used. "
+                "Restate it as an outcome checkable in the unit's files (for example \"output/x.csv keeps its 30 rows "
+                "after the split\" instead of \"propose_split is called\"), or drop it.")
+    return problems
+
+
+def process_criteria_in(proposal: SplitProposal) -> list[str]:
+    return [p for c in proposal.children for p in process_criteria(c.key, c.acceptance)]
 
 
 # ---------------------------------------------------------------- root criteria and the manifest schema

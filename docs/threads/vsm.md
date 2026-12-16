@@ -208,6 +208,24 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   - **Auto-release on new work:** `HoldReleaseDriver` (S2, code only) emits `UnitReleased(by="new_work")` when a change event reaches a held unit (a delivery, a contract, an unblock, a split decision, a child identity, a new child, a rework or change routed to it, an S2 message to it).
   - `waiting_on` says "held for a human note".
   - Tests: `test_drivers_stall.py` (UnitHeld once; note, stop, new-work release). The e2e `test_no_escalation_loop.py` now asserts one `unit_held` and quiet, then appends `UnitReleased(by="note")`; the guidance turn fixes the page and the project reaches Ready.
+- **Real s3 run 2: "Out of budget: Root (no turns left)", $0.82 of $4 spent.** The split worked. Practice's integration then failed audit five times on P3, "propose_split is called once, with exactly two children…". The split had happened, but S3* can't read Sutra's records. Two reviews answered guide ("make the files match"), and the root ran out of turns.
+  1. **Process criteria:**
+     - `rubric.process_criteria` flags criteria about Sutra actions: a Sutra tool called or used, "reports progress", Sutra's or the parent's records or approval.
+     - It is a hard check (repair turn) in first_structure (root and children), in a judge_split counter-proposal and in a review's revised_criterion. It is advice on a leaf's own proposal and on route_change new children.
+     - S3*'s audit gets "What Sutra recorded about this unit's actions" (`facts.sutra_facts`): propose_split calls with children, kept work and justification; the split verdict; children created; interfaces registered and published; report_progress calls. The system prompt says to judge such criteria from these facts, never "could not verify".
+     - The s3 prompt's criteria rule now has an example.
+  2. **First review revises what can't be seen:**
+     - The review prompt gets the same facts.
+     - If the auditor's evidence says it couldn't see the evidence (`review.unverifiable`: "could not verify", "off-limits", "relayed claim"…), or the criterion is a Sutra action, a guide answer gets advice to revise or waive.
+     - A guide kept after that advice becomes an escalation, never guidance back to the unit.
+     - A model that leaked a field into a string as tool markup (`…</reason>\n<parameter name="revised_criterion">{…}`; review 195 waived P3 that way) is salvaged in `structured.answer_of`.
+  3. **Turns:**
+     - S4's audit-failures advice is reused until a fresh (not reused) audit (`control.earlier_advice`). In the run, S4 was asked three times, 18 turns, $0.17.
+     - S4 is told to answer without reading files.
+     - route_rework is ephemeral and told the same; one call took 7 turns on the resumed S3 session.
+     - First structure hears (advice) when the children's budgets leave the splitting unit fewer than max(25, 15%) turns or under 15% of the cost. In the run the children took 200 of the root's 221 turns, and the root's own identity, reviews and 13-turn integration needed more.
+  - Tests: `tests/vsm/test_process_criteria.py`.
+  - Note: the run's DB under pytest-of-Parth/pytest-1085 was deleted by pytest's tmp retention when I ran the suite (it keeps the last 3 basetemps). I now run the suite with `--basetemp` in my scratchpad.
 
 ## From Engine
 - **Contract reviews and ephemeral turns (core 2e0d1bf):**

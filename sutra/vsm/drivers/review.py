@@ -23,6 +23,7 @@ After MAX_REVIEWS reviews of one unit, or at the root (no parent), the human is 
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from sutra.core import events as ev
@@ -33,9 +34,26 @@ from sutra.vsm import render
 from sutra.vsm.decisions import CriterionReview, ReviewDecision
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.drivers.escalation import escalate, is_marker
+from sutra.vsm.facts import sutra_facts
 from sutra.vsm.history import Tree
+from sutra.vsm.rubric import process_criteria
 
 MAX_REVIEWS = 2
+# An auditor that "could not verify" a criterion because it can't see the evidence (real s3 run 2: a criterion about
+# a propose_split call; the guidance "make the files match" looped twice). Guidance can't fix that, a revision can.
+_UNVERIFIABLE = re.compile(
+    r"\b(?:could ?n[o']t|can ?n[o']t|cannot|unable to|no way to|not able to)\s+(?:be\s+)?(?:verif\w*|confirm\w*|check\w*|see)\b"
+    r"|\bnot (?:visible|readable|verifiable|checkable)\b|\boff-limits\b|\bno (?:tool )?record\b"
+    r"|\brelayed claim\b|\bnot evidence\b",
+    re.I)
+
+
+def unverifiable(audit, criterion_id: str = "") -> list[str]:
+    """Failed criteria of `audit` (one with `criterion_id` if given) whose evidence says the auditor couldn't see it."""
+    if audit is None:
+        return []
+    return [r.criterion_id for r in audit.results if not r.passed and (not criterion_id or r.criterion_id == criterion_id)
+            and _UNVERIFIABLE.search(r.evidence)]
 Trigger = Literal["repeated_failure", "leaf_blocked", "continues_exhausted", "empty_note"]
 
 
@@ -133,6 +151,18 @@ class ContractReviewDriver(BaseDriver):
             f"\n- [{r.criterion_id}] {r.evidence}" for r in last_audit.results if not r.passed)
         words = next((e.text for e in reversed(view.history) if is_marker(e) and e.unit_id == child), "(none)")
         n = reviews_of(view.history, child)
+        # criteria no guidance can fix: the auditor couldn't see the evidence, or the criterion is a Sutra action
+        blind = unverifiable(last_audit, criterion_id) + [
+            c.id for c in contract.acceptance if (not criterion_id or c.id == criterion_id)
+            and process_criteria(child, [c])]
+        blind = sorted(set(blind))
+
+        def advise(r: CriterionReview) -> list[str]:
+            if blind and r.decision == ReviewDecision.GUIDE:
+                return [f"{', '.join(blind)} can't be verified by the auditor (the evidence isn't in the unit's files, "
+                        "or it is a Sutra action); guidance can't change that. Answer revise: rewrite it as an outcome "
+                        "checkable in the unit's files, or waive it"]
+            return []
 
         def check(r: CriterionReview) -> list[str]:
             problems = []
@@ -141,6 +171,8 @@ class ContractReviewDriver(BaseDriver):
                     problems.append(f"criterion_id must be one of the unit's criteria: {ids}")
                 elif r.revised_criterion is None and len(ids) == 1:
                     problems.append("the unit's only criterion can't be waived; rewrite it instead")
+                if r.revised_criterion is not None:
+                    problems += process_criteria("revised_criterion", [r.revised_criterion])
             elif r.decision == ReviewDecision.GUIDE and not r.guidance.strip():
                 problems.append("guide needs concrete guidance for the unit")
             if not r.reason.strip():
@@ -148,10 +180,16 @@ class ContractReviewDriver(BaseDriver):
             return problems
 
         review = await self.decide(
-            runner, view, "review_criterion", CriterionReview, purpose="contract review", check=check,
+            runner, view, "review_criterion", CriterionReview, purpose="contract review", check=check, advise=advise,
             child=f"{kids[child].title} [{child}]", child_contract=render.contract(contract),
             criterion=criterion_id or "(not named: decide from the problem)", problem=problem, audit=audit_text,
-            words=words, contract=render.contract(view.contract), reviews_left=MAX_REVIEWS - n - 1)
+            words=words, contract=render.contract(view.contract), reviews_left=MAX_REVIEWS - n - 1,
+            sutra_facts=sutra_facts(view.history, child))
+        if blind and review.decision == ReviewDecision.GUIDE:  # kept guide after the advice: a human decides
+            review = review.model_copy(update={
+                "decision": ReviewDecision.ESCALATE,
+                "guidance": f"{', '.join(blind)} can't be verified by the unit's auditor, and the parent's S3 would only "
+                            f"give guidance ({review.guidance}). Decide whether to waive or rewrite it."})
         return self.apply(view, child, kids[child].title, contract, review, request_seq=event.seq)
 
     def apply(self, view: UnitView, child: str, title: str, contract, review: CriterionReview,
@@ -195,4 +233,4 @@ class ContractReviewDriver(BaseDriver):
 
 
 __all__ = ["ContractReviewDriver", "MAX_REVIEWS", "is_request", "repeated_criterion",
-           "request_review", "review_pending", "reviews_of"]
+           "request_review", "review_pending", "reviews_of", "unverifiable"]

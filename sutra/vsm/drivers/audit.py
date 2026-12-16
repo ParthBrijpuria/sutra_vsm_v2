@@ -20,6 +20,7 @@ from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm import render
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.drivers.intake import MANIFEST_CRITERION
+from sutra.vsm.facts import sutra_facts
 from sutra.vsm.history import Tree
 from sutra.vsm.lifecycle import audit_level, basefn, passed_events
 from sutra.vsm.manifest import MANIFEST_RULE, fingerprint, publish_output, read_manifest, resolve
@@ -84,7 +85,8 @@ class AuditDriver(BaseDriver):
             runner, view, "audit", AuditResult, purpose="audit", check=check, level=level, unit_id=me,
             contract=render.contract(view.contract),
             submission=event.summary + ("\nPaths: " + ", ".join(event.paths) if event.paths else ""),
-            children=children, sutra_checks=sutra_checks, manifest_rule=_MANIFEST_NOTE if root else "",
+            children=children, sutra_checks=sutra_checks, sutra_facts=sutra_facts(view.history, me),
+            manifest_rule=_MANIFEST_NOTE if root else "",
         )
         results = list(result.results)
         if root and manifest_problems:

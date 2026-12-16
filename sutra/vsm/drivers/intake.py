@@ -31,6 +31,7 @@ from sutra.vsm.history import has_child_identity, intake_questions
 from sutra.vsm.manifest import MANIFEST_RULE
 from sutra.vsm.rubric import (
     check_proposal, enforce_narrowing, joint_criteria_in, manifest_field_problems, normalise_proposal,
+    own_share_problems, process_criteria, process_criteria_in,
 )
 
 # ---------------------------------------------------------------- root contract requirements (Q45, Q50)
@@ -170,18 +171,19 @@ class S3IntakeDriver(BaseDriver):
         available = view.budget.available
 
         def check(fs: FirstStructure) -> list[str]:
-            problems = manifest_field_problems(fs.root_acceptance)
+            problems = manifest_field_problems(fs.root_acceptance) + process_criteria("root", fs.root_acceptance)
             if fs.split and fs.structure is None:
                 return problems + ["split is true but no structure was given"]
             if not fs.split:
                 return problems
             proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path)
-            return problems + check_proposal(proposal, available)
+            return problems + check_proposal(proposal, available) + process_criteria_in(proposal)
 
         def advise(fs: FirstStructure) -> list[str]:
             if not (fs.split and fs.structure):
                 return []
-            return joint_criteria_in(normalise_proposal(fs.structure, view.unit.id, view.unit.path))
+            proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path)
+            return joint_criteria_in(proposal) + own_share_problems(proposal, available)
 
         fs = await self.decide(runner, view, "first_structure", FirstStructure, purpose="first structure",
                                check=check, advise=advise, identity=render.identity(view.identity), analysis=render.doc(event.analysis),
