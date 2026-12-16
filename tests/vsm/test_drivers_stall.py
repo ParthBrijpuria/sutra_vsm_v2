@@ -182,8 +182,6 @@ async def test_the_humans_note_comes_back_as_guidance_and_resets_the_count():
 
 
 async def test_the_same_empty_answer_to_the_same_situation_holds_the_unit():
-    from sutra.vsm.drivers.stall import HELD
-
     h = started()
 
     def answer(n):
@@ -199,7 +197,7 @@ async def test_the_same_empty_answer_to_the_same_situation_holds_the_unit():
     h.add(ev.ContractReviewed, "u-fe", parent_unit_id="u-root", request_seq=req.seq, decision="escalate")
     second = answer(2)  # nothing changed for the unit in between
     (held,) = await d(LeafWatchDriver).handle(second, view(h), ScriptedRunner())
-    assert held.text == HELD
+    assert isinstance(held, ev.UnitHeld) and held.unit_id == "u-fe" and held.needs == "note_or_stop"
     h.events.append(held.model_copy(update={"seq": len(h.events) + 1}))
     assert await d(LeafWatchDriver).handle(answer(3), view(h), ScriptedRunner()) == []  # said once, then quiet
     # something new for the unit (a rework from its parent): an empty answer may move things on again
@@ -221,3 +219,40 @@ async def test_a_failing_sutra_tool_is_a_platform_fault_not_a_contract_question(
     r = ScriptedRunner().add("human guidance", {"status": "submitted"})
     await d(LeafWatchDriver).handle(yes, view(h), r)
     assert r.purposes() == ["human guidance"]
+
+
+
+async def test_a_held_unit_waits_takes_a_note_and_is_released_by_new_work():
+    from sutra.vsm.drivers.stall import HoldReleaseDriver, waiting_on
+
+    h = started()
+    leaf_call(h, "rework", words="[blocked] I can't tell what to show on a server error")
+    held = h.add(ev.UnitHeld, "u-fe", reason="Frontend can't go on without you")
+    assert waiting_on(h.events, "u-fe", 0) == "held for a human note"
+    # stop: nothing more; a note: one guidance turn with it
+    stop = h.add(ev.UnitReleased, "u-fe", by="stop")
+    assert d(LeafWatchDriver).target_unit(stop, None) == "u-fe"
+    assert await d(LeafWatchDriver).handle(stop, view(h), ScriptedRunner()) == []
+    note = h.add(ev.UnitReleased, "u-fe", by="note", note="Show the response's message above the form")
+    r = ScriptedRunner().add("human guidance", {"status": "submitted"})
+    out = await d(LeafWatchDriver).handle(note, view(h), r)
+    assert r.purposes() == ["human guidance"] and "Show the response's message" in r.calls[0].turn.prompt
+    assert out[-1].text.startswith("Leaf's report: [submitted]")
+
+    # new work reaching a held unit releases it; nothing to release when it isn't held
+    h2 = started()
+    h2.add(ev.UnitHeld, "u-fe", reason="r")
+    rework = h2.add(ev.ReworkRouted, "u-root", from_unit_id="u-root", to_unit_id="u-fe", reason="use a stub")
+    rel = d(HoldReleaseDriver)
+    assert rel.target_unit(rework, None) == "u-fe"
+    (released,) = await rel.handle(rework, view(h2), ScriptedRunner())
+    assert isinstance(released, ev.UnitReleased) and released.by == "new_work" and released.unit_id == "u-fe"
+    h2.events.append(released.model_copy(update={"seq": len(h2.events) + 1}))
+    assert await rel.handle(rework, view(h2), ScriptedRunner()) == []
+    # the hold is never raised twice without a release in between
+    from sutra.vsm.drivers.stall import hold
+
+    h3 = started()
+    (first,) = hold(d(LeafWatchDriver), view(h3))
+    h3.events.append(first.model_copy(update={"seq": len(h3.events) + 1}))
+    assert hold(d(LeafWatchDriver), view(h3)) == []

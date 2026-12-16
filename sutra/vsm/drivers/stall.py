@@ -97,7 +97,6 @@ _TOOLS = ("propose_split", "submit_deliverable", "publish_interface", "post_to_s
 _FAULT = re.compile(r"\b(?:" + "|".join(_TOOLS) + r")\b[^.]{0,120}?\b(?:error|errors|errored|exception|failed|fails|"
                     r"crash(?:ed|es)?|traceback|broken)\b|\b(?:sutra|mcp) tool\b[^.]{0,60}?\b(?:error|failed|fails|"
                     r"exception)\b", re.I)
-HELD = "Held: it is blocked and the human's last answer had no note. It waits for a human note or a stop."
 
 
 def platform_fault(words: str) -> bool:
@@ -110,6 +109,8 @@ def _changes(e, me: str) -> bool:
     match e:
         case ev.DeliverableSubmitted() | ev.ContractSigned() | ev.UnitUnblocked() | ev.SplitDecided() \
                 | ev.ChildIdentityWritten() | ev.UnitCreated() if e.unit_id == me:
+            return True
+        case ev.UnitReleased() if e.unit_id == me and e.by == "note":
             return True
         case ev.ReworkRouted() if e.to_unit_id == me:
             return True
@@ -132,14 +133,50 @@ def changed_since_empty_answer(history, me: str, now_seq: int) -> bool:
     return any(_changes(e, me) for e in history if prev[-1].seq < e.seq < now_seq)
 
 
+def is_held(history, me: str) -> bool:
+    held = max((e.seq for e in history if isinstance(e, ev.UnitHeld) and e.unit_id == me), default=0)
+    released = max((e.seq for e in history if isinstance(e, ev.UnitReleased) and e.unit_id == me), default=0)
+    return held > released
+
+
 def hold(driver: BaseDriver, view: UnitView) -> list:
-    """Hold the unit: say so once, raise nothing."""
+    """Hold the unit for a human (core `UnitHeld`, shown as "Waiting for your note"): once, never re-raised
+    before a `UnitReleased`. The reason is what the unit last said it is blocked on."""
     me = view.unit.id
-    last = next((e for e in reversed(view.history) if isinstance(e, ev.ProgressReported) and e.unit_id == me
-                 and e.text == HELD), None)
-    if last is not None and not any(_changes(e, me) for e in view.history if e.seq > last.seq):
+    if is_held(view.history, me):
         return []
-    return [ev.ProgressReported(**driver.base(view, me), text=HELD)]
+    words = next((marker_words(e.text) for e in reversed(view.history) if is_marker(e) and e.unit_id == me), "")
+    reason = (f"\"{view.unit.title}\" can't go on without you: {words}" if words
+              else f"\"{view.unit.title}\" can't go on without you.")
+    return [ev.UnitHeld(**driver.base(view, me), reason=reason[:800])]
+
+
+class HoldReleaseDriver(BaseDriver):
+    """Code only: new work reaching a held unit (a rework, a change, a re-signed contract, an unblock, an S2
+    message, a split decision, a new child) releases the hold (`UnitReleased(by="new_work")`), so the unit
+    doesn't keep showing "Waiting for your note". The new work starts its own turn."""
+
+    role = Role.S2  # not the leaf's session lock: the release mustn't wait for the leaf's turn
+    trigger_types = ("deliverable_submitted", "contract_signed", "unit_unblocked", "split_decided",
+                     "child_identity_written", "unit_created", "rework_routed", "change_routed", "s2_message_posted")
+
+    def target_unit(self, event, state):
+        match event:
+            case ev.ReworkRouted():
+                return event.to_unit_id
+            case ev.ChangeRouted():
+                return event.route.to_existing_child
+            case ev.S2MessagePosted():
+                return list(event.delivered_to) or None
+            case ev.UnitCreated():
+                return event.parent_id
+        return event.unit_id
+
+    async def handle(self, event, view: UnitView, runner: UnitRunner) -> list:
+        me = view.unit.id
+        if is_held(view.history, me) and _changes(event, me):
+            return [ev.UnitReleased(**self.base(view, me), by="new_work")]
+        return []
 
 
 # ------------------------------------------------------------ reading the log
@@ -157,6 +194,8 @@ def _assignment(history, me: str, is_root: bool):
             latest, what = e, f"a change was routed to you:\n{e.route.reason}"
         elif isinstance(e, ev.SplitDecided) and e.unit_id == me and e.verdict.verdict == Verdict.REJECT:
             latest, what = e, "your split proposal was rejected and you continue as one unit"
+        elif isinstance(e, ev.UnitReleased) and e.unit_id == me and e.by == "note":
+            latest, what = e, f"a human sent you a note: {e.note}"
         elif isinstance(e, ev.ApprovalResolved) and e.approval_id.startswith(f"{STUCK_PREFIX}{me}-") and e.approved:
             latest, what = e, f"a human answered your escalation: {e.note or '(no note)'}"
     return latest, what
@@ -180,6 +219,8 @@ def waiting_on(history, me: str, since: int) -> str | None:
         return "approval pending"
     if review_pending(history, me):
         return "contract review pending"
+    if is_held(history, me):
+        return "held for a human note"
     return None
 
 
@@ -187,10 +228,10 @@ class LeafWatchDriver(BaseDriver):
     """Runs after every leaf turn (see the module docstring)."""
 
     role = Role.LEAF
-    trigger_types = ("progress_reported", "approval_resolved")
+    trigger_types = ("progress_reported", "approval_resolved", "unit_released")
 
     def target_unit(self, event, state) -> str | None:
-        if is_marker(event):
+        if is_marker(event) or isinstance(event, ev.UnitReleased):
             return event.unit_id
         if isinstance(event, ev.ApprovalResolved) and event.approval_id.startswith(STUCK_PREFIX):
             ap = state.approvals.get(event.approval_id)
@@ -201,6 +242,12 @@ class LeafWatchDriver(BaseDriver):
         if view.unit.kind != UnitKind.LEAF or view.project.status != ProjectStatus.RUNNING:
             return []
         me = view.unit.id
+        if isinstance(event, ev.UnitReleased):
+            if event.unit_id != me or event.by != "note" or not event.note.strip():
+                return []  # stop: the human decided; new work: it starts its own turn
+            result = await self.act(runner, view, "guidance", purpose="human guidance", schema=OUTCOME_SCHEMA,
+                                    note=event.note, situation=leaf_situation(view))
+            return after_turn(self, view, result)
         if isinstance(event, ev.ApprovalResolved):
             if not event.approved or not event.approval_id.startswith(f"{STUCK_PREFIX}{me}-"):
                 return []  # "stop this unit": the human decided; nothing more from Sutra
@@ -238,5 +285,5 @@ class LeafWatchDriver(BaseDriver):
         return after_turn(self, view, result)
 
 
-__all__ = ["OPTIONS", "STUCK_PREFIX", "WORDS_PREFIX", "is_marker", "LEAF_CONTINUES", "LeafWatchDriver", "OUTCOME_SCHEMA", "after_turn", "escalate", "leaf_situation",
+__all__ = ["HoldReleaseDriver", "hold", "is_held", "OPTIONS", "STUCK_PREFIX", "WORDS_PREFIX", "is_marker", "LEAF_CONTINUES", "LeafWatchDriver", "OUTCOME_SCHEMA", "after_turn", "escalate", "leaf_situation",
            "waiting_on"]

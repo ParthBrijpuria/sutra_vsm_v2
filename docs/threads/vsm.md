@@ -202,6 +202,12 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   - `escalate(..., heading=)` overrides the approval title.
   - Tests: `test_drivers_stall.py` (same empty answer, then held and said once; a change re-arms it; the platform fault). The e2e `tests/e2e/test_no_escalation_loop.py` replays the run with an approver that always answers empty: 2 escalations, 2 answers, reviews [leaf_blocked, empty_note], one hold, then quiet, nothing pending.
   - Note: once held there is no open approval to answer. The human moves it on with a follow-up (a change routed to the unit) or by stopping the project.
+- **Explicit hold (core a941f96: `UnitHeld` / `UnitReleased`).** The hold is now machine-readable:
+  - `hold()` emits `UnitHeld(reason="\"<unit>\" can't go on without you: <leaf's last words>", needs="note_or_stop")` instead of the progress text. It is emitted once while held: `is_held(history, unit)` is true from a `UnitHeld` until a `UnitReleased`.
+  - `UnitReleased(by="note")` (from Engine's `POST .../units/{uid}/note`): LeafWatch runs one "human guidance" turn with the note, which counts as a change for the hold rule. `by="stop"` does nothing more.
+  - **Auto-release on new work:** `HoldReleaseDriver` (S2, code only) emits `UnitReleased(by="new_work")` when a change event reaches a held unit (a delivery, a contract, an unblock, a split decision, a child identity, a new child, a rework or change routed to it, an S2 message to it).
+  - `waiting_on` says "held for a human note".
+  - Tests: `test_drivers_stall.py` (UnitHeld once; note, stop, new-work release). The e2e `test_no_escalation_loop.py` now asserts one `unit_held` and quiet, then appends `UnitReleased(by="note")`; the guidance turn fixes the page and the project reaches Ready.
 
 ## From Engine
 - **Contract reviews and ephemeral turns (core 2e0d1bf):**
