@@ -1,14 +1,44 @@
-import { Button } from '@/components/ui/button'
+import { useEffect } from 'react'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { Sidebar } from '@/components/shell/sidebar'
+import { navigate, useRoute } from '@/hooks/use-route'
+import { getStore } from '@/store/store'
+import { ProjectView } from '@/components/project/project-view'
+import { HomeView } from '@/components/shell/home'
+import { NewProjectView } from '@/components/intake/new-project'
+import { SettingsView } from '@/components/settings/settings-view'
 
-// Placeholder screen from the Phase 0 scaffold. The UI thread replaces this.
 export default function App() {
+  const route = useRoute()
+
+  useEffect(() => {
+    void getStore().refreshProjects()
+  }, [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (t.closest('input, textarea, [contenteditable=true], [role=dialog]')) return
+      if (e.key === 'n' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault()
+        navigate({ name: 'new' })
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   return (
-    <main className="flex min-h-svh items-center justify-center bg-background text-foreground">
-      <div className="space-y-4 text-center">
-        <h1 className="text-2xl font-semibold tracking-tight">Sutra</h1>
-        <p className="text-muted-foreground">Scaffold ready.</p>
-        <Button>New project</Button>
+    <TooltipProvider delayDuration={300}>
+      <div className="flex h-full bg-background">
+        <Sidebar route={route} />
+        <main className="relative flex min-w-0 flex-1 flex-col">
+          {route.name === 'project' && <ProjectView key={route.projectId} route={route} />}
+          {route.name === 'home' && <HomeView />}
+          {route.name === 'new' && <NewProjectView />}
+          {route.name === 'settings' && <SettingsView />}
+        </main>
       </div>
-    </main>
+    </TooltipProvider>
   )
 }

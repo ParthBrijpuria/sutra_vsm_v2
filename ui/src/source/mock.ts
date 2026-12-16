@@ -1,0 +1,565 @@
+import type {
+  ApprovalDecisionRequest,
+  NewProjectRequest,
+  ProjectSummary,
+  Settings,
+} from '@/contracts/types'
+import { type EventOf, type SutraEvent, parseJsonl } from '@/model/events'
+import type { StreamHandlers, SutraSource, TranscriptLine } from './types'
+
+const raw = import.meta.glob('../../../fixtures/events/*.jsonl', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>
+
+/** The recorded fixtures, keyed by file name (small, split, failed). */
+export const FIXTURES: Record<string, SutraEvent[]> = Object.fromEntries(
+  Object.entries(raw).map(([path, text]) => [path.split('/').pop()!.replace('.jsonl', ''), parseJsonl(text)]),
+)
+
+/** Events the user makes. With "wait for me" on, playback stops before each until the user acts. */
+const USER_EVENTS = new Set(['intake_answered', 'design_decided', 'approval_resolved'])
+
+const MIN_GAP_MS = 70
+const MAX_GAP_MS = 2400
+
+type Listener = () => void
+
+export interface PlaybackInfo {
+  projectId: string
+  fixture: string
+  emitted: number
+  total: number
+  playing: boolean
+  finished: boolean
+  waitingFor: SutraEvent['type'] | null
+}
+
+/** Plays one recorded event stream, re-sequencing as it goes so synthetic events can be slotted in. */
+class Player {
+  private idx = 0
+  private seq = 0
+  private timer: ReturnType<typeof setTimeout> | null = null
+  emitted: SutraEvent[] = []
+  subscribers = new Set<StreamHandlers>()
+  paused = false
+  stopped = false
+  waitingFor: SutraEvent | null = null
+  private replayFrom: number | null = null
+
+  readonly projectId: string
+  readonly fixture: string
+  private recorded: SutraEvent[]
+  private source: MockSource
+
+  constructor(projectId: string, fixture: string, recorded: SutraEvent[], source: MockSource) {
+    this.projectId = projectId
+    this.fixture = fixture
+    this.recorded = recorded
+    this.source = source
+  }
+
+  get total() {
+    return this.recorded.length
+  }
+  get position() {
+    return this.idx
+  }
+  get finished() {
+    return this.idx >= this.recorded.length
+  }
+
+  info(): PlaybackInfo {
+    return {
+      projectId: this.projectId,
+      fixture: this.fixture,
+      emitted: this.idx,
+      total: this.recorded.length,
+      playing: !this.paused && !this.stopped && !this.finished && !this.waitingFor,
+      finished: this.finished,
+      waitingFor: this.waitingFor?.type ?? null,
+    }
+  }
+
+  start() {
+    this.schedule(0)
+  }
+
+  emit(e: Omit<SutraEvent, 'seq' | 'project_id'> & Partial<Pick<SutraEvent, 'seq' | 'project_id'>>) {
+    const ev = { ...e, seq: ++this.seq, project_id: this.projectId, ts: e.ts ?? new Date().toISOString() } as SutraEvent
+    this.emitted.push(ev)
+    for (const s of this.subscribers) s.onEvents([ev])
+    this.source.changed()
+    return ev
+  }
+
+  private clear() {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+  }
+
+  schedule(delay?: number) {
+    this.clear()
+    if (this.paused || this.stopped || this.finished || this.waitingFor) {
+      this.source.changed()
+      return
+    }
+    const next = this.recorded[this.idx]
+    const prev = this.recorded[this.idx - 1]
+    let gap = delay
+    if (gap === undefined) {
+      const d = prev ? Date.parse(next.ts) - Date.parse(prev.ts) : 0
+      gap = Math.min(MAX_GAP_MS, Math.max(MIN_GAP_MS, d)) / this.source.speed
+    }
+    this.timer = setTimeout(() => this.step(), gap)
+  }
+
+  private step() {
+    const next = this.recorded[this.idx]
+    if (!next) return
+    if (USER_EVENTS.has(next.type) && this.source.waitForUser) {
+      this.waitingFor = next
+      this.source.changed()
+      return
+    }
+    this.advance()
+  }
+
+  /** Emit the next recorded event (optionally with overrides) and schedule the one after. */
+  advance(override?: Partial<SutraEvent>) {
+    const next = this.recorded[this.idx]
+    if (!next) return
+    this.idx += 1
+    this.waitingFor = null
+    this.emit({ ...next, ...override, ts: next.ts } as SutraEvent)
+    if (this.replayFrom !== null && this.idx >= this.recorded.length) this.replayFrom = null
+    this.schedule()
+  }
+
+  /** The user acted on what playback was waiting for. */
+  resolveWaiting(match: (e: SutraEvent) => boolean, override?: Partial<SutraEvent>): boolean {
+    // Also allow acting early: the next user event in the recording matches.
+    const target = this.waitingFor ?? this.recorded.slice(this.idx).find((e) => USER_EVENTS.has(e.type))
+    if (!target || !match(target)) return false
+    if (!this.waitingFor) {
+      // Fast-forward to the event the user is answering.
+      while (this.recorded[this.idx] && this.recorded[this.idx] !== target) {
+        this.idx += 1
+        this.emit({ ...this.recorded[this.idx - 1] } as SutraEvent)
+      }
+    }
+    this.advance(override)
+    return true
+  }
+
+  /** Re-emit a slice of the recording (used for "edit and redesign"). */
+  rewindTo(i: number) {
+    this.idx = i
+    this.replayFrom = i
+  }
+
+  indexOf(pred: (e: SutraEvent) => boolean, from = 0) {
+    for (let i = from; i < this.recorded.length; i++) if (pred(this.recorded[i])) return i
+    return -1
+  }
+
+  setPaused(p: boolean) {
+    this.paused = p
+    this.schedule()
+  }
+
+  stop() {
+    this.stopped = true
+    this.clear()
+    this.source.changed()
+  }
+
+  skipToEnd() {
+    this.clear()
+    const batch: SutraEvent[] = []
+    while (this.idx < this.recorded.length) {
+      const e = { ...this.recorded[this.idx], seq: ++this.seq, project_id: this.projectId } as SutraEvent
+      this.idx += 1
+      this.emitted.push(e)
+      batch.push(e)
+    }
+    this.waitingFor = null
+    for (const s of this.subscribers) s.onEvents(batch)
+    this.source.changed()
+  }
+
+  dispose() {
+    this.clear()
+    this.subscribers.clear()
+  }
+}
+
+function retarget(events: SutraEvent[], projectId: string, req?: Partial<NewProjectRequest>): SutraEvent[] {
+  return events.map((e) => {
+    const out = { ...e, project_id: projectId } as SutraEvent
+    if (out.type === 'project_created' && req) {
+      return {
+        ...out,
+        name: req.name ?? out.name,
+        goal: req.goal ?? out.goal,
+        workspace: req.workspace ?? out.workspace,
+        budget: req.budget ?? out.budget,
+        goal_brief: req.goal_brief ?? out.goal_brief,
+      }
+    }
+    return out
+  })
+}
+
+const DEFAULT_SETTINGS: Settings = {
+  models: { s5: 'opus', s4: 'opus', s3: 'sonnet', 's3*': 'sonnet', leaf: 'sonnet', s2: 'haiku' },
+  max_depth: 3,
+  max_concurrent_calls: 4,
+  reserve_fraction: 0.15,
+  thresholds: { low_budget_fraction: 0.1, repeated_audit_failures: 3 },
+  organisation_policy: {
+    kind: 'organisation',
+    rules: [],
+    forbidden: [],
+    allowed_connectors: [],
+    outbound_requires_approval: true,
+    scope: '',
+  },
+  question_budget: { cost_usd: 0.5, turns: 20, seconds: 300 },
+  call_retries: 2,
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Plays the recorded fixtures as if they were live projects. Playback stops before each
+ * event the user makes (answers, approvals) until the user acts, unless "wait for me" is off.
+ */
+export class MockSource implements SutraSource {
+  readonly kind = 'mock' as const
+  speed = 2
+  waitForUser = true
+  private players = new Map<string, Player>()
+  private listeners = new Set<Listener>()
+  private settings: Settings = structuredClone(DEFAULT_SETTINGS)
+  private counter = 0
+  private autostart: boolean
+
+  constructor(opts: { autostart?: boolean; speed?: number } = {}) {
+    this.autostart = opts.autostart ?? true
+    if (opts.speed) this.speed = opts.speed
+    for (const [name, events] of Object.entries(FIXTURES)) {
+      const id = events[0]?.project_id ?? `p-${name}`
+      this.players.set(id, new Player(id, name, events, this))
+    }
+    if (this.autostart) for (const p of this.players.values()) p.start()
+  }
+
+  // ---------------------------------------------------------------- playback controls (mock only)
+  onChange(l: Listener) {
+    this.listeners.add(l)
+    return () => this.listeners.delete(l)
+  }
+  changed() {
+    for (const l of this.listeners) l()
+  }
+  playback(projectId: string): PlaybackInfo | null {
+    return this.players.get(projectId)?.info() ?? null
+  }
+  setSpeed(speed: number) {
+    this.speed = speed
+    for (const p of this.players.values()) p.schedule()
+    this.changed()
+  }
+  setWaitForUser(v: boolean) {
+    this.waitForUser = v
+    if (!v) {
+      for (const p of this.players.values()) {
+        if (p.waitingFor) p.advance()
+      }
+    }
+    this.changed()
+  }
+  skipToEnd(projectId: string) {
+    this.players.get(projectId)?.skipToEnd()
+  }
+  /** Start a project's recording again from the beginning. Subscribers get a fresh stream. */
+  restart(projectId: string) {
+    const old = this.players.get(projectId)
+    if (!old) return
+    const recorded = FIXTURES[old.fixture]
+    const p = new Player(projectId, old.fixture, retarget(recorded, projectId), this)
+    for (const s of old.subscribers) p.subscribers.add(s)
+    old.dispose()
+    this.players.set(projectId, p)
+    p.start()
+    this.changed()
+  }
+
+  // ---------------------------------------------------------------- SutraSource
+  async listProjects(): Promise<ProjectSummary[]> {
+    return [...this.players.values()].map((p) => {
+      const created = p.emitted.find((e) => e.type === 'project_created') as EventOf<'project_created'> | undefined
+      const first = FIXTURES[p.fixture][0] as EventOf<'project_created'>
+      return {
+        id: p.projectId,
+        name: created?.name ?? first.name,
+        goal: created?.goal ?? first.goal,
+        workspace: created?.workspace ?? first.workspace,
+        status: 'intake',
+        needs_approval: 0,
+        created_at: first.ts,
+        last_event_seq: p.emitted.length,
+      }
+    })
+  }
+
+  async createProject(req: NewProjectRequest): Promise<ProjectSummary> {
+    const id = `p-new-${++this.counter}`
+    // A new project replays the split recording under the user's goal, so intake is interactive.
+    const p = new Player(id, 'split', retarget(FIXTURES.split, id, req), this)
+    this.players.set(id, p)
+    p.start()
+    this.changed()
+    return {
+      id,
+      name: req.name,
+      goal: req.goal,
+      workspace: req.workspace,
+      status: 'intake',
+      needs_approval: 0,
+      created_at: new Date().toISOString(),
+      last_event_seq: 0,
+    }
+  }
+
+  subscribe(projectId: string, afterSeq: number, h: StreamHandlers) {
+    const p = this.players.get(projectId)
+    if (!p) {
+      h.onBacklogDone?.()
+      return () => {}
+    }
+    h.onStatus?.('open')
+    const backlog = p.emitted.filter((e) => e.seq > afterSeq)
+    if (backlog.length) h.onEvents(backlog)
+    h.onBacklogDone?.()
+    p.subscribers.add(h)
+    return () => {
+      this.players.get(projectId)?.subscribers.delete(h)
+    }
+  }
+
+  private player(projectId: string) {
+    const p = this.players.get(projectId)
+    if (!p) throw new Error(`Unknown project ${projectId}`)
+    return p
+  }
+
+  async answerIntake(projectId: string, answers: string[]) {
+    this.player(projectId).resolveWaiting((e) => e.type === 'intake_answered', { answers } as Partial<SutraEvent>)
+  }
+
+  async decideDesign(projectId: string, approved: boolean, editNotes = '') {
+    const p = this.player(projectId)
+    const isDesignStep = (e: SutraEvent) =>
+      e.type === 'design_decided' || (e.type === 'approval_resolved' && e.approval_id.includes('design'))
+    if (approved) {
+      // Resolve the design approval (if any) and the decision itself.
+      while (p.waitingFor || p.indexOf(isDesignStep, p.position) >= 0) {
+        const ok = p.resolveWaiting(isDesignStep)
+        if (!ok) break
+        if (p.emitted[p.emitted.length - 1]?.type === 'design_decided') break
+      }
+      return
+    }
+    // Edit and redesign, or cancel.
+    const pending = p.waitingFor
+    if (pending?.type === 'approval_resolved') {
+      p.emit({ ...pending, approved: false, choice: editNotes ? 'edit' : 'cancel' } as SutraEvent)
+    }
+    p.emit({ type: 'design_decided', unit_id: pending?.unit_id ?? null, approved: false, edit_notes: editNotes } as SutraEvent)
+    if (!editNotes) {
+      p.emit({ type: 'project_cancelled', unit_id: null } as SutraEvent)
+      p.stop()
+      return
+    }
+    // Replay the identity and design steps so the user sees a "new" proposal.
+    const from = p.indexOf((e) => e.type === 'identity_proposed')
+    if (from >= 0) {
+      p.waitingFor = null
+      p.rewindTo(from)
+      p.schedule(600 / this.speed)
+    }
+  }
+
+  async sendFollowUp(projectId: string, text: string) {
+    const p = this.player(projectId)
+    const id = `f-mock-${++this.counter}`
+    p.emit({ type: 'follow_up_received', unit_id: null, follow_up_id: id, text } as SutraEvent)
+    void (async () => {
+      await sleep(900)
+      const question = /\?\s*$/.test(text) || /^(why|what|how|when|where|who|which|is|are|does|do|can)\b/i.test(text)
+      p.emit({
+        type: 'follow_up_classified',
+        unit_id: null,
+        follow_up_id: id,
+        classification: {
+          kind: question ? 'question' : 'change_request',
+          reason: question ? 'Asks about the project' : 'Asks for new or changed work',
+          identity_change: false,
+        },
+      } as SutraEvent)
+      await sleep(900)
+      if (question) {
+        p.emit({
+          type: 'question_answered',
+          unit_id: null,
+          follow_up_id: id,
+          answer: 'This is the mock event source, so there is no engine to answer from the project history yet.',
+        } as SutraEvent)
+      } else {
+        const queued = p.emitted.filter((e) => e.type === 'change_request_queued').length
+        p.emit({
+          type: 'change_request_queued',
+          unit_id: null,
+          change_request_id: `cr-mock-${this.counter}`,
+          follow_up_id: id,
+          text,
+          position: queued + 1,
+        } as SutraEvent)
+      }
+    })()
+    return { follow_up_id: id }
+  }
+
+  async reclassifyFollowUp(projectId: string, followUpId: string, kind: 'question' | 'change_request') {
+    this.player(projectId).emit({
+      type: 'follow_up_classified',
+      unit_id: null,
+      follow_up_id: followUpId,
+      classification: { kind, reason: 'Changed by you', identity_change: false },
+      overridden_by_user: true,
+    } as SutraEvent)
+  }
+
+  // No events exist for editing or removing a queued change request yet; the store keeps a local overlay.
+  async editChangeRequest() {}
+  async removeChangeRequest() {}
+
+  async control(projectId: string, req: { action: 'pause' | 'resume' | 'cancel'; unit_id?: string | null }) {
+    const p = this.player(projectId)
+    const unit_id = req.unit_id ?? null
+    if (req.action === 'pause') {
+      p.emit({ type: 'project_paused', unit_id } as SutraEvent)
+      if (!unit_id) p.setPaused(true)
+    } else if (req.action === 'resume') {
+      p.emit({ type: 'project_resumed', unit_id } as SutraEvent)
+      if (!unit_id) p.setPaused(false)
+    } else {
+      p.emit({ type: 'project_cancelled', unit_id } as SutraEvent)
+      if (!unit_id) p.stop()
+    }
+  }
+
+  async decideApproval(projectId: string, approvalId: string, req: ApprovalDecisionRequest) {
+    const p = this.player(projectId)
+    const ok = p.resolveWaiting(
+      (e) => e.type === 'approval_resolved' && e.approval_id === approvalId,
+      { approved: req.approved, scope: req.scope ?? null, choice: req.choice ?? '', note: req.note ?? '' } as Partial<SutraEvent>,
+    )
+    if (!ok) {
+      p.emit({
+        type: 'approval_resolved',
+        unit_id: null,
+        approval_id: approvalId,
+        approved: req.approved,
+        scope: req.scope ?? null,
+        choice: req.choice ?? '',
+        note: req.note ?? '',
+      } as SutraEvent)
+    }
+  }
+
+  async diff(_projectId: string, from: string, to: string) {
+    return [
+      `diff --git a/output/app/src/theme.ts b/output/app/src/theme.ts`,
+      `index ${from}..${to} 100644`,
+      `--- a/output/app/src/theme.ts`,
+      `+++ b/output/app/src/theme.ts`,
+      `@@ -1,6 +1,14 @@`,
+      ` export const theme = {`,
+      `-  mode: 'light',`,
+      `+  mode: prefersDark() ? 'dark' : 'light',`,
+      ` }`,
+      `+`,
+      `+export function prefersDark() {`,
+      `+  return window.matchMedia('(prefers-color-scheme: dark)').matches`,
+      `+}`,
+      `diff --git a/output/app/src/export.ts b/output/app/src/export.ts`,
+      `new file mode 100644`,
+      `--- /dev/null`,
+      `+++ b/output/app/src/export.ts`,
+      `@@ -0,0 +1,5 @@`,
+      `+export function toCsv(rows: string[][]) {`,
+      `+  return rows.map((r) => r.map(quote).join(',')).join('\\n')`,
+      `+}`,
+      `+const quote = (s: string) => (/[",\\n]/.test(s) ? \`"\${s.replace(/"/g, '""')}"\` : s)`,
+    ].join('\n')
+  }
+
+  async rollback(projectId: string, toCommit: string) {
+    this.player(projectId).emit({ type: 'workspace_rolled_back', unit_id: null, to_commit: toCommit } as SutraEvent)
+  }
+
+  async openDeliverable() {
+    return 'http://127.0.0.1:5173'
+  }
+  async revealDeliverable() {}
+  async runDeliverable() {
+    return `run-${++this.counter}`
+  }
+
+  async transcript(projectId: string, unitId: string): Promise<TranscriptLine[]> {
+    const p = this.player(projectId)
+    const lines: TranscriptLine[] = []
+    for (const e of p.emitted) {
+      if (e.unit_id !== unitId) continue
+      if (e.type === 'agent_call_started')
+        lines.push({ role: e.role, kind: 'start', ts: e.ts, text: `claude -p --model ${e.model} --resume ${e.session_id}  # ${e.purpose}` })
+      if (e.type === 'agent_call_finished')
+        lines.push({
+          role: e.role,
+          kind: e.ok ? 'result' : 'error',
+          ts: e.ts,
+          text: e.ok
+            ? `ok · ${e.turns} turns · $${e.cost_usd.toFixed(3)} · ${(e.duration_ms / 1000).toFixed(1)}s`
+            : `error: ${e.error}`,
+        })
+      if (e.type === 'progress_reported') lines.push({ role: 'leaf', kind: 'tool', ts: e.ts, text: `report_progress("${e.text}")` })
+      if (e.type === 'deliverable_submitted')
+        lines.push({ role: 'leaf', kind: 'tool', ts: e.ts, text: `submit_deliverable("${e.summary}")` })
+    }
+    return lines
+  }
+
+  async report(projectId: string) {
+    const p = this.player(projectId)
+    const created = p.emitted.find((e) => e.type === 'project_created') as EventOf<'project_created'> | undefined
+    return `# Run report\n\n${created?.goal ?? ''}\n\n(The mock source builds this view from events; the engine writes the full report.)`
+  }
+
+  async getSettings() {
+    return structuredClone(this.settings)
+  }
+  async putSettings(s: Settings) {
+    this.settings = structuredClone(s)
+    return structuredClone(s)
+  }
+  async connectors() {
+    return ['claude.ai Gmail', 'claude.ai Google Calendar', 'claude.ai Google Drive', 'claude.ai Slack', 'claude.ai Notion']
+  }
+  async health() {
+    return { claude_cli_found: true, claude_cli_version: '2.1.346 (mock)', logged_in: true, detail: '' }
+  }
+}

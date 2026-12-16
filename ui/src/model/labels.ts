@@ -1,0 +1,233 @@
+import type { AlgedonicTrigger, ApprovalKind, ProjectStatus, Role, UnitState } from '@/contracts/types'
+import { bundle, money } from '@/lib/format'
+import type { SutraEvent } from './events'
+import type { SutraState } from './state'
+
+export const STATE_LABEL: Record<UnitState, string> = {
+  working: 'Working',
+  delivered: 'Delivered',
+  accepted: 'Accepted',
+  final: 'Final',
+}
+
+export const PROJECT_STATUS_LABEL: Record<ProjectStatus, string> = {
+  intake: 'Intake',
+  running: 'Running',
+  ready: 'Ready',
+  failed: 'Failed',
+}
+
+export const ROLE_LABEL: Record<Role, string> = {
+  leaf: 'Leaf',
+  s2: 'S2 Coordination',
+  s3: 'S3 Control',
+  's3*': 'S3* Audit',
+  s4: 'S4 Intelligence',
+  s5: 'S5 Identity',
+}
+
+export const ROLE_SHORT: Record<Role, string> = {
+  leaf: 'Leaf',
+  s2: 'S2',
+  s3: 'S3',
+  's3*': 'S3*',
+  s4: 'S4',
+  s5: 'S5',
+}
+
+export const TRIGGER_LABEL: Record<AlgedonicTrigger, string> = {
+  low_budget: 'Low budget',
+  policy_violation: 'Policy violation',
+  repeated_audit_failure: 'Repeated audit failure',
+  s3_s4_deadlock: 'S3 and S4 deadlock',
+  limit_exceeded: 'Limit exceeded',
+}
+
+export const APPROVAL_KIND_LABEL: Record<ApprovalKind, string> = {
+  design: 'Design',
+  permission: 'Permission',
+  escalation: 'Escalation',
+  signal: 'Algedonic signal',
+  change_request: 'Change request',
+}
+
+export type EventTone = 'neutral' | 'info' | 'good' | 'warn' | 'bad' | 'muted'
+
+/** A one-line, human description of an event for timelines. */
+export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: EventTone; quiet?: boolean } {
+  const name = (id: string | null | undefined) => (id && s?.units[id]?.title) || id || 'project'
+  switch (e.type) {
+    case 'project_created':
+      return { text: `Project created: ${e.goal}`, tone: 'neutral' }
+    case 'project_status_changed':
+      return {
+        text: `Project is ${PROJECT_STATUS_LABEL[e.status]}${e.reason ? `: ${e.reason}` : ''}`,
+        tone: e.status === 'failed' ? 'bad' : e.status === 'ready' ? 'good' : 'info',
+      }
+    case 'project_paused':
+      return { text: e.unit_id ? `${name(e.unit_id)} paused` : 'Project paused', tone: 'warn' }
+    case 'project_resumed':
+      return { text: e.unit_id ? `${name(e.unit_id)} resumed` : 'Project resumed', tone: 'info' }
+    case 'project_cancelled':
+      return { text: e.unit_id ? `${name(e.unit_id)} cancelled` : 'Project cancelled', tone: 'bad' }
+    case 'intake_questions_asked':
+      return { text: `S5 asked ${e.questions.questions?.length ?? 0} clarifying question(s)`, tone: 'info' }
+    case 'intake_answered':
+      return { text: 'You answered the intake questions', tone: 'neutral' }
+    case 'identity_proposed':
+      return { text: 'Identity statement proposed', tone: 'info' }
+    case 'design_proposed':
+      return { text: `First structure proposed: ${e.structure.children.map((c) => c.title).join(', ')}`, tone: 'info' }
+    case 'design_decided':
+      return {
+        text: e.approved ? 'You approved the design' : e.edit_notes ? 'You asked for a redesign' : 'You cancelled the design',
+        tone: e.approved ? 'good' : 'warn',
+      }
+    case 'unit_created':
+      return { text: `${e.title} created${e.parent_id ? ` under ${name(e.parent_id)}` : ''}`, tone: 'info' }
+    case 'unit_kind_changed':
+      return { text: `${name(e.unit_id)} became a viable system`, tone: 'info' }
+    case 'contract_signed':
+      return { text: `Contract signed with ${name(e.contract.unit_id)}: ${e.contract.goal}`, tone: 'neutral' }
+    case 'analysis_recorded':
+      return { text: `S4 analysis: ${e.analysis.activities.map((a) => a.name).join(', ')}`, tone: 'neutral' }
+    case 'split_proposed':
+      return {
+        text: `${name(e.unit_id)} proposed a split into ${e.proposal.children.length}${e.mid_work ? ' mid-work' : ''}`,
+        tone: 'info',
+      }
+    case 'split_decided':
+      return {
+        text: `${name(e.decided_by)} S3 ${e.verdict.verdict === 'approve' ? 'approved' : e.verdict.verdict === 'reject' ? 'rejected' : 'countered'} the split`,
+        tone: e.verdict.verdict === 'approve' ? 'good' : 'warn',
+      }
+    case 'unit_state_changed':
+      return {
+        text: `${name(e.unit_id)} is ${STATE_LABEL[e.state]}${e.reason ? `: ${e.reason}` : ''}`,
+        tone: e.state === 'working' && e.reason ? 'warn' : e.state === 'working' ? 'info' : 'good',
+      }
+    case 'check_recorded':
+      return {
+        text: `${name(e.unit_id)} ${e.passed ? 'passed' : 'failed'} the ${e.level} check`,
+        tone: e.passed ? 'good' : 'bad',
+        quiet: e.passed,
+      }
+    case 'interface_registered':
+      return { text: `Interface registered: ${e.interface.name}`, tone: 'neutral' }
+    case 'interface_published':
+      return { text: `Interface published${e.valid ? '' : ' with problems'}`, tone: e.valid ? 'good' : 'bad' }
+    case 'unit_blocked':
+      return { text: `${name(e.unit_id)} is waiting for an interface`, tone: 'warn' }
+    case 'unit_unblocked':
+      return { text: `${name(e.unit_id)} is unblocked`, tone: 'info' }
+    case 'board_decision_posted':
+      return { text: `Decision posted: ${e.decision.text}`, tone: 'neutral' }
+    case 's2_message_posted':
+      return { text: `S2: ${e.text}`, tone: 'neutral' }
+    case 'conflict_raised':
+      return { text: `Conflict: ${e.conflict.description}`, tone: 'warn' }
+    case 'conflict_resolved':
+      return { text: `Conflict resolved: ${e.resolution}`, tone: 'good' }
+    case 'progress_reported':
+      return { text: `${name(e.unit_id)}: ${e.text}`, tone: 'neutral' }
+    case 'deliverable_submitted':
+      return { text: `${name(e.unit_id)} submitted: ${e.summary}`, tone: 'info' }
+    case 'audit_completed':
+      return {
+        text: `${name(e.unit_id)} S3* ${e.result.passed ? 'passed' : 'rejected'} ${name(e.result.unit_id)}: ${e.result.summary}`,
+        tone: e.result.passed ? 'good' : 'bad',
+      }
+    case 'rework_routed':
+      return { text: `Rework sent to ${name(e.to_unit_id)}: ${e.reason}`, tone: 'warn' }
+    case 'integration_completed':
+      return { text: `${name(e.unit_id)} S3 integrated: ${e.summary}`, tone: 'info' }
+    case 'budget_allocated':
+      return { text: `${name(e.unit_id)} allocated ${bundle(e.amount)}`, tone: 'muted', quiet: true }
+    case 'budget_consumed':
+      return { text: `${name(e.unit_id)} ${e.role} spent ${money(e.amount.cost_usd)}`, tone: 'muted', quiet: true }
+    case 'budget_returned':
+      return { text: `${name(e.unit_id)} returned ${money(e.amount.cost_usd)}`, tone: 'muted', quiet: true }
+    case 'reserve_drawn':
+      return { text: `${name(e.unit_id)} drew ${money(e.amount.cost_usd)} from ${name(e.from_unit_id)}'s reserve (${e.reason})`, tone: 'warn' }
+    case 'budget_topped_up':
+      return { text: `Budget topped up by ${money(e.amount.cost_usd)}`, tone: 'info' }
+    case 'algedonic_signal_raised':
+      return { text: `Algedonic signal: ${e.detail}`, tone: 'bad' }
+    case 'approval_requested':
+      return { text: `Needs your approval: ${e.title}`, tone: 'warn' }
+    case 'approval_resolved':
+      return {
+        text: `${e.approved ? 'Approved' : 'Denied'}${e.scope ? ` (${e.scope === 'once' ? 'once' : `for this ${e.scope}`})` : e.choice ? ` (${e.choice})` : ''}`,
+        tone: e.approved ? 'good' : 'bad',
+      }
+    case 'policy_violation_blocked':
+      return { text: `Blocked ${e.tool_name}: ${e.detail}`, tone: 'bad' }
+    case 'agent_call_started':
+      return { text: `${name(e.unit_id)} ${ROLE_SHORT[e.role]} started: ${e.purpose}`, tone: 'muted', quiet: true }
+    case 'agent_call_finished':
+      return {
+        text: `${name(e.unit_id)} ${ROLE_SHORT[e.role]} ${e.ok ? 'finished' : `failed: ${e.error}`}`,
+        tone: e.ok ? 'muted' : 'bad',
+        quiet: e.ok,
+      }
+    case 'rate_limit_paused':
+      return { text: `Rate limited: ${e.detail}`, tone: 'warn' }
+    case 'rate_limit_resumed':
+      return { text: 'Resumed after rate limit', tone: 'info' }
+    case 'follow_up_received':
+      return { text: `You: ${e.text}`, tone: 'neutral' }
+    case 'follow_up_classified':
+      return { text: `Classified as a ${e.classification.kind === 'question' ? 'question' : 'change request'}`, tone: 'muted' }
+    case 'question_answered':
+      return { text: `Answered: ${e.answer}`, tone: 'neutral' }
+    case 'change_request_queued':
+      return { text: `Change request queued: ${e.text}`, tone: 'info' }
+    case 'change_request_started':
+      return { text: 'Change request started', tone: 'info' }
+    case 'change_routed':
+      return {
+        text: `${name(e.route.at_unit_id)} S3 routed the change to ${e.route.to_existing_child ? name(e.route.to_existing_child) : `a new unit (${e.route.new_child?.title})`}`,
+        tone: 'info',
+      }
+    case 'change_request_completed':
+      return { text: 'Change request completed', tone: 'good' }
+    case 'workspace_snapshotted':
+      return { text: `Snapshot ${e.commit.slice(0, 7)}: ${e.label}`, tone: 'muted' }
+    case 'workspace_rolled_back':
+      return { text: `Rolled back to ${e.to_commit.slice(0, 7)}`, tone: 'warn' }
+    case 'deliverable_manifest_written':
+      return { text: `Deliverable manifest written: ${e.manifest.items.length} item(s)`, tone: 'good' }
+    case 'failure_analysed':
+      return { text: `Failure analysed: ${e.analysis.cause}`, tone: 'bad' }
+    case 'run_report_written':
+      return { text: 'Run report written', tone: 'good' }
+    default: {
+      const unknown = e as { type: string }
+      return { text: unknown.type.replace(/_/g, ' '), tone: 'muted' }
+    }
+  }
+}
+
+/** Events worth a marker on the replay scrubber. */
+export function milestoneOf(e: SutraEvent): { tone: EventTone; label: string } | null {
+  switch (e.type) {
+    case 'unit_created':
+      return { tone: 'info', label: `${e.title} created` }
+    case 'split_decided':
+      return { tone: 'info', label: 'Split decided' }
+    case 'algedonic_signal_raised':
+      return { tone: 'bad', label: 'Algedonic signal' }
+    case 'approval_requested':
+      return { tone: 'warn', label: e.title }
+    case 'audit_completed':
+      return e.result.passed ? null : { tone: 'bad', label: 'Audit rejected' }
+    case 'conflict_raised':
+      return { tone: 'warn', label: 'Conflict' }
+    case 'project_status_changed':
+      return { tone: e.status === 'failed' ? 'bad' : e.status === 'ready' ? 'good' : 'info', label: PROJECT_STATUS_LABEL[e.status] }
+    case 'change_request_started':
+      return { tone: 'info', label: 'Change request' }
+    default:
+      return null
+  }
+}

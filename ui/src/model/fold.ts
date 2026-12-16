@@ -1,0 +1,598 @@
+import type { Policy } from '@/contracts/types'
+import type { SutraEvent } from './events'
+import { type Bundle, type SutraState, type UnitModel, ZERO, emptyState } from './state'
+
+const add = (a: Bundle, b: Bundle): Bundle => ({
+  cost_usd: a.cost_usd + b.cost_usd,
+  turns: a.turns + b.turns,
+  seconds: a.seconds + b.seconds,
+})
+
+const EMPTY_POLICY: Policy = { kind: 'child_identity' }
+
+function newUnit(id: string, seq: number, ts: string): UnitModel {
+  return {
+    id,
+    parentId: null,
+    depth: 0,
+    title: id,
+    path: '',
+    kind: 'leaf',
+    state: 'working',
+    checks: {},
+    policy: EMPTY_POLICY,
+    contract: null,
+    analysis: null,
+    createdSeq: seq,
+    createdTs: ts,
+    children: [],
+    budget: {
+      allocated: { ...ZERO },
+      reserve: { ...ZERO },
+      delegated: { ...ZERO },
+      spent: { ...ZERO },
+      treeSpent: { ...ZERO },
+      drawnIn: { ...ZERO },
+      reserveUsed: { ...ZERO },
+      returned: { ...ZERO },
+    },
+    activeCalls: {},
+    lastActive: {},
+    callCount: 0,
+    blockedOn: null,
+    paused: false,
+    cancelled: false,
+    failed: false,
+    progress: [],
+    submissions: [],
+    audits: [],
+    failedAuditStreak: 0,
+    reworkCount: 0,
+    splits: [],
+    integrations: [],
+    eventSeqs: [],
+    lastStateReason: '',
+  }
+}
+
+/** Get a unit, creating a placeholder if an event names a unit before its unit_created. */
+function unit(s: SutraState, id: string, e: SutraEvent): UnitModel {
+  let u = s.units[id]
+  if (!u) {
+    u = newUnit(id, e.seq, e.ts)
+    s.units[id] = u
+    s.unitOrder.push(id)
+  }
+  return u
+}
+
+function touch(s: SutraState, id: string | null | undefined, e: SutraEvent) {
+  if (!id) return
+  const u = unit(s, id, e)
+  if (u.eventSeqs[u.eventSeqs.length - 1] !== e.seq) u.eventSeqs.push(e.seq)
+}
+
+function ancestors(s: SutraState, id: string): string[] {
+  const out: string[] = []
+  let cur = s.units[id]?.parentId ?? null
+  while (cur) {
+    out.push(cur)
+    cur = s.units[cur]?.parentId ?? null
+  }
+  return out
+}
+
+/**
+ * Apply one event to the state, in place. Callers own the state object; use
+ * `foldEvents` or the `Replayer` for an immutable view.
+ */
+export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
+  s.count += 1
+  s.lastSeq = e.seq
+  s.lastTs = e.ts
+  if (!s.project.id) s.project.id = e.project_id
+  touch(s, e.unit_id, e)
+
+  switch (e.type) {
+    // ------------------------------------------------------------ project lifecycle
+    case 'project_created':
+      Object.assign(s.project, {
+        name: e.name,
+        goal: e.goal,
+        workspace: e.workspace,
+        budget: e.budget,
+        goalBrief: e.goal_brief,
+        organisationPolicy: e.organisation_policy,
+        createdTs: e.ts,
+      })
+      break
+    case 'project_status_changed':
+      s.project.status = e.status
+      s.project.statusReason = e.reason ?? ''
+      break
+    case 'project_paused':
+      if (e.unit_id) {
+        for (const id of subtree(s, e.unit_id)) s.units[id].paused = true
+      } else s.project.paused = true
+      break
+    case 'project_resumed':
+      if (e.unit_id) {
+        for (const id of subtree(s, e.unit_id)) s.units[id].paused = false
+      } else {
+        s.project.paused = false
+        for (const u of Object.values(s.units)) u.paused = false
+      }
+      break
+    case 'project_cancelled':
+      if (e.unit_id) {
+        for (const id of subtree(s, e.unit_id)) {
+          s.units[id].cancelled = true
+          s.units[id].activeCalls = {}
+        }
+      } else {
+        s.project.cancelled = true
+        for (const u of Object.values(s.units)) u.activeCalls = {}
+      }
+      break
+
+    // ------------------------------------------------------------ intake
+    case 'intake_questions_asked':
+      s.intake.questions = e.questions.questions ?? []
+      s.intake.questionsSeq = e.seq
+      break
+    case 'intake_answered':
+      s.intake.answers = e.answers
+      break
+    case 'identity_proposed':
+      s.intake.identity = e.identity
+      s.intake.identitySeq = e.seq
+      break
+    case 'design_proposed':
+      s.intake.analysis = e.analysis
+      s.intake.structure = e.structure
+      s.intake.designSeq = e.seq
+      break
+    case 'design_decided':
+      s.intake.decision = { approved: e.approved, editNotes: e.edit_notes ?? '', seq: e.seq }
+      if (!e.approved && e.edit_notes) {
+        // A redesign was requested: the next proposal replaces this one.
+        s.intake.structure = null
+        s.intake.designSeq = null
+      }
+      break
+
+    // ------------------------------------------------------------ organisation
+    case 'unit_created': {
+      const u = unit(s, e.unit_id!, e)
+      Object.assign(u, {
+        parentId: e.parent_id ?? null,
+        depth: e.depth,
+        title: e.title,
+        path: e.path,
+        policy: e.policy,
+        createdSeq: e.seq,
+        createdTs: e.ts,
+      })
+      if (u.parentId) {
+        const p = unit(s, u.parentId, e)
+        if (!p.children.includes(u.id)) p.children.push(u.id)
+      } else if (!s.project.rootUnitId) s.project.rootUnitId = u.id
+      break
+    }
+    case 'unit_kind_changed':
+      unit(s, e.unit_id!, e).kind = e.kind
+      break
+    case 'contract_signed': {
+      const id = e.contract.unit_id || e.unit_id!
+      unit(s, id, e).contract = e.contract
+      touch(s, id, e)
+      if (e.unit_id) markActive(s, s.units[id].parentId ?? id, 's3', e.seq)
+      break
+    }
+    case 'analysis_recorded': {
+      const u = unit(s, e.unit_id!, e)
+      u.analysis = e.analysis
+      if (u.id === s.project.rootUnitId && !s.intake.analysis) s.intake.analysis = e.analysis
+      markActive(s, u.id, 's4', e.seq)
+      break
+    }
+    case 'split_proposed':
+      unit(s, e.unit_id!, e).splits.push({ seq: e.seq, proposal: e.proposal, midWork: e.mid_work ?? false })
+      break
+    case 'split_decided': {
+      const u = unit(s, e.unit_id!, e)
+      const last = u.splits[u.splits.length - 1]
+      if (last) {
+        last.verdict = e.verdict
+        last.decidedBy = e.decided_by
+      }
+      markActive(s, e.decided_by, 's3', e.seq)
+      touch(s, e.decided_by, e)
+      break
+    }
+    case 'unit_state_changed': {
+      const u = unit(s, e.unit_id!, e)
+      u.state = e.state
+      u.lastStateReason = e.reason ?? ''
+      if (e.state === 'working' && e.reason) {
+        // Rework or a change request reopens the unit: its checks start again.
+        u.checks = {}
+      }
+      break
+    }
+    case 'check_recorded':
+      unit(s, e.unit_id!, e).checks[e.level] = e.passed
+      break
+
+    // ------------------------------------------------------------ coordination (S2)
+    case 'interface_registered': {
+      const via = e.unit_id ?? s.units[e.interface.provider]?.parentId ?? ''
+      s.interfaces[e.interface.id] = { spec: e.interface, via, registeredSeq: e.seq, published: null }
+      touch(s, e.interface.provider, e)
+      for (const c of e.interface.consumers ?? []) touch(s, c, e)
+      markActive(s, via, 's2', e.seq)
+      break
+    }
+    case 'interface_published': {
+      const i = s.interfaces[e.interface_id]
+      if (i) {
+        i.published = { seq: e.seq, valid: e.valid, problems: e.problems ?? [], path: e.path }
+        markActive(s, i.via, 's2', e.seq)
+        for (const c of i.spec.consumers ?? []) touch(s, c, e)
+      }
+      break
+    }
+    case 'unit_blocked': {
+      const u = unit(s, e.unit_id!, e)
+      u.blockedOn = e.waiting_for
+      if (u.parentId) markActive(s, u.parentId, 's2', e.seq)
+      break
+    }
+    case 'unit_unblocked': {
+      const u = unit(s, e.unit_id!, e)
+      u.blockedOn = null
+      if (u.parentId) markActive(s, u.parentId, 's2', e.seq)
+      break
+    }
+    case 'board_decision_posted':
+      ;(s.boards[e.board_of] ??= []).push({ seq: e.seq, decision: e.decision })
+      markActive(s, e.board_of, 's2', e.seq)
+      touch(s, e.board_of, e)
+      break
+    case 's2_message_posted':
+      s.s2Messages.push({
+        seq: e.seq,
+        at: e.unit_id,
+        topic: e.topic,
+        text: e.text,
+        deliveredTo: e.delivered_to ?? [],
+      })
+      if (e.unit_id) markActive(s, e.unit_id, 's2', e.seq)
+      for (const d of e.delivered_to ?? []) touch(s, d, e)
+      break
+    case 'conflict_raised':
+      s.conflicts[e.conflict.id] = {
+        conflict: e.conflict,
+        at: e.unit_id ?? '',
+        detectedBy: e.detected_by,
+        raisedSeq: e.seq,
+        resolution: null,
+      }
+      if (e.unit_id) markActive(s, e.unit_id, 's2', e.seq)
+      for (const id of e.conflict.unit_ids) touch(s, id, e)
+      break
+    case 'conflict_resolved': {
+      const c = s.conflicts[e.conflict_id]
+      if (c) {
+        c.resolution = { seq: e.seq, text: e.resolution, escalatedToS3: e.escalated_to_s3 ?? false }
+        markActive(s, c.at, e.escalated_to_s3 ? 's3' : 's2', e.seq)
+      }
+      break
+    }
+
+    // ------------------------------------------------------------ work and audit
+    case 'progress_reported':
+      unit(s, e.unit_id!, e).progress.push({ seq: e.seq, ts: e.ts, text: e.text })
+      break
+    case 'deliverable_submitted':
+      unit(s, e.unit_id!, e).submissions.push({ seq: e.seq, ts: e.ts, summary: e.summary, paths: e.paths ?? [] })
+      break
+    case 'audit_completed': {
+      const auditor = e.unit_id ?? e.result.unit_id
+      const record = { seq: e.seq, ts: e.ts, auditor, result: e.result }
+      const subject = unit(s, e.result.unit_id, e)
+      subject.audits.push(record)
+      subject.failedAuditStreak = e.result.passed ? 0 : subject.failedAuditStreak + 1
+      // Children named for rework also get the audit in their record.
+      for (const c of e.result.rework_for ?? []) {
+        if (c !== subject.id) {
+          const cu = unit(s, c, e)
+          cu.audits.push(record)
+          cu.failedAuditStreak += 1
+          touch(s, c, e)
+        }
+      }
+      markActive(s, auditor, 's3*', e.seq)
+      break
+    }
+    case 'rework_routed':
+      s.rework.push({ seq: e.seq, from: e.from_unit_id, to: e.to_unit_id, reason: e.reason })
+      unit(s, e.to_unit_id, e).reworkCount += 1
+      touch(s, e.to_unit_id, e)
+      markActive(s, e.from_unit_id, 's3', e.seq)
+      break
+    case 'integration_completed': {
+      const u = unit(s, e.unit_id!, e)
+      u.integrations.push({ seq: e.seq, summary: e.summary })
+      markActive(s, u.id, 's3', e.seq)
+      break
+    }
+
+    // ------------------------------------------------------------ budget
+    case 'budget_allocated': {
+      const u = unit(s, e.unit_id!, e)
+      u.budget.allocated = add(u.budget.allocated, e.amount)
+      u.budget.reserve = e.reserve
+      if (e.from_unit_id) {
+        const p = unit(s, e.from_unit_id, e)
+        p.budget.delegated = add(p.budget.delegated, e.amount)
+        touch(s, e.from_unit_id, e)
+      }
+      break
+    }
+    case 'budget_consumed': {
+      const u = unit(s, e.unit_id!, e)
+      u.budget.spent = add(u.budget.spent, e.amount)
+      u.budget.treeSpent = add(u.budget.treeSpent, e.amount)
+      for (const a of ancestors(s, u.id)) s.units[a].budget.treeSpent = add(s.units[a].budget.treeSpent, e.amount)
+      s.totals.spent = add(s.totals.spent, e.amount)
+      break
+    }
+    case 'budget_returned': {
+      const u = unit(s, e.unit_id!, e)
+      u.budget.returned = add(u.budget.returned, e.amount)
+      touch(s, e.to_unit_id, e)
+      break
+    }
+    case 'reserve_drawn': {
+      const u = unit(s, e.unit_id!, e)
+      u.budget.drawnIn = add(u.budget.drawnIn, e.amount)
+      const from = unit(s, e.from_unit_id, e)
+      from.budget.reserveUsed = add(from.budget.reserveUsed, e.amount)
+      touch(s, e.from_unit_id, e)
+      break
+    }
+    case 'budget_topped_up': {
+      const rootId = e.unit_id ?? s.project.rootUnitId
+      if (rootId) {
+        const r = unit(s, rootId, e)
+        r.budget.allocated = add(r.budget.allocated, e.amount)
+      }
+      s.project.budget = add(s.project.budget, e.amount)
+      const cr = s.changeRequests[e.change_request_id]
+      if (cr) cr.topUp = e.amount
+      break
+    }
+
+    // ------------------------------------------------------------ signals and approvals
+    case 'algedonic_signal_raised':
+      s.signals.push({
+        id: e.signal_id,
+        unitId: e.unit_id,
+        trigger: e.trigger,
+        detail: e.detail,
+        seq: e.seq,
+        ts: e.ts,
+        approvalId: null,
+      })
+      break
+    case 'approval_requested': {
+      let changeRequestId: string | null = null
+      let signalId: string | null = null
+      if (e.kind === 'change_request') {
+        const waiting = s.changeRequestOrder.map((id) => s.changeRequests[id]).find((c) => !c.approvalId)
+        if (waiting) {
+          waiting.approvalId = e.approval_id
+          changeRequestId = waiting.id
+        }
+      }
+      if (e.kind === 'signal') {
+        const sig = [...s.signals].reverse().find((x) => !x.approvalId && (!e.unit_id || x.unitId === e.unit_id))
+        if (sig) {
+          sig.approvalId = e.approval_id
+          signalId = sig.id
+        }
+      }
+      s.approvals[e.approval_id] = {
+        id: e.approval_id,
+        unitId: e.unit_id,
+        kind: e.kind,
+        title: e.title,
+        detail: e.detail,
+        toolName: e.tool_name ?? null,
+        toolInput: (e.tool_input as Record<string, unknown> | null | undefined) ?? null,
+        options: e.options ?? [],
+        requestedSeq: e.seq,
+        requestedTs: e.ts,
+        status: 'pending',
+        resolution: null,
+        changeRequestId,
+        signalId,
+      }
+      s.approvalOrder.push(e.approval_id)
+      break
+    }
+    case 'approval_resolved': {
+      const a = s.approvals[e.approval_id]
+      if (a) {
+        a.status = e.approved ? 'approved' : 'denied'
+        a.resolution = { seq: e.seq, ts: e.ts, scope: e.scope ?? null, choice: e.choice ?? '', note: e.note ?? '' }
+        if (a.changeRequestId) {
+          const cr = s.changeRequests[a.changeRequestId]
+          if (cr && cr.status === 'queued') cr.status = e.approved ? 'approved' : 'denied'
+        }
+      }
+      break
+    }
+    case 'policy_violation_blocked':
+      s.policyViolations.push({ seq: e.seq, unitId: e.unit_id, toolName: e.tool_name, detail: e.detail })
+      break
+
+    // ------------------------------------------------------------ agent calls
+    case 'agent_call_started': {
+      const u = unit(s, e.unit_id!, e)
+      u.activeCalls[e.call_id] = {
+        callId: e.call_id,
+        role: e.role,
+        model: e.model,
+        purpose: e.purpose,
+        startedSeq: e.seq,
+        startedTs: e.ts,
+      }
+      u.callCount += 1
+      s.totals.calls += 1
+      markActive(s, u.id, e.role, e.seq)
+      break
+    }
+    case 'agent_call_finished': {
+      const u = unit(s, e.unit_id!, e)
+      delete u.activeCalls[e.call_id]
+      if (!e.ok) s.totals.failedCalls += 1
+      markActive(s, u.id, e.role, e.seq)
+      break
+    }
+    case 'rate_limit_paused':
+      s.project.rateLimit = { resumeAt: e.resume_at ?? null, detail: e.detail, seq: e.seq }
+      break
+    case 'rate_limit_resumed':
+      s.project.rateLimit = null
+      break
+
+    // ------------------------------------------------------------ follow-ups
+    case 'follow_up_received':
+      s.followUps[e.follow_up_id] = {
+        id: e.follow_up_id,
+        text: e.text,
+        seq: e.seq,
+        ts: e.ts,
+        classification: null,
+        overriddenByUser: false,
+        answer: null,
+        changeRequestId: null,
+      }
+      s.followUpOrder.push(e.follow_up_id)
+      break
+    case 'follow_up_classified': {
+      const f = s.followUps[e.follow_up_id]
+      if (f) {
+        f.classification = e.classification
+        f.overriddenByUser = e.overridden_by_user ?? false
+      }
+      if (s.project.rootUnitId) markActive(s, s.project.rootUnitId, 's5', e.seq)
+      break
+    }
+    case 'question_answered': {
+      const f = s.followUps[e.follow_up_id]
+      if (f) f.answer = { seq: e.seq, ts: e.ts, text: e.answer }
+      break
+    }
+    case 'change_request_queued': {
+      s.changeRequests[e.change_request_id] = {
+        id: e.change_request_id,
+        followUpId: e.follow_up_id,
+        text: e.text,
+        position: e.position,
+        status: 'queued',
+        queuedSeq: e.seq,
+        queuedTs: e.ts,
+        approvalId: null,
+        topUp: null,
+        routes: [],
+        startCommit: null,
+        endCommit: null,
+        startedSeq: null,
+        completedSeq: null,
+      }
+      s.changeRequestOrder.push(e.change_request_id)
+      const f = s.followUps[e.follow_up_id]
+      if (f) f.changeRequestId = e.change_request_id
+      break
+    }
+    case 'change_request_started': {
+      const cr = s.changeRequests[e.change_request_id]
+      if (cr) {
+        cr.status = 'running'
+        cr.startedSeq = e.seq
+        const snap = s.snapshots[s.snapshots.length - 1]
+        if (snap && snap.label.includes(cr.id)) cr.startCommit = snap.commit
+      }
+      break
+    }
+    case 'change_routed': {
+      const cr = s.changeRequests[e.change_request_id]
+      if (cr) cr.routes.push({ seq: e.seq, route: e.route })
+      touch(s, e.route.at_unit_id, e)
+      if (e.route.to_existing_child) touch(s, e.route.to_existing_child, e)
+      markActive(s, e.route.at_unit_id, 's3', e.seq)
+      break
+    }
+    case 'change_request_completed': {
+      const cr = s.changeRequests[e.change_request_id]
+      if (cr) {
+        cr.status = 'completed'
+        cr.completedSeq = e.seq
+        const snap = s.snapshots[s.snapshots.length - 1]
+        if (snap && snap.label.includes(cr.id)) cr.endCommit = snap.commit
+      }
+      break
+    }
+
+    // ------------------------------------------------------------ workspace and outputs
+    case 'workspace_snapshotted':
+      s.snapshots.push({ seq: e.seq, ts: e.ts, commit: e.commit, label: e.label })
+      for (const cr of Object.values(s.changeRequests)) {
+        if (e.label === `change request ${cr.id} start`) cr.startCommit = e.commit
+        if (e.label === `change request ${cr.id} end`) cr.endCommit = e.commit
+      }
+      break
+    case 'workspace_rolled_back':
+      s.rollbacks.push({ seq: e.seq, toCommit: e.to_commit })
+      break
+    case 'deliverable_manifest_written':
+      s.manifest = e.manifest
+      break
+    case 'failure_analysed':
+      s.failure = e.analysis
+      for (const id of e.analysis.failed_unit_ids) unit(s, id, e).failed = true
+      for (const id of e.analysis.failed_unit_ids) touch(s, id, e)
+      break
+    case 'run_report_written':
+      s.runReportPath = e.path
+      break
+  }
+  return s
+}
+
+function markActive(s: SutraState, unitId: string | null | undefined, role: string, seq: number) {
+  if (!unitId) return
+  const u = s.units[unitId]
+  if (u) u.lastActive[role as keyof UnitModel['lastActive']] = seq
+}
+
+export function subtree(s: SutraState, id: string): string[] {
+  const out: string[] = []
+  const walk = (x: string) => {
+    if (!s.units[x]) return
+    out.push(x)
+    for (const c of s.units[x].children) walk(c)
+  }
+  walk(id)
+  return out
+}
+
+/** Fold a list of events (already in seq order) into a fresh state. */
+export function foldEvents(events: readonly SutraEvent[], projectId = ''): SutraState {
+  const s = emptyState(projectId)
+  for (const e of events) applyEvent(s, e)
+  return s
+}

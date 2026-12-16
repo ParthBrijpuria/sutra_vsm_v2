@@ -22,3 +22,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# local screenshot helpers
+.shot.mjs
+.probe.mjs
+.frames.mjs
+test-results/
+playwright-report/

@@ -1,0 +1,297 @@
+import type {
+  AlgedonicTrigger,
+  ApprovalKind,
+  ApprovalScope,
+  AuditResult,
+  BoardDecision,
+  BudgetBundle,
+  ChangeRoute,
+  CheckLevel,
+  Conflict,
+  Contract,
+  DeliverableManifest,
+  FailureAnalysis,
+  FollowUpClassification,
+  IdentityStatement,
+  IntakeQuestion,
+  InterfaceSpec,
+  Policy,
+  ProjectStatus,
+  Role,
+  RubricVerdict,
+  S4Analysis,
+  SplitProposal,
+  UnitKind,
+  UnitState,
+} from '@/contracts/types'
+
+export type Bundle = BudgetBundle
+
+export const ZERO: Bundle = { cost_usd: 0, turns: 0, seconds: 0 }
+
+export interface UnitBudgetModel {
+  allocated: Bundle
+  reserve: Bundle
+  /** Carved out to child units. */
+  delegated: Bundle
+  /** Spent by this unit's own agent calls. */
+  spent: Bundle
+  /** Spent by this unit and everything below it. */
+  treeSpent: Bundle
+  /** Drawn into this unit from a parent's reserve (rework, approved signals). */
+  drawnIn: Bundle
+  /** Drawn by children out of this unit's reserve. */
+  reserveUsed: Bundle
+  returned: Bundle
+}
+
+export interface ActiveCall {
+  callId: string
+  role: Role
+  model: string
+  purpose: string
+  startedSeq: number
+  startedTs: string
+}
+
+export interface AuditRecord {
+  seq: number
+  ts: string
+  /** The unit whose S3* ran the audit. */
+  auditor: string
+  result: AuditResult
+}
+
+export interface UnitModel {
+  id: string
+  parentId: string | null
+  depth: number
+  title: string
+  path: string
+  kind: UnitKind
+  state: UnitState
+  checks: Partial<Record<CheckLevel, boolean>>
+  policy: Policy
+  contract: Contract | null
+  analysis: S4Analysis | null
+  createdSeq: number
+  createdTs: string
+  /** Children in creation order. */
+  children: string[]
+  budget: UnitBudgetModel
+  activeCalls: Record<string, ActiveCall>
+  /** Last seq each meta-system role (or the leaf) was active. Drives the S2–S5 dots. */
+  lastActive: Partial<Record<Role, number>>
+  callCount: number
+  blockedOn: string[] | null
+  paused: boolean
+  cancelled: boolean
+  failed: boolean
+  progress: { seq: number; ts: string; text: string }[]
+  submissions: { seq: number; ts: string; summary: string; paths: string[] }[]
+  audits: AuditRecord[]
+  /** Consecutive failed audits of this unit's deliverable. */
+  failedAuditStreak: number
+  reworkCount: number
+  splits: { seq: number; proposal: SplitProposal; midWork: boolean; verdict?: RubricVerdict; decidedBy?: string }[]
+  integrations: { seq: number; summary: string }[]
+  /** Every event that names this unit (seq list, for the unit's event timeline). */
+  eventSeqs: number[]
+  lastStateReason: string
+}
+
+export interface InterfaceModel {
+  spec: InterfaceSpec
+  /** The unit whose S2 holds the interface (the provider's parent). */
+  via: string
+  registeredSeq: number
+  published: { seq: number; valid: boolean; problems: string[]; path: string } | null
+}
+
+export interface ConflictModel {
+  conflict: Conflict
+  at: string
+  detectedBy: 'agent' | 'auto_check'
+  raisedSeq: number
+  resolution: { seq: number; text: string; escalatedToS3: boolean } | null
+}
+
+export interface ApprovalModel {
+  id: string
+  unitId: string | null
+  kind: ApprovalKind
+  title: string
+  detail: string
+  toolName: string | null
+  toolInput: Record<string, unknown> | null
+  options: string[]
+  requestedSeq: number
+  requestedTs: string
+  status: 'pending' | 'approved' | 'denied'
+  resolution: { seq: number; ts: string; scope: ApprovalScope | null; choice: string; note: string } | null
+  /** For change-request approvals: the card it belongs to. */
+  changeRequestId: string | null
+  signalId: string | null
+}
+
+export interface SignalModel {
+  id: string
+  unitId: string | null
+  trigger: AlgedonicTrigger
+  detail: string
+  seq: number
+  ts: string
+  approvalId: string | null
+}
+
+export interface FollowUpModel {
+  id: string
+  text: string
+  seq: number
+  ts: string
+  classification: FollowUpClassification | null
+  overriddenByUser: boolean
+  answer: { seq: number; ts: string; text: string } | null
+  changeRequestId: string | null
+}
+
+export type ChangeRequestStatus = 'queued' | 'approved' | 'running' | 'completed' | 'denied'
+
+export interface ChangeRequestModel {
+  id: string
+  followUpId: string
+  text: string
+  position: number
+  status: ChangeRequestStatus
+  queuedSeq: number
+  queuedTs: string
+  approvalId: string | null
+  topUp: Bundle | null
+  routes: { seq: number; route: ChangeRoute }[]
+  startCommit: string | null
+  endCommit: string | null
+  startedSeq: number | null
+  completedSeq: number | null
+}
+
+export interface SnapshotModel {
+  seq: number
+  ts: string
+  commit: string
+  label: string
+}
+
+export interface ProjectModel {
+  id: string
+  name: string
+  goal: string
+  workspace: string
+  status: ProjectStatus
+  statusReason: string
+  createdTs: string
+  budget: Bundle
+  goalBrief: Policy | null
+  organisationPolicy: Policy | null
+  paused: boolean
+  cancelled: boolean
+  rateLimit: { resumeAt: string | null; detail: string; seq: number } | null
+  rootUnitId: string | null
+}
+
+export interface IntakeModel {
+  questions: IntakeQuestion[]
+  questionsSeq: number | null
+  answers: string[] | null
+  identity: IdentityStatement | null
+  identitySeq: number | null
+  analysis: S4Analysis | null
+  structure: SplitProposal | null
+  designSeq: number | null
+  decision: { approved: boolean; editNotes: string; seq: number } | null
+}
+
+export interface SutraState {
+  /** Number of events folded so far. */
+  count: number
+  lastSeq: number
+  lastTs: string | null
+  project: ProjectModel
+  intake: IntakeModel
+  units: Record<string, UnitModel>
+  unitOrder: string[]
+  interfaces: Record<string, InterfaceModel>
+  boards: Record<string, { seq: number; decision: BoardDecision }[]>
+  s2Messages: { seq: number; at: string | null; topic: string; text: string; deliveredTo: string[] }[]
+  conflicts: Record<string, ConflictModel>
+  rework: { seq: number; from: string; to: string; reason: string }[]
+  approvals: Record<string, ApprovalModel>
+  approvalOrder: string[]
+  signals: SignalModel[]
+  policyViolations: { seq: number; unitId: string | null; toolName: string; detail: string }[]
+  followUps: Record<string, FollowUpModel>
+  followUpOrder: string[]
+  changeRequests: Record<string, ChangeRequestModel>
+  changeRequestOrder: string[]
+  snapshots: SnapshotModel[]
+  rollbacks: { seq: number; toCommit: string }[]
+  manifest: DeliverableManifest | null
+  failure: FailureAnalysis | null
+  runReportPath: string | null
+  totals: { spent: Bundle; calls: number; failedCalls: number }
+}
+
+export function emptyState(projectId = ''): SutraState {
+  return {
+    count: 0,
+    lastSeq: 0,
+    lastTs: null,
+    project: {
+      id: projectId,
+      name: '',
+      goal: '',
+      workspace: '',
+      status: 'intake',
+      statusReason: '',
+      createdTs: '',
+      budget: { ...ZERO },
+      goalBrief: null,
+      organisationPolicy: null,
+      paused: false,
+      cancelled: false,
+      rateLimit: null,
+      rootUnitId: null,
+    },
+    intake: {
+      questions: [],
+      questionsSeq: null,
+      answers: null,
+      identity: null,
+      identitySeq: null,
+      analysis: null,
+      structure: null,
+      designSeq: null,
+      decision: null,
+    },
+    units: {},
+    unitOrder: [],
+    interfaces: {},
+    boards: {},
+    s2Messages: [],
+    conflicts: {},
+    rework: [],
+    approvals: {},
+    approvalOrder: [],
+    signals: [],
+    policyViolations: [],
+    followUps: {},
+    followUpOrder: [],
+    changeRequests: {},
+    changeRequestOrder: [],
+    snapshots: [],
+    rollbacks: [],
+    manifest: null,
+    failure: null,
+    runReportPath: null,
+    totals: { spent: { ...ZERO }, calls: 0, failedCalls: 0 },
+  }
+}

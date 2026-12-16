@@ -2,12 +2,25 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
+    --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --color-working: var(--state-working);
+    --color-delivered: var(--state-delivered);
+    --color-accepted: var(--state-accepted);
+    --color-final: var(--state-final);
+    --color-failed: var(--state-failed);
+    --color-blocked: var(--state-blocked);
+    --color-signal: var(--state-failed);
+    --color-canvas: var(--canvas);
+    --color-panel: var(--panel);
+    --color-subtle: var(--subtle);
+    --color-faint: var(--faint);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -50,7 +63,7 @@
 
 :root {
     --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
+    --foreground: oklch(0.18 0.004 286);
     --card: oklch(1 0 0);
     --card-foreground: oklch(0.145 0 0);
     --popover: oklch(1 0 0);
@@ -73,7 +86,7 @@
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
     --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
+    --sidebar: oklch(0.982 0.001 286);
     --sidebar-foreground: oklch(0.145 0 0);
     --sidebar-primary: oklch(0.205 0 0);
     --sidebar-primary-foreground: oklch(0.985 0 0);
@@ -81,12 +94,25 @@
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.708 0 0);
+
+    --canvas: oklch(0.985 0.001 286);
+    --panel: oklch(1 0 0);
+    --subtle: oklch(0.967 0.001 286);
+    --faint: oklch(0.71 0.006 286);
+    --state-working: oklch(0.6 0.17 256);
+    --state-delivered: oklch(0.58 0.18 292);
+    --state-accepted: oklch(0.62 0.11 196);
+    --state-final: oklch(0.63 0.15 152);
+    --state-failed: oklch(0.6 0.21 25);
+    --state-blocked: oklch(0.72 0.15 70);
+    --edge: oklch(0.78 0.005 286);
+    --dots: oklch(0.86 0.004 286);
 }
 
 .dark {
-    --background: oklch(0.145 0 0);
+    --background: oklch(0.155 0.002 286);
     --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
+    --card: oklch(0.19 0.002 286);
     --card-foreground: oklch(0.985 0 0);
     --popover: oklch(0.205 0 0);
     --popover-foreground: oklch(0.985 0 0);
@@ -107,14 +133,27 @@
     --chart-3: oklch(0.439 0 0);
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
+    --sidebar: oklch(0.13 0.002 286);
     --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary: oklch(0.922 0 0);
     --sidebar-primary-foreground: oklch(0.985 0 0);
     --sidebar-accent: oklch(0.269 0 0);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.556 0 0);
+
+    --canvas: oklch(0.155 0.002 286);
+    --panel: oklch(0.185 0.002 286);
+    --subtle: oklch(0.225 0.003 286);
+    --faint: oklch(0.52 0.008 286);
+    --state-working: oklch(0.7 0.15 256);
+    --state-delivered: oklch(0.7 0.15 292);
+    --state-accepted: oklch(0.74 0.11 196);
+    --state-final: oklch(0.74 0.15 152);
+    --state-failed: oklch(0.68 0.2 25);
+    --state-blocked: oklch(0.8 0.14 75);
+    --edge: oklch(0.36 0.006 286);
+    --dots: oklch(0.27 0.004 286);
 }
 
 @layer base {
@@ -127,4 +166,95 @@
   html {
     @apply font-sans;
     }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: 'ss01', 'cv11';
+    overflow: hidden;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--state-working) 25%, transparent);
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklch, var(--foreground) 15%, transparent) transparent;
+}
+
+/* ---------------------------------------------------------------- organisation graph */
+.sutra-graph .react-flow__renderer,
+.sutra-graph .react-flow {
+  background: var(--canvas);
+}
+.sutra-graph .react-flow__node {
+  cursor: pointer;
+}
+.sutra-handle {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  width: 1px !important;
+  height: 1px !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  border: 0 !important;
+}
+
+.sutra-glow {
+  box-shadow:
+    0 0 0 1.5px color-mix(in oklch, var(--glow) 55%, transparent),
+    0 0 22px 2px color-mix(in oklch, var(--glow) 22%, transparent);
+  animation: sutra-breathe 2.4s ease-in-out infinite;
+}
+@keyframes sutra-breathe {
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
+}
+
+.sutra-dot-on {
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--state-working) 22%, transparent);
+  animation: sutra-breathe 1.2s ease-in-out infinite;
+}
+
+.sutra-shimmer {
+  background: linear-gradient(90deg, var(--muted-foreground) 0%, var(--muted-foreground) 40%, var(--foreground) 50%, var(--muted-foreground) 60%, var(--muted-foreground) 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: sutra-shimmer 2.2s linear infinite;
+}
+@keyframes sutra-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -150% 0; }
+}
+
+.sutra-flow {
+  animation: sutra-flow 0.9s linear infinite;
+}
+@keyframes sutra-flow {
+  to { stroke-dashoffset: -12; }
+}
+.sutra-march {
+  animation: sutra-march 1.4s linear infinite;
+}
+@keyframes sutra-march {
+  to { stroke-dashoffset: -16; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sutra-glow, .sutra-dot-on, .sutra-shimmer, .sutra-flow, .sutra-march { animation: none; }
+  .sutra-shimmer { color: var(--muted-foreground); background: none; }
 }

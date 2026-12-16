@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest'
+import { FIXTURES } from '@/source/mock'
+import { foldEvents } from './fold'
+import { Replayer } from './replayer'
+
+describe('fixtures', () => {
+  it('loads all three recordings', () => {
+    expect(Object.keys(FIXTURES).sort()).toEqual(['failed', 'small', 'split'])
+    for (const events of Object.values(FIXTURES)) {
+      const seqs = events.map((e) => e.seq)
+      expect(seqs).toEqual([...seqs].sort((a, b) => a - b))
+    }
+  })
+})
+
+describe('fold: small', () => {
+  const s = foldEvents(FIXTURES.small)
+  it('ends Ready with a Final root holding unit and root checks', () => {
+    expect(s.project.status).toBe('ready')
+    expect(s.project.rootUnitId).toBe('u-root')
+    const root = s.units['u-root']
+    expect(root.state).toBe('final')
+    expect(root.checks).toEqual({ unit: true, root: true })
+    expect(root.kind).toBe('leaf')
+    expect(Object.keys(root.activeCalls)).toHaveLength(0)
+  })
+  it('tracks intake, budget and the manifest', () => {
+    expect(s.intake.questions).toHaveLength(1)
+    expect(s.intake.answers).toEqual(['University students in India'])
+    expect(s.intake.identity?.statement).toMatch(/one-page report/)
+    expect(s.intake.decision?.approved).toBe(true)
+    expect(s.units['u-root'].budget.allocated.cost_usd).toBe(2)
+    expect(s.totals.spent.cost_usd).toBeCloseTo(0.52, 5)
+    expect(s.manifest?.items[0].name).toBe('Report')
+    expect(s.snapshots.map((x) => x.label)).toEqual(['intake approved', 'final'])
+  })
+})
+
+describe('fold: split', () => {
+  const s = foldEvents(FIXTURES.split)
+  it('builds the depth-2 tree', () => {
+    expect(s.units['u-root'].children).toEqual(['u-be', 'u-fe', 'u-csv'])
+    expect(s.units['u-be'].children).toEqual(['u-api', 'u-settle'])
+    expect(s.units['u-be'].kind).toBe('viable')
+    expect(s.units['u-settle'].depth).toBe(2)
+    for (const id of ['u-root', 'u-be', 'u-fe', 'u-api', 'u-settle', 'u-csv']) expect(s.units[id].state).toBe('final')
+  })
+  it('records the conflict, rework, interface and split verdict', () => {
+    expect(s.conflicts.cf1.resolution?.text).toMatch(/paise/)
+    expect(s.rework).toHaveLength(1)
+    expect(s.units['u-settle'].reworkCount).toBe(1)
+    expect(s.interfaces['i-api'].via).toBe('u-root')
+    expect(s.interfaces['i-api'].published?.valid).toBe(true)
+    expect(s.units['u-be'].splits[0].verdict?.verdict).toBe('approve')
+    expect(s.boards['u-be']).toHaveLength(2)
+    expect(s.units['u-fe'].blockedOn).toBeNull()
+  })
+  it('resolves approvals and links the signal and change request', () => {
+    expect(s.approvalOrder).toEqual(['ap-design', 'ap-perm', 'ap-sig', 'ap-cr1'])
+    expect(Object.values(s.approvals).every((a) => a.status === 'approved')).toBe(true)
+    expect(s.approvals['ap-perm'].resolution?.scope).toBe('run')
+    expect(s.approvals['ap-sig'].signalId).toBe('sig1')
+    expect(s.approvals['ap-cr1'].changeRequestId).toBe('cr1')
+    const cr = s.changeRequests.cr1
+    expect(cr.status).toBe('completed')
+    expect(cr.routes).toHaveLength(2)
+    expect(cr.startCommit).toBe('3333333')
+    expect(cr.endCommit).toBe('4444444')
+    expect(cr.topUp?.cost_usd).toBe(3)
+    expect(s.followUps.f1.answer?.text).toMatch(/rounding/)
+  })
+  it('rolls subtree spending up to ancestors', () => {
+    const be = s.units['u-be'].budget
+    const own = be.spent.cost_usd
+    const kids = s.units['u-api'].budget.treeSpent.cost_usd + s.units['u-settle'].budget.treeSpent.cost_usd
+    expect(be.treeSpent.cost_usd).toBeCloseTo(own + kids, 6)
+    expect(s.units['u-root'].budget.treeSpent.cost_usd).toBeCloseTo(s.totals.spent.cost_usd, 6)
+  })
+})
+
+describe('fold: failed', () => {
+  const s = foldEvents(FIXTURES.failed)
+  it('ends Failed with the failure analysis on the root', () => {
+    expect(s.project.status).toBe('failed')
+    expect(s.project.statusReason).toBe('Budget exhausted')
+    expect(s.units['u-root'].failed).toBe(true)
+    expect(s.failure?.suggestions.length).toBeGreaterThan(0)
+    expect(s.signals[0].trigger).toBe('limit_exceeded')
+    expect(s.approvals['ap-sig'].status).toBe('denied')
+  })
+})
+
+describe('Replayer', () => {
+  it('matches a full fold at every point, in any order of access', () => {
+    const events = FIXTURES.split
+    const r = new Replayer('p-split')
+    r.push(...events)
+    const order = [222, 5, 100, 101, 17, 0, 64, 63, 200, 222, 1]
+    for (const n of order) {
+      expect(r.stateAt(n)).toEqual(foldEvents(events.slice(0, n), 'p-split'))
+    }
+  })
+  it('keeps checkpoints independent of returned states', () => {
+    const r = new Replayer('p-small')
+    r.push(...FIXTURES.small)
+    const a = r.stateAt(20)
+    const b = r.stateAt(25)
+    b.project.name = 'changed'
+    expect(a.project.name).not.toBe('changed')
+    expect(r.stateAt(12).project.name).not.toBe('changed')
+  })
+  it('ignores duplicate events', () => {
+    const r = new Replayer('p-small')
+    r.push(...FIXTURES.small.slice(0, 10))
+    r.push(...FIXTURES.small.slice(5, 20))
+    expect(r.length).toBe(20)
+  })
+})
