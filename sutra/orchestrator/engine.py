@@ -19,6 +19,7 @@ resume their sessions).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import uuid
 from collections import Counter, deque
@@ -258,6 +259,7 @@ class ProjectOrchestrator:
         self._fail_lock = asyncio.Lock()
         self._jobs: dict[asyncio.Task, Job] = {}
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._unit_calls: dict[str, asyncio.Lock] = {}  # one agent call at a time per unit (see unit_call_slot)
         # CLI sessions this process has started (or found already in use). With `state.sessions`
         # (from replay) it decides start or resume; it is updated the moment a call returns, before
         # the session lock is released, so the next turn never reads a stale projection.
@@ -329,6 +331,26 @@ class ProjectOrchestrator:
     # ------------------------------------------------------------ appending and waiting
     def has_session(self, unit_id: str, role: str) -> bool:
         return (unit_id, role) in self.started_sessions or (unit_id, role) in self.state.sessions
+
+    @contextlib.asynccontextmanager
+    async def unit_call_slot(self, unit_id: str, *, any_time: bool = False, job: Job | None = None):
+        """One agent call at a time per unit (any-time calls excepted: follow-up answers and the failure
+        analysis run whatever else the unit is doing). Held from the budget check until the call's charge
+        is applied, so each call is checked against what the unit's earlier calls really used."""
+        if any_time:
+            yield
+            return
+        lock = self._unit_calls.setdefault(unit_id, asyncio.Lock())
+        if job is not None and lock.locked():
+            job.parked = True  # waiting for the unit's other call to end counts as parked
+        try:
+            async with lock:
+                if job is not None:
+                    job.parked = False
+                yield
+        finally:
+            if job is not None:
+                job.parked = False
 
     def session_lock(self, unit_id: str, role: str) -> asyncio.Lock:
         """One turn at a time per CLI session (unit, role); shared with the job locks."""

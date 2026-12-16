@@ -61,10 +61,51 @@ class MeteredRunner:
             if not await o.wait_gate(uid, any_time=self.any_time, job=self.job):
                 return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
                                    error="cancelled by the user")
-            why = None if self.any_time else ledger.exhausted(o.state, uid, engine.clock.now())
-            if why is not None:
-                await o.settled()  # a just-granted reserve draw may still be on its way
-                why = ledger.exhausted(o.state, uid, engine.clock.now())
+            # One call at a time per unit, except any-time calls: a unit's calls are budget-checked against
+            # what its earlier calls were charged, and an audit never starts while the unit's work is still
+            # changing its files (real s6b: the S3* audit started while the leaf call that submitted was
+            # still running, so neither call saw the other's turns and the unit overspent 25 of 15).
+            async with o.unit_call_slot(uid, any_time=self.any_time, job=self.job):
+                if o.blocked_reason(uid, any_time=self.any_time) is not None:
+                    continue  # paused, cancelled or a signal opened while it waited for the unit: the gate again
+                why = None if self.any_time else ledger.exhausted(o.state, uid, engine.clock.now())
+                if why is not None:
+                    await o.settled()  # a just-granted reserve draw may still be on its way
+                    why = ledger.exhausted(o.state, uid, engine.clock.now())
+                if why is None:
+                    left = ledger.own_remaining(o.state, uid).cost_usd
+                    if self.any_time:
+                        left = max(left, ANY_TIME_FLOOR_USD)
+                    ceiling = left if turn.max_cost_usd is None else min(turn.max_cost_usd, left)
+                    capped = turn.model_copy(update={"max_cost_usd": ceiling})
+                    call_id = f"c-{uuid.uuid4().hex[:10]}"
+                    async with engine.limiter:
+                        await o.append(e.AgentCallStarted(
+                            ts=engine.clock.now(), project_id=o.project_id, unit_id=uid, call_id=call_id, role=spec.role,
+                            session_id=spec.session_id, model=spec.model,
+                            purpose=turn.purpose or self.purpose or _purpose(turn)))
+                        t0 = engine.clock.monotonic()
+                        try:
+                            result = await self.inner.run_turn(spec, capped, resume=resume)
+                        except asyncio.CancelledError:
+                            if not one_off:
+                                o.started_sessions.add(key)  # it may have been created: resume it (or start if not)
+                            why = "interrupted: Sutra stopped" if o.closed else "cancelled"
+                            await o.append(self._finished(spec, call_id, AgentResult(
+                                ok=False, session_id=spec.session_id, error=why), 0))
+                            raise
+                        except Exception as exc:  # a runner bug must not take the engine down
+                            result = AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
+                                                 error=f"{type(exc).__name__}: {exc}")
+                        duration = result.duration_ms or int((engine.clock.monotonic() - t0) * 1000)
+                    charged = await o.append(
+                        self._finished(spec, call_id, result, duration),
+                        ledger.charge(o.project_id, uid, spec.role, cost_usd=result.cost_usd, turns=result.turns,
+                                      duration_ms=duration, ts=engine.clock.now()),
+                    )
+                    if (result.ok or result.turns > 0) and not one_off:
+                        o.started_sessions.add(key)
+                    await o.wait_applied(charged[-1].seq)  # the next call on this unit sees this one charged
             if why is not None:
                 if uid not in o.state.low_budget_signalled:
                     spec_ = signals.low_budget(o.state, uid, engine.settings, reason=why.capitalize())
@@ -77,39 +118,6 @@ class MeteredRunner:
                 await o.fail_out_of_budget(uid, why)
                 return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.BUDGET, error=why)
 
-            left = ledger.own_remaining(o.state, uid).cost_usd
-            if self.any_time:
-                left = max(left, ANY_TIME_FLOOR_USD)
-            ceiling = left if turn.max_cost_usd is None else min(turn.max_cost_usd, left)
-            capped = turn.model_copy(update={"max_cost_usd": ceiling})
-            call_id = f"c-{uuid.uuid4().hex[:10]}"
-            async with engine.limiter:
-                await o.append(e.AgentCallStarted(
-                    ts=engine.clock.now(), project_id=o.project_id, unit_id=uid, call_id=call_id, role=spec.role,
-                    session_id=spec.session_id, model=spec.model,
-                    purpose=turn.purpose or self.purpose or _purpose(turn)))
-                t0 = engine.clock.monotonic()
-                try:
-                    result = await self.inner.run_turn(spec, capped, resume=resume)
-                except asyncio.CancelledError:
-                    if not one_off:
-                        o.started_sessions.add(key)  # it may have been created: resume it (or start if not)
-                    why = "interrupted: Sutra stopped" if o.closed else "cancelled"
-                    await o.append(self._finished(spec, call_id, AgentResult(
-                        ok=False, session_id=spec.session_id, error=why), 0))
-                    raise
-                except Exception as exc:  # a runner bug must not take the engine down
-                    result = AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
-                                         error=f"{type(exc).__name__}: {exc}")
-                duration = result.duration_ms or int((engine.clock.monotonic() - t0) * 1000)
-            charged = await o.append(
-                self._finished(spec, call_id, result, duration),
-                ledger.charge(o.project_id, uid, spec.role, cost_usd=result.cost_usd, turns=result.turns,
-                              duration_ms=duration, ts=engine.clock.now()),
-            )
-            if (result.ok or result.turns > 0) and not one_off:
-                o.started_sessions.add(key)
-            await o.wait_applied(charged[-1].seq)  # the next turn of this session sees this one applied
             if result.ok:
                 return result
             if result.error_kind == RunErrorKind.RATE_LIMIT:

@@ -1363,3 +1363,52 @@ async def test_root_low_on_money_still_only_continues_or_stops(make_engine, new_
     await orch.idle()
     [ap] = orch.state.pending_approvals("u-root")
     assert ap.request.options == ["continue", "stop"]
+
+
+async def test_an_audit_waits_for_the_units_call_in_flight_and_then_sees_its_turns(make_engine, new_project, runner):
+    """Real s6b: the leaf submitted mid-call, the S3* audit started at once while that call (13 turns) was still
+    running, neither was charged for the other, and the root reached Ready on 25 of its 15 turns. One call at a
+    time per unit: the audit waits for the leaf call to end, sees no turns left, and the project fails."""
+    from sutra.orchestrator import ledger
+
+    async def leaf(event, view, runner_):
+        await call(view, runner_, Role.LEAF)  # submits through its tool while the call runs
+        return []
+
+    async def audit(event, view, runner_):
+        r = await call(view, runner_, Role.S3_STAR, "audit")
+        return [ev(e.ProgressReported, view, text=f"audited ok={r.ok}")]
+
+    engine = make_engine([FnDriver(Role.LEAF, ["progress_reported"], leaf),
+                          FnDriver(Role.S3_STAR, ["deliverable_submitted"], audit)])
+    orch = await new_project(engine, budget=BudgetBundle(cost_usd=1.0, turns=15, seconds=1800))
+    await running(orch)
+    s = orch.state
+    for _ in range(8):  # intake and planning: 8 one-turn calls
+        await orch.append(ledger.charge(orch.project_id, "u-root", Role.S5, cost_usd=0.001, turns=1,
+                                        duration_ms=1000, ts=orch.now()))
+    await orch.idle()
+    assert s.pending_approvals("u-root") == []
+
+    runner.script("u-root", Role.LEAF, ok(cost=0.02, turns=13))
+    runner.hold(("u-root", Role.LEAF))
+    await poke(orch, "u-root")
+    await until(lambda: runner.running == 1)
+    await orch.append(e.DeliverableSubmitted(ts=orch.now(), project_id=orch.project_id, unit_id="u-root",
+                                             summary="the guide"))  # the leaf's submit_deliverable, mid-call
+    await until(lambda: len(runner.calls) > 1 or any(
+        j.parked and j.driver.role == Role.S3_STAR for j in orch._jobs.values()))  # the audit started, or waits
+    assert [c[0].role for c in runner.calls] == [Role.LEAF], "the audit started while the leaf call ran"
+
+    runner.release(("u-root", Role.LEAF))
+    await orch.idle()
+    assert s.budgets["u-root"].spent.turns == 21
+    [ap] = s.pending_approvals("u-root")  # asked first, with the pool the human set
+    assert ap.request.detail.startswith("Root has 0 of its 15 turns left"), ap.request.detail
+    assert [c[0].role for c in runner.calls] == [Role.LEAF]  # the audit waits for the decision
+    await orch.resolve_approval(ap.id, approved=True, choice="continue")
+    await orch.idle()
+    assert [c[0].role for c in runner.calls] == [Role.LEAF]  # never started
+    status = [x for x in s.history if x.type == "project_status_changed"][-1]
+    assert (status.status, status.reason) == (ProjectStatus.FAILED, "Out of budget: Root (no turns left)")
+    assert any(x.type == "progress_reported" and x.text == "audited ok=False" for x in s.history)

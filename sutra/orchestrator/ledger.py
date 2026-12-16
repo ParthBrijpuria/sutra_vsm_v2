@@ -90,9 +90,12 @@ def low_budget(state: ProjectState, unit_id: str, threshold: float) -> Low | Non
     peaks = [ev.amount for ev in state.history if isinstance(ev, e.BudgetConsumed) and ev.unit_id == unit_id]
     drawn = sum((ev.amount for ev in state.history if isinstance(ev, e.ReserveDrawn) and ev.from_unit_id == unit_id),
                 BudgetBundle.zero())  # its reserve, given to children, was budget for its own work
+    own = b.allocated - b.delegated  # its own share: allocated, less what its children hold
     for dim in ("cost_usd", "turns"):
         left = float(getattr(r, dim))
-        pool = left + float(getattr(b.spent, dim)) + float(getattr(drawn, dim))
+        # not left + spent: a unit that overspent (one call can run past what was left) would show a pool
+        # bigger than it was ever given (real s6b: "0 of its 21 turns" for a 15-turn allocation)
+        pool = float(getattr(own, dim)) + float(getattr(drawn, dim))
         if pool <= 0:
             continue
         peak = max((float(getattr(p, dim)) for p in peaks), default=0.0)

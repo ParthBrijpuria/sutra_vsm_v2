@@ -420,6 +420,19 @@ startup check for the Claude CLI.
     pays back the overshoot first.
   - The low-turns signal at the root offers grant / continue / stop; the Approver's "deny" becomes "continue".
   - `Project.wait_status(FAILED)` fails at once if the project reaches Ready (stub test).
+- **One agent call at a time per unit** (real s6b reached Ready on 25 of its 15 turns):
+  - The leaf submitted through its tool mid-call, and the S3* audit call started at once. The leaf call's 13
+    turns weren't charged yet, so the budget check let the audit through, and neither call saw the other.
+  - I chose to serialise per unit: `ProjectOrchestrator.unit_call_slot` is held from the budget check until the
+    call's charge is applied. So a unit's audit (and the rework routing that follows it) starts only after
+    its in-flight call has ended, and every check sees what the earlier calls really used.
+  - Any-time calls (follow-up answers, the failure analysis) don't take the slot. Parallel work across units
+    is unchanged; only one unit's own roles wait for each other. No tool handler makes an agent call, so a
+    call can't wait on a call of its own unit; a leaf waiting on a permission holds its unit's other roles.
+  - The low-budget pool is now the unit's own share (allocated - delegated + reserve it granted), not
+    left + spent: an overspent unit showed "0 of its 21 turns" for a 15-turn allocation.
+  - Regression test from s6b's numbers: 8 turns used, the leaf submits mid-call and takes 13; the audit waits
+    for it, the signal says "0 of its 15 turns", "continue", then Failed "Out of budget: Root (no turns left)".
 
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
