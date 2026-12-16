@@ -14,6 +14,7 @@ Unit ids: the engine names a child `u-<key>` from the key its parent's S3 gave i
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from sutra.core.documents import RubricFactor
 from sutra.core.domain import BudgetBundle, ProjectStatus, UnitKind, UnitState
@@ -40,6 +41,10 @@ def _ready_and_final(s) -> None:
     assert all(u.state == UnitState.FINAL for u in s.units.values()), {u.id: u.state for u in s.units.values()}
     assert s.manifest is not None and s.manifest.items
     assert s.run_report_path
+    ws = Path(s.project.workspace)  # the root's output/ was published to <workspace>/output/
+    assert (ws / "output" / "deliverable.json").is_file()
+    for item in s.manifest.items:
+        assert item.entry_point.startswith("output/") and (ws / item.entry_point).exists(), item.entry_point
 
 
 def _audits(s, unit_id: str) -> list[bool]:
@@ -61,10 +66,10 @@ S1_AC = [
               "grep '^## ' output/report.md"),
     criterion("r-length", "The body is between 500 and 900 words", "wc -w output/report.md"),
 ]
-S1_FILES = {
-    "output/report.md": "# Embedded databases\n\n## Summary\n...\n## Comparison\n...\n"
+S1_FILES = {  # the root's folder is its working directory; its output goes in units/root/output/
+    "units/root/output/report.md": "# Embedded databases\n\n## Summary\n...\n## Comparison\n...\n"
                         "## Recommendation\n...\n## Sources\n...\n",
-    "output/deliverable.json": manifest("A short research report comparing SQLite, DuckDB and PostgreSQL",
+    "units/root/output/deliverable.json": manifest("A short research report comparing SQLite, DuckDB and PostgreSQL",
                                         {"name": "Research report", "type": "document",
                                          "entry_point": "output/report.md",
                                          "description": "Open it in any Markdown viewer"}),
@@ -120,7 +125,7 @@ and the project is Ready. No split is proposed at any point.""",
 BACKEND, FRONTEND = "u-backend", "u-frontend"
 S2_API = "units/root/_interfaces/i-api/api.json"
 S2_AC = [
-    criterion("w-start", "`python units/root/backend/server.py` starts a server on http://localhost:8000",
+    criterion("w-start", "`python output/server.py` starts a server on http://localhost:8000",
               "run the serve command and fetch http://localhost:8000/"),
     criterion("w-list", "The page at http://localhost:8000/ lists the stored expenses",
               "open the page; GET /api/expenses returns a JSON list"),
@@ -150,12 +155,15 @@ S2_STRUCTURE = {
 }
 S2_FILES = {
     S2_API: json.dumps({"GET /api/expenses": "list", "POST /api/expenses": {"who": "str", "amount": "number"}}),
-    "units/root/backend/server.py": "# stdlib http.server serving /api/expenses and the page\n",
-    "units/root/frontend/index.html": "<h1>Expenses</h1><script>/* fetch('/api/expenses') */</script>\n",
-    "output/deliverable.json": manifest(
+    "units/root/u-backend/output/server.py": "# stdlib http.server serving /api/expenses and the page\n",
+    "units/root/u-frontend/output/index.html": "<h1>Expenses</h1><script>/* fetch('/api/expenses') */</script>\n",
+    # integration assembles the app in the root's output/
+    "units/root/output/server.py": "# stdlib http.server serving /api/expenses and the page\n",
+    "units/root/output/index.html": "<h1>Expenses</h1><script>/* fetch('/api/expenses') */</script>\n",
+    "units/root/output/deliverable.json": manifest(
         "A tiny expense-splitting web app on localhost",
-        {"name": "Expense splitter", "type": "web_app", "entry_point": "units/root/backend/server.py",
-         "serve_command": "python units/root/backend/server.py",
+        {"name": "Expense splitter", "type": "web_app", "entry_point": "output/server.py",
+         "serve_command": "python output/server.py",
          "description": "Open http://localhost:8000 after starting it"}),
 }
 
@@ -211,16 +219,17 @@ Final, the root Final, and the project is Ready with a localhost deliverable."""
         step("leaf", BACKEND, "start work", tools=[
             ("publish_interface", {"interface_id": "i-api", "path": S2_API}),
             ("submit_deliverable", {"summary": "API and static serving done",
-                                    "paths": ["units/root/backend/server.py"]}),
+                                    "paths": ["output/server.py"]}),
         ]),
         step("leaf", FRONTEND, "start work", tools=[("report_progress", {"text": "waiting for the API contract"})]),
         step("leaf", FRONTEND, "inputs available", tools=[
-            ("submit_deliverable", {"summary": "Page done", "paths": ["units/root/frontend/index.html"]}),
+            ("submit_deliverable", {"summary": "Page done", "paths": ["output/index.html"]}),
         ]),
         step("s3*", BACKEND, "audit", structured=audit(BACKEND, True, ["b-api"]), repeat=True),
         step("s3*", FRONTEND, "audit", structured=audit(FRONTEND, True, ["f-page"]), repeat=True),
         step("s3", ROOT, "integrate", structured={"summary": "Backend serves the page and the API",
-                                                  "paths": ["output/deliverable.json"]}, repeat=True),
+                                                  "paths": ["output/deliverable.json", "output/server.py",
+                                                            "output/index.html"]}, repeat=True),
         step("s3*", ROOT, "audit", structured=audit(ROOT, True, [c["id"] for c in S2_AC] + list(ROOT_CRITERIA)),
              repeat=True),
     ],
@@ -234,10 +243,10 @@ GUIDE, PRACTICE, QUIZ, KEY = "u-guide", "u-practice", "u-quiz", "u-answer-key"
 S3_AC = [
     criterion("k-guide", "output/guide.md explains the present tense of regular -ar, -er and -ir verbs",
               "read output/guide.md"),
-    criterion("k-deck", "practice/flashcards.csv has at least 30 verb,meaning rows", "wc -l on the CSV"),
-    criterion("k-quiz", "practice/quiz.html is a 10-question quiz that works offline in a browser",
+    criterion("k-deck", "output/practice/flashcards.csv has at least 30 verb,meaning rows", "wc -l on the CSV"),
+    criterion("k-quiz", "output/practice/quiz.html is a 10-question quiz that works offline in a browser",
               "open the page"),
-    criterion("k-key", "practice/answer-key.md gives the answer to each of the 10 quiz questions",
+    criterion("k-key", "output/practice/answer-key.md gives the answer to each of the 10 quiz questions",
               "compare it with the quiz"),
 ]
 S3_STRUCTURE = {
@@ -258,11 +267,11 @@ KEY_AC = [S3_AC[3]]
 MID_SPLIT = {
     "reason": "The deck is done; the quiz and its answer key are separate jobs a fresh unit each does better",
     "driver": "technology",
-    "keep_completed_work": "practice/flashcards.csv is finished and stays as it is",
+    "keep_completed_work": "output/flashcards.csv is finished and stays as it is",
     "children": [
-        {"key": "quiz", "title": "Quiz", "goal": "Write practice/quiz.html, a 10-question offline quiz",
+        {"key": "quiz", "title": "Quiz", "goal": "Write output/quiz.html, a 10-question offline quiz",
          "acceptance": QUIZ_AC, "budget": bundle(0.7, 50, 700)},
-        {"key": "answer-key", "title": "Answer key", "goal": "Write practice/answer-key.md for the quiz",
+        {"key": "answer-key", "title": "Answer key", "goal": "Write output/answer-key.md for the quiz",
          "acceptance": KEY_AC, "budget": bundle(0.5, 40, 500)},
     ],
     "interfaces": [{"id": "i-questions", "name": "Quiz questions", "description": "The 10 questions as JSON",
@@ -272,16 +281,22 @@ S3_QUESTIONS = "units/root/u-practice/_interfaces/i-questions/questions.json"  #
 APPROVE = {"scores": [{"factor": f.value, "score": 4, "note": "fits"} for f in RubricFactor],
            "verdict": "approve", "reason": "A clean, independent split that fits the budget"}
 S3_FILES = {
-    "output/guide.md": "# Present tense\n...\n",
-    "practice/flashcards.csv": "verb,meaning\n" + "hablar,to speak\n" * 30,
+    "units/root/u-guide/output/guide.md": "# Present tense\n...\n",
+    "units/root/u-practice/output/flashcards.csv": "verb,meaning\n" + "hablar,to speak\n" * 30,
+    "units/root/u-practice/u-quiz/output/quiz.html": "<h1>Quiz</h1>\n",
+    "units/root/u-practice/u-answer-key/output/answer-key.md": "# Answers\n",
+    "units/root/u-practice/output/quiz.html": "<h1>Quiz</h1>\n",
+    "units/root/u-practice/output/answer-key.md": "# Answers\n",
+    "units/root/output/guide.md": "# Present tense\n...\n",
+    "units/root/output/practice/flashcards.csv": "verb,meaning\n" + "hablar,to speak\n" * 30,
     S3_QUESTIONS: json.dumps([{"n": i, "q": f"question {i}"} for i in range(1, 11)]),
-    "practice/quiz.html": "<h1>Quiz</h1>\n",
-    "practice/answer-key.md": "# Answers\n",
-    "output/deliverable.json": manifest(
+    "units/root/output/practice/quiz.html": "<h1>Quiz</h1>\n",
+    "units/root/output/practice/answer-key.md": "# Answers\n",
+    "units/root/output/deliverable.json": manifest(
         "A Spanish verb study kit",
         {"name": "Guide", "type": "document", "entry_point": "output/guide.md"},
-        {"name": "Quiz", "type": "static_site", "entry_point": "practice/quiz.html"},
-        {"name": "Flashcards", "type": "data", "entry_point": "practice/flashcards.csv"}),
+        {"name": "Quiz", "type": "static_site", "entry_point": "output/practice/quiz.html"},
+        {"name": "Flashcards", "type": "data", "entry_point": "output/practice/flashcards.csv"}),
 }
 
 
@@ -313,14 +328,14 @@ audits; Practice's S3 integrates and its S3* passes; then the root integrates, i
 Ready.""",
     goal=("Make a small study kit for learning Spanish present-tense verbs, with two parts done by separate units. "
           "(A) Guide: output/guide.md explaining regular -ar, -er and -ir verbs. (B) Practice: three files: "
-          "practice/flashcards.csv (at least 30 rows of verb,meaning), practice/quiz.html (a 10-question quiz that "
-          "works offline) and practice/answer-key.md (the answers to the quiz). The Practice unit works in two "
+          "output/practice/flashcards.csv (at least 30 rows of verb,meaning), output/practice/quiz.html (a 10-question "
+          "quiz that works offline) and output/practice/answer-key.md (the answers to the quiz). The Practice unit works in two "
           "stages: first it writes the flashcard deck itself and reports progress; then it proposes a split of "
           "the remaining work into two child units, Quiz and Answer key, keeping the finished deck, because those "
           "are separate jobs. The Answer key unit gets the quiz questions through an interface from the Quiz unit."),
     brief_scope="A Spanish verb study kit: a guide plus a practice pack of flashcards, a quiz and an answer key.",
     brief_rules=["The top level splits into exactly two children: Guide and Practice.",
-                 "Practice writes practice/flashcards.csv first and reports progress, then uses propose_split "
+                 "Practice writes the flashcard deck first and reports progress, then uses propose_split "
                  "for two children, Quiz and Answer key, keeping the deck as completed work.",
                  "Quiz publishes the 10 questions as a JSON interface; Answer key consumes it.",
                  "No unit splits beyond that."],
@@ -347,16 +362,16 @@ Ready.""",
         step("s5", PRACTICE, "child identity", structured=child_policy("Keep the finished deck")),
         step("leaf", QUIZ, "start work", tools=[
             ("publish_interface", {"interface_id": "i-questions", "path": S3_QUESTIONS}),
-            ("submit_deliverable", {"summary": "Quiz done", "paths": ["practice/quiz.html"]})]),
+            ("submit_deliverable", {"summary": "Quiz done", "paths": ["output/quiz.html"]})]),
         step("leaf", KEY, "start work", tools=[("report_progress", {"text": "waiting for the questions"})]),
         step("leaf", KEY, "inputs available", tools=[
-            ("submit_deliverable", {"summary": "Answer key done", "paths": ["practice/answer-key.md"]})]),
+            ("submit_deliverable", {"summary": "Answer key done", "paths": ["output/answer-key.md"]})]),
         step("s3*", GUIDE, "audit", structured=audit(GUIDE, True, ["k-guide"]), repeat=True),
         step("s3*", QUIZ, "audit", structured=audit(QUIZ, True, ["k-quiz"]), repeat=True),
         step("s3*", KEY, "audit", structured=audit(KEY, True, ["k-key"]), repeat=True),
         step("s3", PRACTICE, "integrate", structured={"summary": "Deck, quiz and key together",
-                                                      "paths": ["practice/flashcards.csv", "practice/quiz.html",
-                                                                "practice/answer-key.md"]}, repeat=True),
+                                                      "paths": ["output/flashcards.csv", "output/quiz.html",
+                                                                "output/answer-key.md"]}, repeat=True),
         step("s3*", PRACTICE, "audit", structured=audit(PRACTICE, True, ["k-deck", "k-quiz", "k-key"]), repeat=True),
         step("s3", ROOT, "integrate", structured={"summary": "Guide and practice pack",
                                                   "paths": ["output/deliverable.json"]}, repeat=True),
@@ -392,9 +407,11 @@ S4_STRUCTURE = {
     },
 }
 S4_FILES = {
-    "output/menu.html": "<h1>Menu</h1><a href=\"about.html\">About</a>\n",
-    "output/about.html": "<h1>About</h1><a href=\"menu.html\">Menu</a>\n",
-    "output/deliverable.json": manifest(
+    "units/root/u-menu/output/menu.html": "<h1>Menu</h1><a href=\"about.html\">About</a>\n",
+    "units/root/u-about/output/about.html": "<h1>About</h1><a href=\"menu.html\">Menu</a>\n",
+    "units/root/output/menu.html": "<h1>Menu</h1><a href=\"about.html\">About</a>\n",
+    "units/root/output/about.html": "<h1>About</h1><a href=\"menu.html\">Menu</a>\n",
+    "units/root/output/deliverable.json": manifest(
         "A two-page cafe site",
         {"name": "Cafe site", "type": "static_site", "entry_point": "output/menu.html"}),
 }

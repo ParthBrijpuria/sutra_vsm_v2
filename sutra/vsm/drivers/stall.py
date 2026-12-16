@@ -22,6 +22,8 @@ leaf's report. A unit is never left idle with nothing running and nothing waitin
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic import ValidationError
 
 from sutra.core import events as ev
@@ -47,7 +49,7 @@ OPTIONS = ["continue with my note", "stop this unit"]
 def leaf_situation(view: UnitView, cv=None) -> str:
     here = situation(view, cv)
     if view.parent_id is None:  # the root does the work itself: it also writes the deliverable manifest
-        here += "\n\n" + manifest_help()
+        here += "\n\n" + manifest_help(Path(view.project.workspace) / view.unit.path)
     return here
 
 

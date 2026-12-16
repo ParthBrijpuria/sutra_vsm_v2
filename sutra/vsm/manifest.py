@@ -1,17 +1,32 @@
-"""The deliverable manifest (Q45, Q50): `output/deliverable.json`, written by the root's work and
-checked here before the root can reach Final."""
+"""The deliverable manifest (Q45, Q50) and where a project's output lives.
+
+Every unit's output lives in its own folder (its session's working directory): `<unit folder>/output/`.
+The root's is `units/root/output/`, with the manifest at `units/root/output/deliverable.json`. Every
+entry point is relative to the root's folder and lies inside `output/`. When the root passes its
+audit (Final, and again after each change request), `publish_output` copies `units/root/output/`
+to `<workspace>/output/`, the user-facing copy: there the same `output/...` entry points resolve
+relative to the workspace, which is what the Run button and the manifest links use.
+
+Transitional: a project whose root wrote `<workspace>/output/deliverable.json` directly (older
+fixtures and Engine's demo runner) is still read from there, entry points relative to the workspace.
+"""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
+import hashlib
+import shutil
+
 from pydantic import ValidationError
 
 from sutra.core.documents import DeliverableItem, DeliverableManifest, DeliverableType
 from sutra.vsm.structured import schema_of
 
-MANIFEST_PATH = "output/deliverable.json"
+MANIFEST_PATH = "output/deliverable.json"  # relative to the root unit's folder
+OUTPUT_DIR = "output"
+ROOT_DIR = "units/root"  # the root unit's folder in the workspace (Engine's ROOT_PATH)
 
 # Generated from the model (validated at import), so the prompt can't drift from what Sutra checks.
 EXAMPLE = DeliverableManifest(
@@ -21,14 +36,19 @@ EXAMPLE = DeliverableManifest(
 )
 
 
-def manifest_help() -> str:
-    """What a unit writing the manifest must know: the exact JSON schema and a minimal valid example."""
+def manifest_help(root_folder: str | Path | None = None) -> str:
+    """What a unit writing the manifest must know: where, the exact JSON schema and a minimal valid example."""
     schema = json.dumps(schema_of(DeliverableManifest))
     example = json.dumps(EXAMPLE.model_dump(mode="json"), indent=1)
     types = ", ".join(t.value for t in DeliverableType)
-    return (f"The deliverable manifest: write {MANIFEST_PATH} as JSON matching exactly this schema (no other "
-            f"fields; type is one of {types}; entry_point is relative to the workspace and must exist; web apps "
-            f"give serve_command, scripts give run_command):\n{schema}\n\nA minimal valid example:\n{example}")
+    where = f" (absolute path: {Path(root_folder) / MANIFEST_PATH})" if root_folder else ""
+    return (f"The deliverable manifest: write {MANIFEST_PATH} inside your folder{where}. Paths are relative to "
+            f"your folder, which is your working directory. Put every deliverable file inside {OUTPUT_DIR}/ (copy or "
+            f"build it there); each entry_point is relative to your folder, starts with {OUTPUT_DIR}/ and must exist. "
+            f"The JSON must match exactly this schema (no other fields; type is one of {types}; web apps give "
+            f"serve_command, scripts give run_command, both run from the folder that contains {OUTPUT_DIR}/):\n"
+            f"{schema}\n\nA minimal valid example:\n{example}\n\n"
+            "Call the check_manifest tool and fix every problem it reports before you call submit_deliverable.")
 
 
 def validation_errors(e: ValidationError) -> list[str]:
@@ -42,24 +62,87 @@ def validation_errors(e: ValidationError) -> list[str]:
     return out
 
 
-def read_manifest(workspace: str | Path) -> tuple[DeliverableManifest | None, list[str]]:
-    """The manifest and the problems with it (missing file, bad JSON, wrong shape, missing entry points)."""
-    root = Path(workspace)
-    path = root / MANIFEST_PATH
+def manifest_location(workspace: str | Path, unit_path: str = ROOT_DIR) -> tuple[Path, Path]:
+    """(manifest file, folder its entry points are relative to). The root unit's folder, unless only the
+    transitional `<workspace>/output/deliverable.json` exists."""
+    ws = Path(workspace)
+    base = ws / unit_path
+    if not (base / MANIFEST_PATH).is_file() and (ws / MANIFEST_PATH).is_file():
+        return ws / MANIFEST_PATH, ws
+    return base / MANIFEST_PATH, base
+
+
+def read_manifest(workspace: str | Path, unit_path: str = ROOT_DIR) -> tuple[DeliverableManifest | None, list[str]]:
+    """The manifest and the problems with it (missing file, bad JSON, wrong shape, entry points)."""
+    path, base = manifest_location(workspace, unit_path)
+    shown = f"{unit_path}/{MANIFEST_PATH}" if base != Path(workspace) else MANIFEST_PATH
     if not path.is_file():
-        return None, [f"{MANIFEST_PATH} does not exist"]
+        return None, [f"{shown} does not exist (write it inside the root unit's folder, {Path(workspace) / unit_path})"]
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as e:
-        return None, [f"{MANIFEST_PATH} is not valid JSON: {e}"]
+        return None, [f"{shown} is not valid JSON: {e}"]
     try:
         manifest = DeliverableManifest.model_validate(raw)
     except ValidationError as e:
-        return None, [f"{MANIFEST_PATH} doesn't match the manifest schema: {err}" for err in validation_errors(e)]
+        return None, [f"{shown} doesn't match the manifest schema: {err}" for err in validation_errors(e)]
     problems = []
     if not manifest.items:
-        problems.append(f"{MANIFEST_PATH} lists no deliverables")
+        problems.append(f"{shown} lists no deliverables")
+    legacy = base == Path(workspace)
     for item in manifest.items:
-        if not (root / item.entry_point).exists():
+        entry = item.entry_point.replace("\\", "/").removeprefix("./")
+        if not legacy and not (entry == OUTPUT_DIR or entry.startswith(OUTPUT_DIR + "/")):
+            problems.append(f"entry point of '{item.name}' must be inside {OUTPUT_DIR}/ (got {item.entry_point}); "
+                            f"put the file under {OUTPUT_DIR}/ and point to it there")
+        elif not (base / entry).exists():
             problems.append(f"entry point of '{item.name}' not found: {item.entry_point}")
     return manifest, problems
+
+
+def publish_output(workspace: str | Path, unit_path: str = ROOT_DIR) -> list[str]:
+    """Copy the root's `output/` to `<workspace>/output/` (overwriting). Returns the copied paths, relative
+    to the workspace; none when the root has no output folder (the transitional layout)."""
+    ws = Path(workspace)
+    src = ws / unit_path / OUTPUT_DIR
+    if not src.is_dir():
+        return []
+    dst = ws / OUTPUT_DIR
+    copied = []
+    for f in sorted(p for p in src.rglob("*") if p.is_file()):
+        target = dst / f.relative_to(src)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, target)
+        copied.append(target.relative_to(ws).as_posix())
+    return copied
+
+
+def resolve(workspace: str | Path, unit_path: str, path: str) -> Path | None:
+    """A submitted path: relative to the unit's folder (its working directory), else to the workspace."""
+    ws = Path(workspace)
+    for base in (ws / unit_path, ws):
+        p = base / path
+        if p.exists():
+            return p
+    return None
+
+
+def fingerprint(workspace: str | Path, unit_path: str, paths: list[str], *, with_manifest: bool) -> str:
+    """A short hash of the submitted files' contents (directories recursively, missing paths as such) and,
+    at the root, of the manifest. Equal fingerprints mean byte-identical files."""
+    h = hashlib.sha256()
+    items = list(paths)
+    if with_manifest:
+        items.append(str(manifest_location(workspace, unit_path)[0]))
+    for p in sorted(set(items)):
+        found = resolve(workspace, unit_path, p) if not Path(p).is_absolute() else (Path(p) if Path(p).exists()
+                                                                                       else None)
+        h.update(p.encode() + b"\0")
+        if found is None:
+            h.update(b"<missing>")
+        elif found.is_dir():
+            for f in sorted(x for x in found.rglob("*") if x.is_file()):
+                h.update(f.relative_to(found).as_posix().encode() + b"\0" + f.read_bytes())
+        else:
+            h.update(found.read_bytes())
+    return h.hexdigest()[:12]

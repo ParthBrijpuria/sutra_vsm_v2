@@ -7,6 +7,8 @@ Nothing about any other unit goes in.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from sutra.core.views import UnitView
 from sutra.vsm import render
 from sutra.vsm.s2 import ChildView, Coordinator
@@ -33,10 +35,17 @@ def _interfaces(items, empty: str) -> str:
     return "\n".join(lines)
 
 
+def _folder(view: UnitView) -> str:
+    absolute = Path(view.project.workspace) / view.unit.path
+    return (f"Your folder: {view.unit.path} (absolute: {absolute}). It is your working directory: paths you "
+            "write and submit are relative to it, and your output goes in output/ inside it. Interface paths "
+            "are relative to the workspace root, " + str(Path(view.project.workspace)) + ".")
+
+
 def situation(view: UnitView, cv: ChildView | None = None) -> str:
     cv = cv if cv is not None else child_view(view)
     parts = [
-        f"Your folder: {view.unit.path}",
+        _folder(view),
         "Your contract:\n" + render.contract(view.contract),
         "Your policy (every layer applies):\n" + render.policy_chain(view.policy_chain),
         "Your budget: " + render.unit_budget(view.budget),

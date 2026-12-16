@@ -12,6 +12,8 @@ and decisions on conflicts S2 escalated (Q37c).
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from sutra.core import events as ev
 from sutra.core.documents import BoardDecision, S4Analysis
 from sutra.core.domain import ProjectStatus, Role, UnitKind, UnitState
@@ -64,7 +66,8 @@ async def integrate(driver: BaseDriver, view: UnitView, runner: UnitRunner, note
     report = await driver.decide(runner, view, "integrate", IntegrationReport, role=Role.S3, purpose="integrate",
                                  contract=render.contract(view.contract), deliveries=deliveries or "(none)",
                                  unit_path=view.unit.path,
-                                 notes=(notes or "") + ("\n\n" + manifest_help() if view.parent_id is None else ""))
+                                 notes=(notes or "") + ("\n\n" + manifest_help(Path(view.project.workspace) / view.unit.path)
+                                                       if view.parent_id is None else ""))
     base = driver.base(view, view.unit.id)
     return [ev.IntegrationCompleted(**base, summary=report.summary),
             ev.DeliverableSubmitted(**driver.base(view, view.unit.id), summary=report.summary, paths=report.paths)]

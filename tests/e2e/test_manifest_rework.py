@@ -21,6 +21,7 @@ from sutra.vsm.drivers import default_drivers
 from .harness import drive, step, write_files
 from .scenarios import S1_FILES, SCENARIO_1
 
+MAN = "units/root/output/deliverable.json"
 WRONG = json.dumps({"items": [{"name": "Report", "type": "pdf", "path": "output/report.md"}]})
 
 
@@ -30,7 +31,7 @@ async def test_wrong_manifest_comes_back_with_every_error(make_engine, tmp_path)
         ("submit_deliverable", {"summary": "Manifest fixed", "paths": ["output/deliverable.json"]})])
     script.insert(-1, rework)  # before the (repeating) audit step
     scenario = dataclasses.replace(SCENARIO_1, key="s1-bad-manifest", script=script,
-                                   files={**S1_FILES, "output/deliverable.json": WRONG})
+                                   files={**S1_FILES, MAN: WRONG})
     fake = FakeRunner(script)
     engine = make_engine(drivers=default_drivers(), settings=Settings(), runner=fake)
     fake.tool_handlers = SutraToolHandlers(engine.hub)
@@ -41,7 +42,7 @@ async def test_wrong_manifest_comes_back_with_every_error(make_engine, tmp_path)
 
     def fix_when_sent_back(s) -> None:  # what the leaf would do in its rework turn
         if any(e.type == "rework_routed" for e in s.history):
-            write_files(ws, {"output/deliverable.json": S1_FILES["output/deliverable.json"]})
+            write_files(ws, {MAN: S1_FILES[MAN]})
 
     await drive(orch, scenario, wait=asyncio.sleep, timeout_s=20, on_tick=fix_when_sent_back)
     await orch.idle()

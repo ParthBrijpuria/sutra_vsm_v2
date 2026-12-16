@@ -48,7 +48,8 @@ def audit(uid, passed=True, level="unit", rework_for=(), ids=("c1",)):
 # ------------------------------------------------------------------ S3*
 async def test_leaf_audit_pass_delivers(tmp_path):
     h = org()
-    sub = h.add(ev.DeliverableSubmitted, "u-be", summary="API ready", paths=["units/root/u-be/app.py", "nope.txt"])
+    # paths relative to the unit's own folder (its working directory), or to the workspace
+    sub = h.add(ev.DeliverableSubmitted, "u-be", summary="API ready", paths=["app.py", "units/root/u-be/app.py"])
     (tmp_path / "units/root/u-be").mkdir(parents=True)
     (tmp_path / "units/root/u-be/app.py").write_text("x")
     r = ScriptedRunner().add("audit", audit("u-be"))
@@ -57,8 +58,84 @@ async def test_leaf_audit_pass_delivers(tmp_path):
     assert [type(e) for e in out] == [ev.AuditCompleted, ev.CheckRecorded, ev.UnitStateChanged]
     assert out[0].result.level == "unit" and out[2].state == UnitState.DELIVERED
     call = r.calls[0]
-    assert call.role == Role.S3_STAR and "Submitted paths that don't exist: nope.txt" in call.turn.prompt
+    assert call.role == Role.S3_STAR and "every submitted path exists" in call.turn.prompt
     assert "(check: pytest)" in call.turn.prompt and "leaf unit" in call.turn.prompt
+
+
+async def test_a_failed_code_check_is_told_to_s3_star_and_fails_the_audit_whatever_it_says(tmp_path):
+    h = org()
+    sub = h.add(ev.DeliverableSubmitted, "u-be", summary="API ready", paths=["nope.txt"])
+    r = ScriptedRunner().add("audit", audit("u-be"))  # the LLM says it passes
+    view = make_view(BE, contract=contract("u-be"), history=h.events, workspace=str(tmp_path))
+    (done,) = await d(AuditDriver).handle(sub, view, r)
+    prompt = r.calls[0].turn.prompt
+    assert "FAILED. These are facts from Sutra's code checks" in prompt and "nope.txt" in prompt
+    assert not done.result.passed
+    assert done.result.summary.startswith("Sutra's code checks failed (files ") and "nope.txt" in done.result.summary
+
+
+async def test_identical_files_after_a_failed_code_check_reuse_the_audit(tmp_path):
+    h = org()
+    sub = h.add(ev.DeliverableSubmitted, "u-be", summary="API ready", paths=["app.py", "nope.txt"])
+    (tmp_path / "units/root/u-be").mkdir(parents=True)
+    (tmp_path / "units/root/u-be/app.py").write_text("x")
+    r = ScriptedRunner().add("audit", audit("u-be"))
+    view = make_view(BE, contract=contract("u-be"), history=h.events, workspace=str(tmp_path))
+    (first,) = await d(AuditDriver).handle(sub, view, r)
+    h.events.append(first.model_copy(update={"seq": len(h.events) + 1}))
+    again = h.add(ev.DeliverableSubmitted, "u-be", summary="same again", paths=["app.py", "nope.txt"])
+    r2 = ScriptedRunner()  # no LLM call allowed
+    (second,) = await d(AuditDriver).handle(again, make_view(BE, contract=contract("u-be"), history=h.events,
+                                                             workspace=str(tmp_path)), r2)
+    assert r2.calls == [] and not second.result.passed
+    assert "unchanged since last audit: submitted paths not found" in second.result.summary
+    # a changed file means a fresh audit
+    h.events.append(second.model_copy(update={"seq": len(h.events) + 1}))
+    (tmp_path / "units/root/u-be/app.py").write_text("y")
+    third = h.add(ev.DeliverableSubmitted, "u-be", summary="changed", paths=["app.py", "nope.txt"])
+    r3 = ScriptedRunner().add("audit", audit("u-be"))
+    await d(AuditDriver).handle(third, make_view(BE, contract=contract("u-be"), history=h.events,
+                                                 workspace=str(tmp_path)), r3)
+    assert r3.purposes() == ["audit"]
+
+
+async def test_root_output_lives_in_the_root_folder_and_is_published_on_pass(tmp_path):
+    h = org()
+    for u in ("u-be", "u-fe"):
+        h.state(u, UnitState.DELIVERED)
+    out_dir = tmp_path / "units/root/output"
+    (out_dir / "site").mkdir(parents=True)
+    (out_dir / "site/index.html").write_text("<h1>App</h1>")
+    (out_dir / "deliverable.json").write_text(json.dumps({"summary": "An app", "items": [
+        {"name": "App", "type": "static_site", "entry_point": "output/site/index.html"}]}))
+    sub = h.add(ev.DeliverableSubmitted, "u-root", summary="App wired", paths=["output/site/index.html"])
+    ids = ["c1", *[c.id for c in ROOT_REQUIREMENTS]]
+    r = ScriptedRunner().add("audit", audit("u-root", ids=ids))
+    view = make_view(ROOT, contract=contract("u-root", [*AC, *ROOT_REQUIREMENTS]), children=[BE, FE],
+                     history=h.events, workspace=str(tmp_path))
+    out = await d(AuditDriver).handle(sub, view, r)
+    assert out[0].result.passed, out[0].result.summary
+    # published: the same entry point now resolves from the workspace (Run button, manifest links)
+    assert (tmp_path / "output/site/index.html").read_text() == "<h1>App</h1>"
+    assert (tmp_path / "output/deliverable.json").is_file()
+    man = next(e for e in out if isinstance(e, ev.DeliverableManifestWritten)).manifest
+    assert (tmp_path / man.items[0].entry_point).is_file()
+
+
+async def test_root_entry_points_must_be_inside_output(tmp_path):
+    h = org()
+    (tmp_path / "units/root/output").mkdir(parents=True)
+    (tmp_path / "units/root/app.py").write_text("x")
+    (tmp_path / "units/root/output/deliverable.json").write_text(json.dumps({"summary": "An app", "items": [
+        {"name": "App", "type": "script", "entry_point": "app.py", "run_command": "python app.py"}]}))
+    sub = h.add(ev.DeliverableSubmitted, "u-root", summary="done", paths=[])
+    ids = ["c1", *[c.id for c in ROOT_REQUIREMENTS]]
+    r = ScriptedRunner().add("audit", audit("u-root", ids=ids))
+    view = make_view(ROOT, contract=contract("u-root", [*AC, *ROOT_REQUIREMENTS]), children=[BE, FE],
+                     history=h.events, workspace=str(tmp_path))
+    (done,) = await d(AuditDriver).handle(sub, view, r)
+    assert not done.result.passed and "must be inside output/" in done.result.summary
+    assert not (tmp_path / "output").exists()  # nothing published
 
 
 async def test_audit_pass_flag_follows_the_results_and_missing_criteria_are_repaired(tmp_path):

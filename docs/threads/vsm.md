@@ -96,6 +96,20 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   - Why the marker and not AgentCallFinished: the leaf job's own events (an escalation) are appended after AgentCallFinished. A job woken by AgentCallFinished could build its view before they were applied (seen in the blocked branch).
   - Tests: `tests/vsm/test_drivers_stall.py` covers every branch: silent turn, needs_more_turns words, the continue limit leading to escalation, blocked, submitted or waiting, guidance and stop. `tests/e2e/test_leaf_stall.py` runs the continue, escalate and blocked branches end to end with FakeRunner to Ready. `drive()` answers escalations with a note.
 
+- **Real-run fix, the output path bug** (real s1 rerun: the leaf wrote `units/root/output/`, but the code checked `<workspace>/output/`, while the S3* LLM said PASSES; 7 identical audits):
+  1. **Canonical location:** a unit's output is `<unit folder>/output/`, and the root's is `units/root/output/`.
+     - `manifest.read_manifest(workspace, unit_path="units/root")` reads `units/root/output/deliverable.json`.
+     - Entry points are relative to the root folder and must lie inside `output/`.
+     - Submitted paths resolve against the unit's folder first, then the workspace.
+     - The situation's folder line gives the relative and absolute path and says it is the working directory. `manifest_help(root_folder)` gives the absolute manifest path. The leaf, S3 integrate and S3* prompts say paths are relative to the unit's folder.
+     - Transitional fallback: when only `<workspace>/output/deliverable.json` exists (Engine's gate test, scenarios 5, 6 and 8, the DemoRunner), it is still read from there, with entry points relative to the workspace. This keeps other threads green. Remove it once their fixtures move.
+  2. **Publishing is done by VSM:** on the root's passing audit (Final, and again after every change request, since the root is re-audited), `publish_output` copies `units/root/output/` to `<workspace>/output/` before the manifest event and the run report. The `output/...` entry points then resolve from the workspace, for the Run button and links.
+  3. **Runtime `check_manifest`:** no change needed. `read_manifest(workspace)` keeps working, because `unit_path` defaults to `units/root`, and the "not found" message is unchanged.
+  4. **S3* is told the code checks:** they come as "FAILED. These are facts from Sutra's code checks…". Missing submitted paths and manifest problems are now authoritative: the audit fails whatever the LLM says, and its summary leads with "Sutra's code checks failed (files <fingerprint>): …".
+  5. **Waste guard:** if a resubmission's files (submitted paths plus the manifest at the root) are byte-identical to the last audit's, which failed a code check, the LLM audit is skipped. The result is reused with "unchanged since last audit: <problems>".
+  6. `manifest_help` now ends with "Call the check_manifest tool and fix every problem it reports before you call submit_deliverable."
+  - Tests: `test_drivers_audit_control.py` covers code checks told and authoritative, the reuse guard, the canonical location published on pass, and entry points inside output. `test_manifest.py` covers the root folder winning over the transitional location. The e2e scenarios now use the canonical layout and assert the published `<workspace>/output/`.
+
 ## In progress
 - Waiting for real transcripts from the orchestrator to tune the prompts.
 

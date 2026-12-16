@@ -9,6 +9,7 @@ A failure is routed by the unit's S3 (ReworkDriver).
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from sutra.core import events as ev
@@ -20,7 +21,7 @@ from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.drivers.intake import MANIFEST_CRITERION
 from sutra.vsm.history import Tree
 from sutra.vsm.lifecycle import audit_level, basefn, passed_events
-from sutra.vsm.manifest import read_manifest
+from sutra.vsm.manifest import fingerprint, publish_output, read_manifest, resolve
 from sutra.vsm.report import write_run_report
 
 
@@ -36,14 +37,27 @@ class AuditDriver(BaseDriver):
         me = view.unit.id
         level = audit_level(tree, me)
         workspace = Path(view.project.workspace)
+        root = level == "root"
 
-        sutra_checks: list[str] = []
-        missing = [p for p in event.paths if not (workspace / p).exists()]
+        # Code checks first: facts, not opinions. Paths are relative to the unit's folder (else the workspace).
+        code: list[str] = []
+        missing = [p for p in event.paths if resolve(workspace, view.unit.path, p) is None]
         if missing:
-            sutra_checks.append("Submitted paths that don't exist: " + ", ".join(missing))
-        manifest, manifest_problems = (read_manifest(workspace) if level == "root" else (None, []))
-        if level == "root":
-            sutra_checks.append("Deliverable manifest: " + ("; ".join(manifest_problems) or "present and valid"))
+            code.append(f"submitted paths not found in the unit's folder ({workspace / view.unit.path}) or the "
+                        "workspace: " + ", ".join(missing))
+        manifest, manifest_problems = read_manifest(workspace, view.unit.path) if root else (None, [])
+        code += [f"deliverable manifest: {p}" for p in manifest_problems]
+        files = fingerprint(workspace, view.unit.path, list(event.paths), with_manifest=root)
+
+        reused = self._unchanged(view, me, files, code)
+        if reused is not None:
+            return [ev.AuditCompleted(**self.base(view, me), result=reused)]
+        if code:
+            sutra_checks = ("FAILED. These are facts from Sutra's code checks; every criterion they concern fails, "
+                            "and the audit can't pass while they stand:\n" + "\n".join(f"- {c}" for c in code))
+        else:
+            sutra_checks = "- every submitted path exists" + ("\n- the deliverable manifest is present and valid"
+                                                               if root else "")
         criteria = [c.id for c in view.contract.acceptance]
         kids = {c.id for c in view.children}
 
@@ -62,26 +76,49 @@ class AuditDriver(BaseDriver):
             runner, view, "audit", AuditResult, purpose="audit", check=check, level=level, unit_id=me,
             contract=render.contract(view.contract),
             submission=event.summary + ("\nPaths: " + ", ".join(event.paths) if event.paths else ""),
-            children=children, sutra_checks="\n".join(f"- {c}" for c in sutra_checks) or "- nothing yet",
+            children=children, sutra_checks=sutra_checks,
         )
         results = list(result.results)
-        if level == "root" and manifest_problems:
-            evidence = ("Sutra checked output/deliverable.json and found:\n"
+        if root and manifest_problems:
+            evidence = ("Sutra checked the deliverable manifest and found:\n"
                         + "\n".join(f"  - {p}" for p in manifest_problems)
                         + "\n  Fix the file to match the manifest schema and example in your turn message.")
             results = [r for r in results if r.criterion_id != MANIFEST_CRITERION.id]
             results.append(CriterionResult(criterion_id=MANIFEST_CRITERION.id, passed=False, evidence=evidence))
-        passed = all(r.passed for r in results)
+        passed = all(r.passed for r in results) and not code
+        summary = (f"{CODE_FAILED} (files {files}): " + "; ".join(code) + "\n" + result.summary) if code \
+            else result.summary
         result = result.model_copy(update={"unit_id": me, "level": level, "results": results, "passed": passed,
-                                           "rework_for": [] if passed else result.rework_for})
+                                           "summary": summary, "rework_for": [] if passed else result.rework_for})
         out: list = [ev.AuditCompleted(**self.base(view, me), result=result)]
         if not passed:
             return out
         base = basefn(view.project.id, self.now)
         out += passed_events(tree, me, base)
-        if level == "root":
+        if root:
+            publish_output(workspace, view.unit.path)  # the user-facing copy in <workspace>/output/
             if manifest is not None:
                 out.append(ev.DeliverableManifestWritten(**base(me), manifest=manifest))
             path = write_run_report(workspace, [*view.history, *out])
             out.append(ev.RunReportWritten(**base(None), path=path))
         return out
+
+    @staticmethod
+    def _unchanged(view: UnitView, me: str, files: str, code: list[str]) -> AuditResult | None:
+        """Waste guard: the same files as the last audit, which failed a code check, still failing one: reuse
+        that result instead of another LLM audit."""
+        if not code:
+            return None
+        last = next((e.result for e in reversed(view.history)
+                     if isinstance(e, ev.AuditCompleted) and e.result.unit_id == me), None)
+        if last is None or last.passed:
+            return None
+        m = _FILES.match(last.summary)
+        if m is None or m.group(1) != files:
+            return None
+        return last.model_copy(update={
+            "summary": f"{CODE_FAILED} (files {files}): unchanged since last audit: " + "; ".join(code)})
+
+
+CODE_FAILED = "Sutra's code checks failed"
+_FILES = re.compile(re.escape(CODE_FAILED) + r" \(files ([0-9a-f]{12})\)")
