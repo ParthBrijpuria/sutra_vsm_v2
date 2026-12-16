@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { BudgetTable, CallFailure, Chip, Empty, Mono, Section } from '@/components/common/bits'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
-import { STATE_COLOR } from '@/components/graph/unit-node'
+import { STATE_COLOR } from '@/components/graph/colors'
 import { Timeline } from './timeline'
 
 const TABS = ['Overview', 'Events', 'Outputs', 'Transcript'] as const

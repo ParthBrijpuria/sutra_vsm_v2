@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
-import { MockSource } from '@/source/mock'
+import { isMock } from '@/source/types'
 import { restartProject } from '@/components/shell/playback'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
@@ -49,8 +49,8 @@ export function ProjectHeader({ state, entry }: { state: SutraState; entry: Proj
   const spent = state.totals.spent.cost_usd
   const used = total > 0 ? spent / total : 0
   const [confirm, setConfirm] = useState(false)
-  const mock = useStore((s) => (s.source instanceof MockSource ? s.source : null))
-  const playback = useStore((s) => (s.source instanceof MockSource ? s.source.playback(p.id) : null), [p.id])
+  const mock = useStore((s) => (isMock(s.source) ? s.source : null))
+  const playback = useStore((s) => (isMock(s.source) ? s.source.playback(p.id) : null), [p.id])
   const running = p.status === 'running' || p.status === 'intake'
   const ended = p.cancelled || p.status === 'failed'
   const control = (action: 'pause' | 'resume' | 'cancel') => void getStore().source.control(p.id, { action })

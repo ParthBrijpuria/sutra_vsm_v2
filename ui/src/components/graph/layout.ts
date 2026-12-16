@@ -1,4 +1,4 @@
-import ELK from 'elkjs/lib/elk.bundled.js'
+import type ELKType from 'elkjs/lib/elk.bundled.js'
 import type { SutraState } from '@/model/state'
 
 export const NODE_W = 248
@@ -8,7 +8,9 @@ export const HUB_DY = 26
 
 export type Positions = Record<string, { x: number; y: number }>
 
-const elk = new ELK()
+// ELK is 1.6 MB: load it with the first layout, not with the app.
+let elk: Promise<InstanceType<typeof ELKType>> | null = null
+const getElk = () => (elk ??= import('elkjs/lib/elk.bundled.js').then((m) => new m.default()))
 
 /** A stable key for the tree's shape: layout only reruns when this changes. */
 export function structureKey(s: SutraState): string {
@@ -41,7 +43,7 @@ export async function layoutTree(s: SutraState): Promise<Positions> {
       .filter((id) => s.units[id].parentId && s.units[s.units[id].parentId!])
       .map((id) => ({ id: `e-${id}`, sources: [s.units[id].parentId!], targets: [id] })),
   }
-  const res = await elk.layout(graph)
+  const res = await (await getElk()).layout(graph)
   const out: Positions = {}
   for (const c of res.children ?? []) out[c.id] = { x: c.x ?? 0, y: c.y ?? 0 }
   return centreParents(s, out)

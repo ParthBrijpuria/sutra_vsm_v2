@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { CallFailure, Chip, Mono } from '@/components/common/bits'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
-import { OrgGraph } from '@/components/graph/org-graph'
+import { OrgGraph } from '@/components/graph/lazy'
 
 export function showIntake(s: SutraState) {
   return s.project.status === 'intake' && !s.intake.decision?.approved && !s.project.cancelled

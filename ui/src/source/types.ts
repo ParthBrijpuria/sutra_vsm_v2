@@ -64,3 +64,8 @@ export interface SutraSource {
   connectors(): Promise<string[]>
   health(): Promise<HealthStatus>
 }
+
+/** The mock source, without importing it (it carries the fixtures, which live mode doesn't need). */
+export function isMock(source: SutraSource): source is import('./mock').MockSource {
+  return source.kind === 'mock'
+}

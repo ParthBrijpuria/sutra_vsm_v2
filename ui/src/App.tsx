@@ -9,6 +9,7 @@ import { NewProjectView } from '@/components/intake/new-project'
 import { SettingsView } from '@/components/settings/settings-view'
 import { ConnectionStrip } from '@/components/shell/connection-strip'
 import { Toaster } from '@/components/common/toaster'
+import { preloadGraph } from '@/components/graph/lazy'
 
 export default function App() {
   const route = useRoute()
@@ -17,6 +18,9 @@ export default function App() {
     const store = getStore()
     void store.refreshProjects()
     store.startPolling()
+    // Fetch the graph chunk while the user reads the sidebar.
+    const idle = window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 200))
+    idle(() => preloadGraph())
   }, [])
 
   useEffect(() => {

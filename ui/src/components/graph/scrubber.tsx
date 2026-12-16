@@ -58,16 +58,20 @@ export function Scrubber({ events, cursor, onCursor, offline = false, className 
     [total],
   )
 
+  // The position as of the last change, not the last render: renders are coalesced per frame,
+  // so two quick key presses must build on each other (Right, Shift+Right = 11, not 10).
+  const shownRef = useRef(shown)
+  shownRef.current = shown
   const set = useCallback(
     (n: number) => {
-      onCursor(n >= total ? null : Math.max(0, n))
+      const next = Math.min(total, Math.max(0, n))
+      shownRef.current = next
+      onCursor(next >= total ? null : next)
     },
     [onCursor, total],
   )
 
   // Replay: step through events with their recorded rhythm (compressed).
-  const shownRef = useRef(shown)
-  shownRef.current = shown
   useEffect(() => {
     if (!playing) return
     if (live) {
@@ -92,10 +96,10 @@ export function Scrubber({ events, cursor, onCursor, offline = false, className 
     if (e.key === 'ArrowLeft') {
       e.preventDefault()
       setPlaying(false)
-      set(shown - step)
+      set(shownRef.current - step)
     } else if (e.key === 'ArrowRight') {
       e.preventDefault()
-      set(shown + step)
+      set(shownRef.current + step)
     } else if (e.key === 'Home') {
       e.preventDefault()
       set(0)

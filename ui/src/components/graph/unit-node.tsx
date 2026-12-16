@@ -1,6 +1,7 @@
 import { memo, useContext, useEffect, useState } from 'react'
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { motion } from 'motion/react'
+import { STATE_COLOR } from './colors'
 import { Check, CircleAlert, Pause, X, Lock } from 'lucide-react'
 import type { CheckLevel, Role, UnitState } from '@/contracts/types'
 import { cn } from '@/lib/utils'
@@ -46,12 +47,7 @@ export interface UnitNodeData extends Record<string, unknown> {
 
 export type UnitNodeType = Node<UnitNodeData, 'unit'>
 
-export const STATE_COLOR: Record<UnitState, string> = {
-  working: 'var(--state-working)',
-  delivered: 'var(--state-delivered)',
-  accepted: 'var(--state-accepted)',
-  final: 'var(--state-final)',
-}
+export { STATE_COLOR }
 
 function useFlash(unit: string) {
   const bus = useContext(EffectsContext)

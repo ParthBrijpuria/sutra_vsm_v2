@@ -91,6 +91,12 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - The mock answers retries.
   - Checked against Engine's `sutra --fake`: the failure shows, and Retry returns 200 and re-runs S4. 37 vitest tests.
 - Live e2e: when the default fake script stops at intake (`NoScriptedStep`), the project tests are skipped as **pending**, as the orchestrator asked; any other failure still fails. Against `sutra --fake` today: 2 passed, 2 pending. Against the scratch s2-webapp backend: 4/4.
+- **Deterministic e2e and a smaller bundle:**
+  - The scrubber dropped a step when two arrow presses came before a render, because it stepped from the stale prop. It now keeps the shown cursor in a ref. Unit test added.
+  - The mock smoke runs on a `vite preview` build instead of a cold dev server, and it waits on state: player finished, cursor values, `aria-selected`, Live `aria-pressed`. It no longer waits on timing.
+  - The live e2e waits with `waitForFunction` for the next thing to act on (approval, driver failure, Ready/Failed) with a 150 s budget. After a reload it compares the store with the server's own `/events` log in the same poll, because events keep arriving after Ready.
+  - Results, 5 runs in a row each: mock 5/5 passed every run; `npm run e2e:live` against the DemoRunner 4/4 every run. The DemoRunner removed the "pending" skips.
+  - Code split: React Flow and the graph are `lazy()`, preloaded when the browser is idle. ELK is a dynamic import on first layout. The mock source and its fixtures load only in mock mode (`initStore` in `main.tsx`; `isMock()` replaces `instanceof`). Main chunk went from 2.47 MB to 646 kB. The other chunks are org-graph 274 kB, ELK 1.47 MB and mock 81 kB.
 
 ## In progress
 
@@ -98,8 +104,7 @@ Nothing.
 
 ## Waiting on others (not blocking)
 
-- Pending on Engine (sent by the orchestrator): the default `sutra --fake` script has no s4 "activities" step yet, so the live e2e's project tests are pending.
-- The API doesn't yet wire `DeliverableRunner` to the store and stream: no `deliverable_run_started/finished` events from the Run route, no `run_output` frames, and no `.../runs/{id}/stop` or `.../runs/{id}/log` routes. The UI is ready for them; until then Run starts the process with no live output.
+- Engine's 88b07a5 adds the run stop/log routes and `run_output` frames. The UI was built against the contract but hasn't yet been checked end to end against them; that's next.
 
 ## Questions for the orchestrator
 

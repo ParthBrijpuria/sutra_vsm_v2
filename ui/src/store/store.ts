@@ -5,8 +5,7 @@ import type { SutraEvent } from '@/model/events'
 import { Replayer } from '@/model/replayer'
 import type { SutraState } from '@/model/state'
 import { LiveSource } from '@/source/live'
-import { MockSource } from '@/source/mock'
-import type { SutraSource } from '@/source/types'
+import { isMock, type SutraSource } from '@/source/types'
 import { withToasts } from '@/source/with-toasts'
 
 export interface ProjectEntry {
@@ -41,7 +40,7 @@ export class SutraStore {
 
   constructor(source: SutraSource) {
     this.source = source
-    if (source instanceof MockSource) source.onChange(() => this.emit())
+    if (isMock(source)) source.onChange(() => this.emit())
   }
 
   subscribe = (l: Listener) => {
@@ -180,8 +179,10 @@ export class SutraStore {
   }
 }
 
+/** Without `initStore` (tests, mostly) the store falls back to the live source. */
 function createSource(): SutraSource {
-  return withToasts(EVENT_SOURCE === 'live' ? new LiveSource() : new MockSource())
+  // The mock source (and its fixtures) loads only in mock mode: see `initStore`.
+  return withToasts(new LiveSource())
 }
 
 let _store: SutraStore | null = null
@@ -189,6 +190,15 @@ export function getStore(): SutraStore {
   if (!_store) _store = new SutraStore(createSource())
   return _store
 }
+/** Create the app's store. Mock mode loads the mock source in its own chunk first. */
+export async function initStore(): Promise<SutraStore> {
+  if (!_store) {
+    const source: SutraSource = EVENT_SOURCE === 'mock' ? new (await import('@/source/mock')).MockSource() : new LiveSource()
+    _store = new SutraStore(withToasts(source))
+  }
+  return _store
+}
+
 /** Tests use their own store (e.g. a MockSource without autostart). */
 export function setStore(s: SutraStore) {
   _store = s

@@ -9,20 +9,21 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { MockSource } from '@/source/mock'
+import type { MockSource } from '@/source/mock'
+import { isMock } from '@/source/types'
 import { getStore, useStore } from '@/store/store'
 
 export const SPEEDS = [0.5, 1, 2, 4, 8, 20]
 
 export function useMock(): MockSource | null {
-  return useStore((s) => (s.source instanceof MockSource ? s.source : null))
+  return useStore((s) => (isMock(s.source) ? s.source : null))
 }
 
 /** Mock event source controls: playback speed and whether playback waits for your answers. */
 export function PlaybackBadge() {
   const mock = useMock()
-  const speed = useStore((s) => (s.source instanceof MockSource ? s.source.speed : 1))
-  const wait = useStore((s) => (s.source instanceof MockSource ? s.source.waitForUser : true))
+  const speed = useStore((s) => (isMock(s.source) ? s.source.speed : 1))
+  const wait = useStore((s) => (isMock(s.source) ? s.source.waitForUser : true))
   if (!mock) return null
   return (
     <DropdownMenu>
@@ -60,7 +61,7 @@ export function PlaybackBadge() {
 
 export function restartProject(id: string) {
   const store = getStore()
-  if (store.source instanceof MockSource) {
+  if (isMock(store.source)) {
     store.source.restart(id)
     store.reset(id)
   }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -104,6 +104,19 @@ describe('Scrubber', () => {
     await user.keyboard('{ArrowLeft}')
     await user.keyboard('{End}')
     expect(seen).toEqual([0, 1, 2, 12, 11, null])
+  })
+})
+
+describe('Scrubber without re-renders', () => {
+  it('builds quick key presses on each other even before the parent re-renders', () => {
+    const seen: (number | null)[] = []
+    // The cursor prop never changes, like a parent whose render is still coalesced into the next frame.
+    render(<Scrubber events={FIXTURES.small} cursor={0} onCursor={(n) => seen.push(n)} />)
+    const slider = screen.getByRole('slider', { name: 'Replay' })
+    fireEvent.keyDown(slider, { key: 'ArrowRight' })
+    fireEvent.keyDown(slider, { key: 'ArrowRight', shiftKey: true })
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' })
+    expect(seen).toEqual([1, 11, 10])
   })
 })
 
