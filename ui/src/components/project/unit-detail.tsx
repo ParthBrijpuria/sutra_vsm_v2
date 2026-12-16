@@ -13,6 +13,7 @@ import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { STATE_COLOR } from '@/components/graph/colors'
 import { Timeline } from './timeline'
 import { HeldCard } from './held'
+import { IdentityCard } from './identity-card'
 import { FileChip } from '@/components/common/file-chip'
 import { AuditResultView, ContractChanges, ContractReviews, RevisedBadge, openReviewOf } from './contract-parts'
 
@@ -134,6 +135,7 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
     <div className="space-y-6 p-4">
       <CallFailure unit={unit} projectId={projectId} />
       <HeldCard unit={unit} projectId={projectId} />
+      <IdentityCard state={state} unit={unit} />
       {calls.length > 0 && (
         <Section title="Working now">
           {calls.map((call) => (
