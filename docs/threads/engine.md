@@ -208,6 +208,45 @@ startup check for the Claude CLI.
     passes its check (verified locally with a patched copy). Its strict xfail will then report XPASS and can be
     removed.
 
+- **UI findings against `sutra --fake`** (full suite: 473 passed, 14 skipped, 2 xfailed).
+  - **`sutra --fake` completes any goal:** a bare `--fake` now uses `sutra/orchestrator/demo.py`'s `DemoRunner`
+    instead of a fixed script. `--fake SCRIPT` still replays a FakeRunner script.
+    - It answers each turn from its role, its purpose and the project's event log. Each project gets one intake
+      question, a split into Groundwork and Deliverable joined by interface `i-notes`, leaf work through the real
+      tool handlers (files written, interface published, submit), audits per contract criterion, and root
+      integration with `output/result.md` and `output/deliverable.json`.
+    - It also handles questions, change requests (routed with `extra_budget`), rework (fixed in the integration)
+      and failure analysis.
+    - Any other schema gets a minimal schema-valid instance.
+    - Turns cost $0.01 and take 0.3 s, so the UI shows activity.
+    - Tests: two goals through intake, Ready, a question and a change request with the real VSM drivers. Also a
+      real `sutra --fake` subprocess driven to Ready over REST.
+  - **`DriverFailed` and retry (a7b3682):**
+    - A driver that raises appends `DriverFailed(unit, role, trigger_seq, error)` after its job is marked failed.
+      Drivers of cancelled units are excluded. It still goes to `orch.errors` too.
+    - `POST /api/projects/{id}/units/{uid}/retry` → `retry_driver`: checks the failure, refuses a second retry,
+      appends `DriverRetried`, reopens the failed job row (so a crash re-runs it) and runs the trigger event again
+      for only the driver(s) of that role whose job failed. Two drivers can share a role, so this goes by the jobs
+      table: the new store helpers `failed_jobs` and `reopen_job`.
+    - The projection keeps `driver_failures`, cleared on retry.
+  - **Deliverable runs:**
+    - The run route now returns the runner's own run id, the one its output chunks carry. Before, it minted a
+      different id.
+    - `POST …/deliverables/runs/{run_id}/stop` and `GET …/runs/{run_id}/log` are added (404 for another project's
+      run or an unknown run).
+    - `run_output` WebSocket frames: `Services.publish_run_output` is the runner's `on_output`. Each stream
+      forwards chunks of its own project's runs, or all runs when it has no project. The runner now writes
+      run started/finished events through the hub.
+    - Test with the real `DeliverableRunner`: output streamed with the right id, the log saved, and a long run
+      stopped.
+  - **Engine fix the demo exposed:** a granted low-budget signal now draws 25% of the unit's *contract* budget, not
+    of its current allocation. After an accepted unit returns its leftover, its allocation equals what it spent,
+    so a reopened unit's grant could round down to 0 turns and fail the project. Test:
+    `test_grant_after_leftover_return_is_a_share_of_the_contract`.
+  - **For VSM, FYI:** a change routed to an existing, already-accepted child without `extra_budget` starts with an
+    empty budget, because its leftover went back. It then needs a low-budget grant (now enough), or the project
+    fails. S3's route-change prompt or check may want to require `extra_budget` for such children.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =
@@ -302,7 +341,7 @@ no stream message). Proposal: a `GET /api/runs/{run_id}` WebSocket (or SSE) stre
 `sutra.cli` loads `sutra.vsm.drivers.default_drivers()` (falls back to none, with a warning). Please ask VSM to expose
 that function. Drivers may define `target_unit(event, state)` (see Notes).
 
-### Q-E8: the default `sutra --fake` script is out of date
+### Q-E8 (resolved: a bare `--fake` now uses the DemoRunner): the default `sutra --fake` script is out of date
 `fixtures/fake_cli/scripts/small.json` (yours) no longer matches the drivers. Its S4 step expects the purpose
 "activities and complexity drivers", but the driver now sends "activities", so a bare `sutra --fake` stops at
 intake with `NoScriptedStep`. Please update it, or make VSM's gate script the default (for example, copy

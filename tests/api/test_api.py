@@ -4,6 +4,8 @@ workspace manager, deliverables and health check."""
 from __future__ import annotations
 
 import json
+import sys
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -66,9 +68,9 @@ class DeliverableRunner:
     def __init__(self) -> None:
         self.started: list = []
 
-    async def start(self, workspace, item, *, user_initiated):
+    async def start(self, workspace, item, *, user_initiated, project_id="", index=0):
         self.started.append((item.name, user_initiated))
-        return object()
+        return SimpleNamespace(run_id=f"run-{len(self.started)}", project_id=project_id)
 
 
 async def healthy():
@@ -82,14 +84,14 @@ def env(tmp_path, monkeypatch):
     return tmp_path, home
 
 
-def make_app(tmp_path: Path, home: Path, ui_dir: Path | None = None):
+def make_app(tmp_path: Path, home: Path, ui_dir: Path | None = None, deliverable_runner=None):
     ws = Workspace()
     runner = Runner()
     revealed: list[Path] = []
     services = Services(
         engine=Engine(settings=load_settings(home), runner=runner, workspace_factory=lambda f, p: ws),
         registry=ProjectRegistry(home), home=home, ui_dir=ui_dir, hosting=Hosting(),
-        deliverable_runner=DeliverableRunner(), show_in_folder=revealed.append, health=healthy,
+        deliverable_runner=deliverable_runner or DeliverableRunner(), show_in_folder=revealed.append, health=healthy,
         claude_projects_dir=tmp_path / "claude-projects")
     return create_app(services), services, ws, revealed
 
@@ -311,3 +313,50 @@ def test_serves_the_built_ui(env):
         assert client.get("/projects/p-1").text == "<html>sutra</html>"  # single-page app routes
         assert client.get("/assets/app.js").text == "console.log(1)"
         assert client.get("/api/nothing").status_code == 404
+
+
+def test_deliverable_run_streams_output_stops_and_keeps_a_log(env):
+    from sutra.workspace.deliverables import DeliverableRunner as RealRunner
+
+    tmp_path, home = env
+    runner = RealRunner()
+    app, services, _, _ = make_app(tmp_path, home, deliverable_runner=runner)
+    runner.on_output = services.publish_run_output
+    py = f'"{sys.executable}"'
+    with TestClient(app) as client:
+        pid = create(client, tmp_path)["id"]
+        manifest = d.DeliverableManifest(summary="s", items=[
+            d.DeliverableItem(name="Hello", type=d.DeliverableType.SCRIPT, entry_point="a.py",
+                              run_command=f"{py} -c \"print('hello run')\""),
+            d.DeliverableItem(name="Slow", type=d.DeliverableType.SCRIPT, entry_point="b.py",
+                              run_command=f"{py} -c \"import time; print('started', flush=True); time.sleep(60)\"")])
+        inject(client, services, pid, e.DeliverableManifestWritten(**base(client, services, pid), unit_id="u-root",
+                                                                   manifest=manifest))
+        with client.websocket_connect(f"/api/stream?project={pid}") as ws:
+            while json.loads(ws.receive_text())["kind"] != "backlog_done":
+                pass
+            run_id = client.post(f"/api/projects/{pid}/deliverables/0/run").json()["run_id"]
+            chunks = []
+            while not any("hello run" in c["text"] for c in chunks):
+                frame = json.loads(ws.receive_text())
+                if frame["kind"] == "run_output":
+                    assert frame["run_output"]["run_id"] == run_id  # the id the run route returned
+                    chunks.append(frame["run_output"])
+        client.portal.call(services.runs[run_id].wait)
+        assert "hello run" in client.get(f"/api/projects/{pid}/deliverables/runs/{run_id}/log").json()["text"]
+
+        slow = client.post(f"/api/projects/{pid}/deliverables/1/run").json()["run_id"]
+        assert client.post(f"/api/projects/{pid}/deliverables/runs/{slow}/stop").json() == {"ok": True}
+        assert "[stopped]" in client.get(f"/api/projects/{pid}/deliverables/runs/{slow}/log").json()["text"]
+        assert client.post(f"/api/projects/{pid}/deliverables/runs/run-nope/stop").status_code == 404
+        assert client.get(f"/api/projects/{pid}/deliverables/runs/run-nope/log").status_code == 404
+
+
+def test_retry_route_refuses_what_is_not_a_driver_failure(env):
+    tmp_path, home = env
+    app, *_ = make_app(tmp_path, home)
+    with TestClient(app) as client:
+        pid = create(client, tmp_path)["id"]
+        r = client.post(f"/api/projects/{pid}/units/u-root/retry", json={"failure_seq": 2})
+        assert r.status_code == 409 and "not a driver failure" in r.json()["detail"]
+        assert client.post(f"/api/projects/{pid}/units/u-x/retry", json={"failure_seq": 2}).status_code == 404

@@ -945,3 +945,63 @@ async def test_raw_mid_work_split_is_applied_well_formed(make_engine, new_projec
     assert spec.provider == "u-quiz" and spec.consumers == ["u-answer-key"]
     assert s.contracts["u-quiz"].provides == ["i-q"] and s.contracts["u-answer-key"].consumes == ["i-q"]
     assert s.units["u-quiz"].path == f"{s.units[k].path}/u-quiz"
+
+
+# ------------------------------------------------------------------ driver failures and retry
+async def test_driver_failure_is_recorded_and_the_user_can_retry_it(make_engine, new_project):
+    attempts = {"flaky": 0, "steady": 0}
+
+    async def flaky(event, view, runner_):
+        attempts["flaky"] += 1
+        if attempts["flaky"] == 1:
+            raise RuntimeError("model returned garbage")
+        return [ev(e.ProgressReported, view, text="flaky done")]
+
+    async def steady(event, view, runner_):
+        attempts["steady"] += 1
+
+    engine = make_engine([FnDriver(Role.S3, ["deliverable_submitted"], steady),
+                          FnDriver(Role.S3, ["deliverable_submitted"], flaky)])  # two S3 drivers: s3, s3#2
+    orch = await new_project(engine)
+    await orch.append(e.DeliverableSubmitted(ts=orch.now(), project_id="p-test", unit_id="u-root", summary="x"))
+    await orch.idle()
+    s = orch.state
+    [failure] = s.driver_failures.values()
+    assert failure.role == Role.S3 and failure.unit_id == "u-root" and failure.retryable
+    assert failure.error == "RuntimeError: model returned garbage"
+    assert s.history[failure.trigger_seq - 1].type == "deliverable_submitted"
+
+    await orch.retry_driver("u-root", failure.seq)
+    await orch.idle()
+    assert attempts == {"flaky": 2, "steady": 1}  # only the driver that failed ran again
+    assert not s.driver_failures
+    assert [x.failure_seq for x in s.history if x.type == "driver_retried"] == [failure.seq]
+    assert any(x.type == "progress_reported" and x.text == "flaky done" for x in s.history)
+    assert await orch.store.pending_jobs("p-test") == [] and await orch.store.failed_jobs(
+        "p-test", failure.trigger_seq, "u-root") == []
+    with pytest.raises(EngineError, match="already retried"):
+        await orch.retry_driver("u-root", failure.seq)
+    with pytest.raises(EngineError, match="not a driver failure"):
+        await orch.retry_driver("u-root", 1)
+
+
+async def test_grant_after_leftover_return_is_a_share_of_the_contract(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    await running(orch)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    runner.script(k, Role.LEAF, ok(cost=0.1, turns=3))
+    await poke(orch, k)
+    await orch.idle()
+    await orch.append(e.UnitStateChanged(ts=orch.now(), project_id="p-test", unit_id=k, state=UnitState.ACCEPTED))
+    await orch.idle()
+    s = orch.state
+    assert s.budgets[k].allocated.turns == 3  # the leftover went back to the parent
+    await poke(orch, k)  # reopened (e.g. a change request) with nothing left: the human is asked
+    await orch.idle()
+    [ap] = s.pending_approvals(k)
+    await orch.resolve_approval(ap.id, approved=True, choice="grant")
+    await orch.idle()
+    drawn = [x for x in s.history if x.type == "reserve_drawn"][-1].amount
+    assert drawn == BudgetBundle(cost_usd=1.0, turns=50, seconds=600).scaled(0.25)  # not a quarter of 3 turns
+    assert list(submissions(orch).values())[-1] == "ok=True None"

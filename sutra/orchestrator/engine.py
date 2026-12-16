@@ -424,6 +424,7 @@ class ProjectOrchestrator:
     async def _run_job(self, job: Job) -> None:
         lock = self.session_lock(*job.key)
         error = ""
+        report = False  # a real failure: recorded as DriverFailed once the job is marked failed
         any_time = job.event.type in ANY_TIME_EVENTS
         try:
             job.parked = True  # waiting for the session lock counts as parked
@@ -445,11 +446,16 @@ class ProjectOrchestrator:
             else:
                 log.exception("driver %s failed on %s", job.driver.role, job.event.type)
                 self.errors.append(f"{job.driver.role}@{job.unit_id} on {job.event.type}: {error}")
+                report = True
         finally:
             if not self.closed:
                 try:
                     await self.store.finish_job(self.project_id, job.event.seq, self._key_of(job.driver),
                                                 job.unit_id, error=error)
+                    if report:  # visible to the user, who can retry it (POST .../units/{uid}/retry)
+                        await self.append(e.DriverFailed(ts=self.now(), project_id=self.project_id,
+                                                         unit_id=job.unit_id, role=job.driver.role,
+                                                         trigger_seq=job.event.seq, error=error[:2000]))
                 except Exception:  # store closed during shutdown
                     pass
 
@@ -798,6 +804,30 @@ class ProjectOrchestrator:
             await self.append(*out)
         else:
             raise EngineError(f"unknown action {action}")
+
+    async def retry_driver(self, unit_id: str, failure_seq: int) -> None:
+        """The user retries a failed driver: append DriverRetried and run the trigger event again for
+        the driver(s) of that role whose job failed on it. Refused if already retried."""
+        s = self.state
+        failure = next((x for x in s.history if x.seq == failure_seq), None)
+        if not isinstance(failure, e.DriverFailed) or failure.unit_id != unit_id:
+            raise EngineError(f"seq {failure_seq} is not a driver failure of {unit_id}")
+        if any(isinstance(x, e.DriverRetried) and x.failure_seq == failure_seq for x in s.history):
+            raise EngineError(f"the failure at seq {failure_seq} was already retried")
+        if not failure.retryable:
+            raise EngineError("this failure can't be retried")
+        trigger = next((x for x in s.history if x.seq == failure.trigger_seq), None)
+        keys = driver_keys(self.engine.drivers)
+        role = str(failure.role)
+        failed = [k for k in await self.store.failed_jobs(self.project_id, failure.trigger_seq, unit_id)
+                  if k in keys and str(keys[k].role) == role]
+        if trigger is None or not failed:
+            raise EngineError("nothing to retry: the failed job is not on record")
+        await self.append(e.DriverRetried(ts=self.now(), project_id=self.project_id, unit_id=unit_id,
+                                          role=failure.role, failure_seq=failure_seq))
+        for key in failed:
+            await self.store.reopen_job(self.project_id, failure.trigger_seq, key, unit_id)
+            self._spawn(Job(keys[key], trigger, unit_id))
 
     async def fail_out_of_budget(self, unit_id: str, why: str) -> None:
         """A unit has nothing left after its low-budget signal was decided: the project fails (Q63).

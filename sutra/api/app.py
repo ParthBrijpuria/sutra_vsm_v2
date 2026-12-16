@@ -7,6 +7,7 @@ rebuilds its state from the event stream.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -32,6 +33,8 @@ from sutra.core.api import (
     NewProjectRequest,
     ProjectSummary,
     ReclassifyRequest,
+    RetryRequest,
+    RunOutput,
     StreamMessage,
 )
 from sutra.core.domain import Role
@@ -55,8 +58,17 @@ class Services:
     show_in_folder: Callable[[Path], None] | None = None
     health: Callable[[], Any] = check_claude_cli
     claude_projects_dir: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")
-    runs: dict[str, Any] = field(default_factory=dict)
+    runs: dict[str, Any] = field(default_factory=dict)  # run_id -> the deliverable runner's RunHandle
     on_shutdown: list[Callable[[], Any]] = field(default_factory=list)
+    run_listeners: set[Callable[[RunOutput], None]] = field(default_factory=set)
+
+    def publish_run_output(self, chunk: RunOutput) -> None:
+        """The deliverable runner's `on_output`: hand each chunk to every open stream (never an event)."""
+        for listener in list(self.run_listeners):
+            try:
+                listener(chunk)
+            except Exception:  # noqa: BLE001  a closed stream must not break the run
+                log.debug("run output listener failed", exc_info=True)
 
 
 class RollbackRequest(BaseModel):
@@ -233,12 +245,44 @@ def create_app(services: Services) -> FastAPI:
         if services.deliverable_runner is None:
             raise HTTPException(501, "running deliverables is not available")
         try:  # only this route, behind the user's click, runs a deliverable (Q65)
-            handle = await services.deliverable_runner.start(orch.state.project.workspace, item, user_initiated=True)
+            handle = await services.deliverable_runner.start(orch.state.project.workspace, item, user_initiated=True,
+                                                             project_id=pid, index=index)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
-        run_id = f"run-{uuid.uuid4().hex[:8]}"
-        services.runs[run_id] = handle
-        return {"run_id": run_id}
+        services.runs[handle.run_id] = handle  # the id its output chunks carry
+        return {"run_id": handle.run_id}
+
+    def run_of(pid: str, run_id: str):
+        handle = services.runs.get(run_id)
+        if handle is None or handle.project_id != pid:
+            raise HTTPException(404, f"unknown run {run_id}")
+        return handle
+
+    @app.post("/api/projects/{pid}/deliverables/runs/{run_id}/stop")
+    async def stop_run(pid: str, run_id: str):
+        project(pid)
+        run_of(pid, run_id)
+        await services.deliverable_runner.stop(run_id)
+        return {"ok": True}
+
+    @app.get("/api/projects/{pid}/deliverables/runs/{run_id}/log")
+    async def run_log(pid: str, run_id: str):
+        orch = project(pid)
+        run_of(pid, run_id)
+        try:
+            text = services.deliverable_runner.read_log(orch.state.project.workspace, run_id)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {"text": text}
+
+    # ------------------------------------------------------------ driver failures
+    @app.post("/api/projects/{pid}/units/{uid}/retry")
+    async def retry_unit(pid: str, uid: str, req: RetryRequest):
+        orch = project(pid)
+        if uid not in orch.state.units:
+            raise HTTPException(404, f"unknown unit {uid}")
+        await orch.retry_driver(uid, req.failure_seq)
+        return {"ok": True}
 
     # ------------------------------------------------------------ transcripts and report
     @app.get("/api/projects/{pid}/units/{uid}/transcript")
@@ -295,6 +339,22 @@ def create_app(services: Services) -> FastAPI:
             await ws.close(code=4404, reason=f"unknown project {project}")
             return
         sub = engine.hub.subscribe(project)  # before the backlog: no gap
+        outbox: asyncio.Queue = asyncio.Queue()
+
+        def on_run_output(chunk: RunOutput) -> None:  # only runs of this stream's project (all if none)
+            handle = services.runs.get(chunk.run_id)
+            if project is None or (handle is not None and handle.project_id == project):
+                outbox.put_nowait(StreamMessage(kind="run_output", run_output=chunk))
+
+        async def pump_events(last: dict[str, int]) -> None:
+            async for ev in sub:
+                if ev.seq <= last.get(ev.project_id, after if project else 0):
+                    continue
+                last[ev.project_id] = ev.seq
+                await outbox.put(StreamMessage(kind="event", event=ev))
+            await outbox.put(None)
+
+        pump: asyncio.Task | None = None
         try:
             last: dict[str, int] = {}
             if project is not None:
@@ -302,14 +362,16 @@ def create_app(services: Services) -> FastAPI:
                     last[project] = ev.seq
                     await ws.send_text(StreamMessage(kind="event", event=ev).model_dump_json())
             await ws.send_text(StreamMessage(kind="backlog_done").model_dump_json())
-            async for ev in sub:
-                if ev.seq <= last.get(ev.project_id, after if project else 0):
-                    continue
-                last[ev.project_id] = ev.seq
-                await ws.send_text(StreamMessage(kind="event", event=ev).model_dump_json())
+            services.run_listeners.add(on_run_output)
+            pump = asyncio.create_task(pump_events(last))
+            while (msg := await outbox.get()) is not None:
+                await ws.send_text(msg.model_dump_json())
         except WebSocketDisconnect:
             pass
         finally:
+            services.run_listeners.discard(on_run_output)
+            if pump is not None:
+                pump.cancel()
             sub.close()
 
     # ------------------------------------------------------------ the built UI

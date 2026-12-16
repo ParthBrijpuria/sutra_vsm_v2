@@ -119,11 +119,16 @@ def rework_draw(state: ProjectState, unit_id: str, reserve_fraction: float, ts: 
 
 def grant_from_reserve(state: ProjectState, unit_id: str, ts: datetime, reason: str,
                        share: float = 0.25) -> e.ReserveDrawn | None:
-    """After the human grants a low-budget signal: up to `share` of the unit's allocation, from the parent's reserve."""
+    """After the human grants a low-budget signal: up to `share` of the unit's contract budget (its
+    allocation if it has no contract), from the parent's reserve. Not of its current allocation: a
+    unit that returned its leftover when accepted and is reopened later (rework, a change request)
+    has an allocation shrunk to what it spent, and a share of that may round down to nothing."""
     unit = state.units[unit_id]
     if unit.parent_id is None:
         return None
-    amount = _min(state.budgets[unit_id].allocated.scaled(share), state.budgets[unit.parent_id].reserve)
+    contract = state.contracts.get(unit_id)
+    base = contract.budget if contract else state.budgets[unit_id].allocated
+    amount = _min(base.scaled(share), state.budgets[unit.parent_id].reserve)
     if is_zero(amount):
         return None
     return e.ReserveDrawn(ts=ts, project_id=state.project.id, unit_id=unit_id, from_unit_id=unit.parent_id,

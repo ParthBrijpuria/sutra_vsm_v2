@@ -238,6 +238,21 @@ class SqliteEventStore:
         ) as cur:
             return [tuple(row) async for row in cur]
 
+    async def failed_jobs(self, project_id: str, seq: int, unit_id: str) -> list[str]:
+        """Driver keys of the jobs for (`seq`, `unit_id`) that ended with an error."""
+        async with self._db.execute(
+            "SELECT role FROM jobs WHERE project_id = ? AND seq = ? AND unit_id = ? AND status = 'failed' ORDER BY role",
+            (project_id, seq, unit_id),
+        ) as cur:
+            return [row[0] async for row in cur]
+
+    async def reopen_job(self, project_id: str, seq: int, role: str, unit_id: str) -> None:
+        """Mark a failed job pending again (a user retry): a restart before it finishes re-runs it."""
+        async with self._lock:
+            await self._db.execute(
+                "UPDATE jobs SET status = 'pending', error = '' WHERE project_id = ? AND seq = ? AND role = ? "
+                "AND unit_id = ?", (project_id, seq, role, unit_id))
+
     def _attach(self, fanout: _Fanout) -> None:
         self._fanouts.append(fanout)
 

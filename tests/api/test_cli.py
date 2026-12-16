@@ -93,4 +93,12 @@ def test_fake_mode_skips_the_cli_check(monkeypatch):
     monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
     monkeypatch.setattr("sutra.api.app.create_app", lambda services: None)
     assert cli.main(["--no-browser", "--fake"]) == 0
-    assert started["fake"] == "small"
+    assert started["fake"] == "demo"
+
+
+def test_bare_fake_uses_the_demo_runner(tmp_path):
+    from sutra.orchestrator.demo import DemoRunner
+
+    services = cli.build_services(tmp_path, fake_script=cli.DEMO)
+    assert isinstance(services.engine.runner, DemoRunner)
+    assert services.engine.runner.store is services.engine.hub

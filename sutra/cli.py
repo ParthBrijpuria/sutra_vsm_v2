@@ -3,9 +3,10 @@
     sutra [--host 127.0.0.1] [--port 8321] [--no-browser] [--skip-check] [--fake [SCRIPT]]
 
 Everything runs in one local process: the engine, the API, the Sutra MCP relay and the UI.
-`--fake` replaces the Claude CLI with Runtime's scripted `FakeRunner` (a JSON script path, or a
-name under fixtures/fake_cli/scripts/; default "small"), for UI development and the e2e tests.
-Fake tool calls go through the same Sutra tool handlers as real ones.
+`--fake` replaces the Claude CLI, for UI development and the e2e tests. On its own it uses the
+`DemoRunner`, which completes any goal typed in the UI. `--fake SCRIPT` replays Runtime's scripted
+`FakeRunner` instead (a JSON script path, or a name under fixtures/fake_cli/scripts/). Either way
+tool calls go through the same Sutra tool handlers as real ones.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from sutra.api.health import check_claude_cli
 from sutra.api.home import ProjectRegistry, load_settings, sutra_home
 
 DEFAULT_PORT = 8321
+DEMO = "demo"  # `--fake` with no script: the DemoRunner
 log = logging.getLogger("sutra")
 
 
@@ -52,14 +54,18 @@ def build_runner(hub, fake_script: str | None):
         runner = ClaudeCodeRunner(hub)  # tool calls relayed from MCP/hook processes land in the engine's stores
         return runner, runner.aclose
     from sutra.mcp.handlers import SutraToolHandlers
-    from sutra.runner.fake import FakeRunner
-
-    # Sessions aren't checked: after a restart the fake has forgotten the sessions the engine resumes.
-    runner = FakeRunner(fake_script, tool_handlers=SutraToolHandlers(hub), check_sessions=False)
 
     async def close() -> None:
         return None
 
+    if fake_script == DEMO:
+        from sutra.orchestrator.demo import DemoRunner
+
+        return DemoRunner(hub), close
+    from sutra.runner.fake import FakeRunner
+
+    # Sessions aren't checked: after a restart the fake has forgotten the sessions the engine resumes.
+    runner = FakeRunner(fake_script, tool_handlers=SutraToolHandlers(hub), check_sessions=False)
     return runner, close
 
 
@@ -76,9 +82,10 @@ def build_services(home: Path | None = None, fake_script: str | None = None):
     runner, close_runner = build_runner(hub, fake_script)
     engine = Engine(settings=load_settings(home), runner=runner, drivers=load_drivers(), hub=hub,
                     workspace_factory=lambda folder, project_id: GitWorkspaceManager(folder, project_id))
-    hosting, deliverable_runner = DeliverableHosting(), DeliverableRunner()
+    hosting, deliverable_runner = DeliverableHosting(), DeliverableRunner(hub)  # run start/finish go in the log
     services = Services(engine=engine, registry=ProjectRegistry(home), home=home, ui_dir=find_ui_dir(),
                         hosting=hosting, deliverable_runner=deliverable_runner, show_in_folder=show_in_folder)
+    deliverable_runner.on_output = services.publish_run_output  # chunks go to the live streams
     services.on_shutdown += [hosting.stop_all, deliverable_runner.cancel_all, close_runner]
     return services
 
@@ -89,13 +96,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-browser", action="store_true", help="don't open the browser")
     parser.add_argument("--skip-check", action="store_true", help="start even if the Claude CLI check fails")
-    parser.add_argument("--fake", nargs="?", const="small", default=None, metavar="SCRIPT",
-                        help="use the scripted FakeRunner instead of the Claude CLI (default script: small)")
+    parser.add_argument("--fake", nargs="?", const=DEMO, default=None, metavar="SCRIPT",
+                        help="no Claude CLI: a demo runner that completes any goal, or a FakeRunner script")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
     if args.fake is not None:
-        print(f"Fake mode: agent turns come from the script {args.fake!r}; the Claude CLI isn't used.")
+        source = "the demo runner" if args.fake == DEMO else f"the script {args.fake!r}"
+        print(f"Fake mode: agent turns come from {source}; the Claude CLI isn't used.")
     else:
         health = asyncio.run(check_claude_cli())
         if health.claude_cli_found:

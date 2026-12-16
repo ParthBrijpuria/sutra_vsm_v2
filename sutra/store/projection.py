@@ -191,6 +191,7 @@ class ProjectState:
         self.snapshots: list[e.WorkspaceSnapshotted] = []
         self.manifest: DeliverableManifest | None = None
         self.failure: FailureAnalysis | None = None
+        self.driver_failures: dict[int, e.DriverFailed] = {}  # by seq; removed when the user retries
         self.run_report_path: str | None = None
 
         self.recent: dict[str | None, deque[e.EventBase]] = {}
@@ -530,6 +531,12 @@ class ProjectState:
         self.rate_limited_until = None
 
     # ------------------------------------------------------------ follow-ups
+    def _on_driver_failed(self, ev: e.DriverFailed) -> None:
+        self.driver_failures[ev.seq] = ev
+
+    def _on_driver_retried(self, ev: e.DriverRetried) -> None:
+        self.driver_failures.pop(ev.failure_seq, None)
+
     def _on_follow_up_received(self, ev: e.FollowUpReceived) -> None:
         self.follow_ups[ev.follow_up_id] = FollowUpView(id=ev.follow_up_id, text=ev.text, received_seq=ev.seq)
 
