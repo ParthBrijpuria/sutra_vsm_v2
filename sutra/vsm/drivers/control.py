@@ -99,7 +99,8 @@ class ReworkDriver(BaseDriver):
                     stuck = repeated_criterion(view.history, me) if view.parent_id is not None else None
                     if stuck is not None:  # the same criterion failed twice: its parent reviews the contract
                         return request_review(self, view, f"Its audit failed criterion [{stuck}] twice in a row. "
-                                                          f"Latest audit: {text}", criterion_id=stuck)
+                                                          f"Latest audit: {text}", "repeated_failure",
+                                              criterion_id=stuck)
                     return rework_events(tree, me, me, text, base)
                 return await self.route(view, runner, tree, text, hint=result.rework_for)
             case ev.ReworkRouted() if event.to_unit_id == me and event.from_unit_id != me and view.children:

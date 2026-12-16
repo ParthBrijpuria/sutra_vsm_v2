@@ -76,7 +76,7 @@ def after_turn(driver: BaseDriver, view: UnitView, result: AgentResult) -> list:
     status = outcome.status.value if outcome is not None else "no report"
     out: list = []
     if outcome is not None and outcome.status == LeafStatus.BLOCKED:  # its parent reviews first (a human at the root)
-        out += request_review(driver, view, f"It reports it is blocked: {words}")
+        out += request_review(driver, view, f"It reports it is blocked: {words}", "leaf_blocked")
     out.append(ev.ProgressReported(**driver.base(view, view.unit.id), text=f"{WORDS_PREFIX}[{status}] {words}"))
     return out
 
@@ -146,7 +146,7 @@ class LeafWatchDriver(BaseDriver):
             if not (event.note or "").strip() and view.parent_id is not None:
                 # "continue" with nothing new would rerun the same thing: the parent decides instead
                 return request_review(self, view, "A human answered its escalation \"continue\" without a note, "
-                                                  "so its parent decides what changes.")
+                                                  "so its parent decides what changes.", "empty_note")
             result = await self.act(runner, view, "guidance", purpose="human guidance", schema=OUTCOME_SCHEMA,
                                     note=event.note or "(no note: try again)", situation=leaf_situation(view))
             return after_turn(self, view, result)
@@ -163,7 +163,7 @@ class LeafWatchDriver(BaseDriver):
         last_words = marker_words(event.text)
         if len(continues) >= LEAF_CONTINUES:
             return request_review(self, view, f"It ended {len(continues) + 1} turns in a row without submitting its "
-                                        f"deliverable. Its last words: {last_words or '(none)'}")
+                                        f"deliverable. Its last words: {last_words or '(none)'}", "continues_exhausted")
         result = await self.act(
             runner, view, "continue", purpose=CONTINUE_PURPOSE, schema=OUTCOME_SCHEMA,
             missing=f"You haven't called submit_deliverable since {what}",

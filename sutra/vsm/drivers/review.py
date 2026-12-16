@@ -5,7 +5,7 @@ frontend can check that alone. Its audit failed nine times on unchanged files, e
 asked, answered "continue" with no note, and the same thing ran again. The fix is the 3-4 homeostat one
 level up: the unit's parent S3, which signed the contract, reviews it before any human is asked.
 
-A review is requested (`ProgressReported` "Contract review requested: [criterion] why" on the unit) when:
+A review is requested (`ContractReviewRequested` on the unit, with its trigger) when:
 - the unit's audit failed the same criterion twice in a row (ReworkDriver), including a resubmission of
   byte-identical files, which Sutra fails again without another audit (AuditDriver's waste guard);
 - the leaf reports it is blocked, or ended LEAF_CONTINUES turns without submitting (stall.py);
@@ -17,13 +17,13 @@ A review is requested (`ProgressReported` "Contract review requested: [criterion
   submission goes back to its S3* under the new contract (or, if it never submitted, it gets a rework);
 - guide: concrete guidance reaches the unit as a rework (ReworkRouted from the parent);
 - escalate: a human is asked (the stuck escalation, so their note comes back as a guidance turn).
-Each decision is recorded as `ProgressReported` "Contract reviewed by the parent: [decision] reason".
+Each decision is recorded as `ContractReviewed` (a revise is followed by the ContractSigned events).
 After MAX_REVIEWS reviews of one unit, or at the root (no parent), the human is asked directly.
 """
 
 from __future__ import annotations
 
-import re
+from typing import Literal
 
 from sutra.core import events as ev
 from sutra.core.documents import AcceptanceCriterion
@@ -35,18 +35,16 @@ from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.drivers.escalation import escalate, is_marker
 from sutra.vsm.history import Tree
 
-REQUEST_PREFIX = "Contract review requested: "
-DONE_PREFIX = "Contract reviewed by the parent: "
 MAX_REVIEWS = 2
-_REQUEST = re.compile(re.escape(REQUEST_PREFIX) + r"\[([^\]]*)\] (.*)", re.S)
+Trigger = Literal["repeated_failure", "leaf_blocked", "continues_exhausted", "empty_note"]
 
 
 def is_request(event) -> bool:
-    return isinstance(event, ev.ProgressReported) and event.text.startswith(REQUEST_PREFIX)
+    return isinstance(event, ev.ContractReviewRequested)
 
 
 def _done(e, unit_id: str) -> bool:
-    return isinstance(e, ev.ProgressReported) and e.unit_id == unit_id and e.text.startswith(DONE_PREFIX)
+    return isinstance(e, ev.ContractReviewed) and e.unit_id == unit_id
 
 
 def reviews_of(history, unit_id: str) -> int:
@@ -72,7 +70,7 @@ def repeated_criterion(history, unit_id: str) -> str | None:
     return next((r.criterion_id for r in audits[-1].results if not r.passed and r.criterion_id in before), None)
 
 
-def request_review(driver: BaseDriver, view: UnitView, why: str, criterion_id: str = "") -> list:
+def request_review(driver: BaseDriver, view: UnitView, why: str, trigger: Trigger, criterion_id: str = "") -> list:
     """Ask the unit's parent S3 to review its contract (`view` is the unit's). At the root, or after
     MAX_REVIEWS reviews, a human is asked instead."""
     me = view.unit.id
@@ -84,7 +82,8 @@ def request_review(driver: BaseDriver, view: UnitView, why: str, criterion_id: s
                                       "the note exactly what it should do (or change), or stop this unit.")
     if review_pending(view.history, me):
         return []
-    return [ev.ProgressReported(**driver.base(view, me), text=f"{REQUEST_PREFIX}[{criterion_id}] {why}")]
+    return [ev.ContractReviewRequested(**driver.base(view, me), parent_unit_id=view.parent_id,
+                                       criterion_id=criterion_id, trigger=trigger, reason=why)]
 
 
 def _unique(cid: str, taken: set[str]) -> str:
@@ -97,13 +96,10 @@ def _unique(cid: str, taken: set[str]) -> str:
 
 class ContractReviewDriver(BaseDriver):
     role = Role.S3
-    trigger_types = ("progress_reported",)
+    trigger_types = ("contract_review_requested",)
 
     def target_unit(self, event, state) -> str | None:
-        if not is_request(event):
-            return None
-        unit = state.units.get(event.unit_id)
-        return unit.parent_id if unit else None
+        return event.parent_unit_id if is_request(event) else None
 
     async def handle(self, event, view: UnitView, runner: UnitRunner) -> list:
         if view.project.status != ProjectStatus.RUNNING or not is_request(event):
@@ -113,8 +109,7 @@ class ContractReviewDriver(BaseDriver):
         contract = view.child_contracts.get(child)
         if child not in kids or contract is None or not review_pending(view.history, child):
             return []
-        m = _REQUEST.match(event.text)
-        criterion_id, problem = (m.group(1), m.group(2)) if m else ("", event.text)
+        criterion_id, problem = event.criterion_id, event.reason
         ids = [c.id for c in contract.acceptance]
         last_audit = next((e.result for e in reversed(view.history) if isinstance(e, ev.AuditCompleted)
                            and e.result.unit_id == child and not e.result.passed), None)
@@ -141,13 +136,14 @@ class ContractReviewDriver(BaseDriver):
             child=f"{kids[child].title} [{child}]", child_contract=render.contract(contract),
             criterion=criterion_id or "(not named: decide from the problem)", problem=problem, audit=audit_text,
             words=words, contract=render.contract(view.contract), reviews_left=MAX_REVIEWS - n - 1)
-        return self.apply(view, child, kids[child].title, contract, review)
+        return self.apply(view, child, kids[child].title, contract, review, request_seq=event.seq)
 
-    def apply(self, view: UnitView, child: str, title: str, contract, review: CriterionReview) -> list:
+    def apply(self, view: UnitView, child: str, title: str, contract, review: CriterionReview,
+              request_seq: int = 0) -> list:
         me = view.unit.id
         base = self.base
-        out: list = [ev.ProgressReported(**base(view, child),
-                                         text=f"{DONE_PREFIX}[{review.decision.value}] {review.reason}")]
+        out: list = [ev.ContractReviewed(**base(view, child), parent_unit_id=me, request_seq=request_seq,
+                                         decision=review.decision.value, notes=review.reason)]
         if review.decision == ReviewDecision.ESCALATE:
             return out + escalate(self, view, "Its parent's S3 reviewed its contract and asks you to decide: "
                                               f"{review.guidance or review.reason}", unit_id=child, title=title)
@@ -193,5 +189,5 @@ class ContractReviewDriver(BaseDriver):
         return out
 
 
-__all__ = ["ContractReviewDriver", "MAX_REVIEWS", "REQUEST_PREFIX", "DONE_PREFIX", "is_request", "repeated_criterion",
+__all__ = ["ContractReviewDriver", "MAX_REVIEWS", "is_request", "repeated_criterion",
            "request_review", "review_pending", "reviews_of"]

@@ -18,7 +18,7 @@ from sutra.vsm.decisions import CriterionReview, FirstStructure
 from sutra.vsm.drivers.audit import AuditDriver
 from sutra.vsm.drivers.control import ReworkDriver
 from sutra.vsm.drivers.intake import S3IntakeDriver
-from sutra.vsm.drivers.review import DONE_PREFIX, MAX_REVIEWS, REQUEST_PREFIX, ContractReviewDriver
+from sutra.vsm.drivers.review import MAX_REVIEWS, ContractReviewDriver
 from sutra.vsm.drivers.stall import STUCK_PREFIX
 from sutra.vsm.rubric import joint_criteria, joint_criteria_in
 
@@ -150,7 +150,8 @@ async def test_the_same_criterion_failing_twice_goes_to_the_parent_not_another_r
     h.events += [e.model_copy(update={"seq": len(h.events) + 1}) for e in out]
     two = h.add(ev.AuditCompleted, "u-fe", result=failed(summary="unchanged"))
     (req,) = await d(ReworkDriver).handle(two, make_view(FE, history=h.events), ScriptedRunner())
-    assert req.unit_id == "u-fe" and req.text.startswith(f"{REQUEST_PREFIX}[fe-a3]")
+    assert isinstance(req, ev.ContractReviewRequested) and req.unit_id == "u-fe" and req.parent_unit_id == "u-root"
+    assert req.criterion_id == "fe-a3" and req.trigger == "repeated_failure"
     # different criteria failing don't count as stuck
     h2 = org()
     h2.add(ev.AuditCompleted, "u-fe", result=failed(ids=("fe-a1",), ok=("fe-a3",)))
@@ -174,7 +175,8 @@ def review_view(h):
 
 
 def asked(h, cid="fe-a3"):
-    return h.add(ev.ProgressReported, "u-fe", text=f"{REQUEST_PREFIX}[{cid}] Its audit failed [{cid}] twice")
+    return h.add(ev.ContractReviewRequested, "u-fe", parent_unit_id="u-root", criterion_id=cid,
+                 trigger="repeated_failure", reason=f"Its audit failed [{cid}] twice")
 
 
 async def test_review_goes_to_the_parent_and_revise_moves_the_check_up_and_reaudits():
@@ -184,6 +186,7 @@ async def test_review_goes_to_the_parent_and_revise_moves_the_check_up_and_reaud
     req = asked(h)
     assert d(ContractReviewDriver).target_unit(req, FakeState([ROOT, BE, FE])) == "u-root"
     assert d(ContractReviewDriver).target_unit(h.events[-2], FakeState([ROOT, BE, FE])) is None
+    assert d(ContractReviewDriver).triggers() == ("contract_review_requested",)
     review = CriterionReview(
         decision="revise", criterion_id="fe-a3",
         revised_criterion=c("fe-a3", "index.html posts {payer, amount, description} as the API contract says",
@@ -194,9 +197,10 @@ async def test_review_goes_to_the_parent_and_revise_moves_the_check_up_and_reaud
     out = await d(ContractReviewDriver).handle(req, review_view(h), r)
     call = r.calls[0]
     assert call.role == Role.S3 and "live browser" in call.turn.prompt and "fe-a3" in call.turn.prompt
-    assert [type(e) for e in out] == [ev.ProgressReported, ev.ContractSigned, ev.ContractSigned,
+    assert [type(e) for e in out] == [ev.ContractReviewed, ev.ContractSigned, ev.ContractSigned,
                                       ev.DeliverableSubmitted]
-    assert out[0].text.startswith(f"{DONE_PREFIX}[revise]") and out[0].unit_id == "u-fe"
+    assert out[0].decision == "revise" and out[0].unit_id == "u-fe" and out[0].request_seq == req.seq
+    assert out[0].parent_unit_id == "u-root"
     child, parent = out[1].contract, out[2].contract
     assert child.unit_id == "u-fe" and child.id != "k-u-fe" and "fe-a3 rewritten" in child.notes
     assert [a.check for a in child.acceptance if a.id == "fe-a3"] == ["read the script against the contract"]
@@ -212,7 +216,7 @@ async def test_waiving_a_criterion_of_a_unit_that_never_submitted_sends_it_back_
     req = asked(h)
     review = CriterionReview(decision="revise", criterion_id="fe-a3", reason="can't be checked here")
     out = await d(ContractReviewDriver).handle(req, review_view(h), ScriptedRunner().add("contract review", review))
-    assert [type(e) for e in out] == [ev.ProgressReported, ev.ContractSigned, ev.ReworkRouted]
+    assert [type(e) for e in out] == [ev.ContractReviewed, ev.ContractSigned, ev.ReworkRouted]
     assert [a.id for a in out[1].contract.acceptance] == ["fe-a1"]
     assert out[2].to_unit_id == "u-fe" and "waived" in out[2].reason
 
@@ -224,7 +228,7 @@ async def test_guide_reworks_the_unit_and_escalate_asks_a_human_about_the_unit()
     guide = CriterionReview(decision="guide", criterion_id="fe-a3", guidance="Serve output/ with python -m "
                             "http.server and a stub of the API contract, then check the form", reason="doable")
     out = await d(ContractReviewDriver).handle(req, review_view(h), ScriptedRunner().add("contract review", guide))
-    assert [type(e) for e in out] == [ev.ProgressReported, ev.ReworkRouted, ev.UnitStateChanged]
+    assert [type(e) for e in out] == [ev.ContractReviewed, ev.ReworkRouted, ev.UnitStateChanged]
     assert out[1].from_unit_id == "u-root" and "stub of the API contract" in out[1].reason
     assert out[2].state == UnitState.WORKING
 
@@ -251,13 +255,13 @@ async def test_after_max_reviews_the_unit_goes_to_a_human():
 
     h = org()
     view = make_view(FE, history=h.events)
-    (req,) = request_review(d(ReworkDriver), view, "stuck", "fe-a3")
-    assert req.text.startswith(REQUEST_PREFIX)
+    (req,) = request_review(d(ReworkDriver), view, "stuck", "repeated_failure", "fe-a3")
+    assert isinstance(req, ev.ContractReviewRequested)
     h.events.append(req.model_copy(update={"seq": len(h.events) + 1}))
-    assert request_review(d(ReworkDriver), make_view(FE, history=h.events), "stuck again") == []  # one pending
+    assert request_review(d(ReworkDriver), make_view(FE, history=h.events), "stuck again", "leaf_blocked") == []  # one pending
     for i in range(MAX_REVIEWS):
-        h.add(ev.ProgressReported, "u-fe", text=f"{DONE_PREFIX}[guide] {i}")
-    (ask,) = request_review(d(ReworkDriver), make_view(FE, history=h.events), "stuck again")
+        h.add(ev.ContractReviewed, "u-fe", parent_unit_id="u-root", request_seq=req.seq, decision="guide")
+    (ask,) = request_review(d(ReworkDriver), make_view(FE, history=h.events), "stuck again", "leaf_blocked")
     assert isinstance(ask, ev.ApprovalRequested) and "already reviewed its contract 2 times" in ask.detail
 
 
@@ -282,3 +286,26 @@ async def test_a_viable_units_judged_failure_is_audited_again_even_on_identical_
     r = ScriptedRunner().add("audit", passed("u-mid", ("m1",)))
     out = await d(AuditDriver).handle(again, v(), r)
     assert r.purposes() == ["audit"] and out[0].result.passed
+
+
+async def test_child_identity_runs_in_a_one_off_session_with_a_small_prompt():
+    from sutra.core.documents import IdentityStatement, Policy, PolicyLayerKind, Tascoi
+    from sutra.vsm.drivers.intake import S5Driver
+
+    ident = IdentityStatement(tascoi=Tascoi(transformation="TRANSFORMATION-TEXT", actors=["a"], suppliers=["s"],
+                                            customers=["c"], owners=["o"], interveners=["i"]),
+                              statement="Builds a tiny expense app.")
+    h = org()
+    signed = h.add(ev.ContractSigned, "u-be", contract=Contract(id="k-u-be", unit_id="u-be", goal="API",
+                                                                acceptance=[c("b1", "GET works")], budget=budget()))
+    r = ScriptedRunner().add("child identity", {"kind": "child_identity", "rules": []}) \
+        .add("child identity (repair)", Policy(kind=PolicyLayerKind.CHILD_IDENTITY, rules=["Stdlib only"]))
+    r.answers["child identity"] = ["not json"]  # force the repair turn
+    view = make_view(ROOT, history=h.events, children=[BE, FE], identity=ident)
+    (out,) = await d(S5Driver).handle(signed, view, r)
+    assert isinstance(out, ev.ChildIdentityWritten) and out.unit_id == "u-be"
+    first, repair = r.calls
+    assert first.turn.ephemeral and repair.turn.ephemeral
+    assert "Builds a tiny expense app." in first.turn.prompt and "TRANSFORMATION-TEXT" not in first.turn.prompt
+    assert "GET works" in first.turn.prompt and "Spend money" not in first.turn.prompt  # inherited in code
+    assert "The request:" in repair.turn.prompt and "GET works" in repair.turn.prompt  # restated: no resume

@@ -31,7 +31,6 @@ from sutra.core.settings import Settings
 from sutra.mcp.handlers import SutraToolHandlers
 from sutra.runner.fake import FakeRunner
 from sutra.vsm.drivers import default_drivers
-from sutra.vsm.drivers.review import DONE_PREFIX, REQUEST_PREFIX
 
 from .harness import ROOT_CRITERIA, audit, calls, criterion, drive, step, write_files
 from .scenarios import BACKEND, FRONTEND, ROOT, S2_AC, S2_STRUCTURE, SCENARIO_2
@@ -113,19 +112,23 @@ async def test_an_uncheckable_child_criterion_is_renegotiated_by_the_parent(bran
     assert "root-e2e" in [a.id for a in s.contracts[ROOT].acceptance]
     fe_audits = [c for c in fake.calls if c.spec.unit_id == FRONTEND and c.turn.purpose == "audit"]
     assert len(fe_audits) == 2, "one failed audit, one under the revised contract; never the same thing twice"
-    reviews = [e.text for e in calls(s, "progress_reported") if e.unit_id == FRONTEND
-               and e.text.startswith((REQUEST_PREFIX, DONE_PREFIX))]
+    reviews = [(e.type, getattr(e, "trigger", None) or getattr(e, "decision", None))
+               for e in s.history if e.type in ("contract_review_requested", "contract_reviewed")]
+    for e in s.history:
+        if e.type == "contract_reviewed":  # each decision answers the request before it
+            req = next(x for x in s.history if x.seq == e.request_seq)
+            assert req.type == "contract_review_requested" and req.unit_id == e.unit_id and e.parent_unit_id == ROOT
     escalations = [e for e in calls(s, "approval_requested") if e.kind.value == "escalation"]
     if branch == "identical":
-        assert [t.split("]")[0] for t in reviews] == [f"{REQUEST_PREFIX}[f-live", f"{DONE_PREFIX}[revise"]
+        assert reviews == [("contract_review_requested", "repeated_failure"), ("contract_reviewed", "revise")]
+        assert next(e for e in s.history if e.type == "contract_review_requested").criterion_id == "f-live"
         assert not escalations
         reused = [e for e in calls(s, "audit_completed") if e.result.unit_id == FRONTEND
                   and e.result.summary.startswith("Resubmitted unchanged")]
         assert len(reused) == 1
     else:
-        assert [t.split("]")[0].split(": ")[0] for t in reviews] == [
-            "Contract review requested", "Contract reviewed by the parent", "Contract review requested",
-            "Contract reviewed by the parent"]
+        assert reviews == [("contract_review_requested", "leaf_blocked"), ("contract_reviewed", "escalate"),
+                           ("contract_review_requested", "empty_note"), ("contract_reviewed", "revise")]
         assert len(escalations) == 1 and escalations[0].unit_id == FRONTEND
         leaf_turns = [c.turn.purpose for c in fake.calls if c.spec.unit_id == FRONTEND and c.spec.role.value == "leaf"]
         assert "human guidance" not in leaf_turns, "an empty 'continue' never reruns the leaf unchanged"

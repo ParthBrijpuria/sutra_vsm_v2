@@ -130,7 +130,7 @@ class S5Driver(BaseDriver):
         inherited = (f"{len(p.rules)} rules and {len(p.forbidden)} prohibitions of this unit; connectors: "
                      f"{', '.join(p.allowed_connectors) or 'none'}; outbound or irreversible actions "
                      + ("need the human's approval" if p.outbound_requires_approval else "allowed"))
-        proposed = await self.decide(runner, view, "child_identity", Policy, purpose="child identity",
+        proposed = await self.decide(runner, view, "child_identity", Policy, purpose="child identity", ephemeral=True,
                                      identity=view.identity.statement if view.identity else "(not formed yet)",
                                      inherited=inherited, contract=render.contract(contract))
         policy = enforce_narrowing(proposed, view.policy, scope=contract.goal)

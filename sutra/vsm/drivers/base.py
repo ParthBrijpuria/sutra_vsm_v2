@@ -70,19 +70,23 @@ class BaseDriver:
     async def decide(self, runner: UnitRunner, view: UnitView, turn: str, model: type[M], *,
                      role: Role | None = None, purpose: str | None = None,
                      check: Callable[[M], list[str]] | None = None,
-                     advise: Callable[[M], list[str]] | None = None, **values: Any) -> M:
+                     advise: Callable[[M], list[str]] | None = None, ephemeral: bool = False,
+                     **values: Any) -> M:
         """A decision turn through `--json-schema`. Validates the shape and, if given, `check`
         (domain rules); on problems, sends one repair turn in the same session listing them.
         `advise` lists soft problems: they ask for a repair while one is left, and never fail the
-        decision (the model may keep its answer after hearing them)."""
+        decision (the model may keep its answer after hearing them). `ephemeral` runs a self-contained turn in a
+        one-off session (no resume); its repair turn is ephemeral too, so the repair prompt restates the request."""
         r = role or self.role
         system = self.system_prompt(view, r)
         prompt = self.turn_prompt(r, turn, **values)
         schema = schema_of(model)
         label = purpose or turn
+        first = prompt
         problems: list[str] = []
         for attempt in range(REPAIR_ATTEMPTS + 1):
-            result = await runner.call(r, system, AgentTurn(prompt=prompt, purpose=label, json_schema=schema))
+            result = await runner.call(r, system, AgentTurn(prompt=prompt, purpose=label, json_schema=schema,
+                                                            ephemeral=ephemeral))
             if not result.ok:
                 raise DriverError(f"{r.value} {label} failed: {result.error or result.error_kind}")
             try:
@@ -96,8 +100,10 @@ class BaseDriver:
                 if not problems:
                     return value
             if attempt < REPAIR_ATTEMPTS:
-                prompt = ("Your previous answer can't be used:\n" + "\n".join(f"- {p}" for p in problems)
-                          + "\n\nAnswer the same request again, fixing these problems.")
+                fix = ("Your previous answer can't be used:\n" + "\n".join(f"- {p}" for p in problems)
+                       + "\n\nAnswer the same request again, fixing these problems.")
+                # an ephemeral session has no memory of the request: restate it
+                prompt = f"{fix}\n\nThe request:\n{first}" if ephemeral else fix
                 label = f"{purpose or turn} (repair)"
         raise DriverError(f"{r.value} {purpose or turn}: no usable decision: {'; '.join(problems)}")
 
