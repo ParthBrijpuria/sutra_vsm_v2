@@ -115,6 +115,41 @@ async def test_change_is_routed_to_existing_and_new_children():
     assert "React UI" in r.calls[0].turn.prompt
 
 
+async def test_routes_to_accepted_or_final_children_always_carry_budget():
+    """Their leftover went back to the parent, so a route without extra_budget gets a share, in code."""
+    h = org()  # every unit is Final
+    started = queued(h)
+    plan = ChangePlan(routes=[
+        RouteStep(at_unit_id="u-root", to_existing_child="u-fe", reason="Add a dark mode toggle"),
+        RouteStep(at_unit_id="u-root", to_existing_child="u-be", reason="Add a CSV route",
+                  extra_budget=budget(0, 0, 0)),  # empty counts as missing
+        RouteStep(at_unit_id="u-root", new_child=ProposedChild(title="Docs", goal="Document it", acceptance=AC,
+                                                               budget=budget(1, 60, 900)), reason="Write docs"),
+    ])
+    view = root_view(h, status=ProjectStatus.RUNNING)
+    r = ScriptedRunner().add("change impact", IMPACT).add("route change", plan)
+    out = await d(ChangeDriver).handle(started, view, r)
+    grants = {e.unit_id: e.amount for e in out if isinstance(e, ev.BudgetAllocated)}
+    assert set(grants) == {"u-fe", "u-be"}
+    cap = budget(2, 100, 1000)  # the children's contract budgets
+    for amount in grants.values():
+        assert amount.cost_usd > 0 and amount.turns > 0 and amount.seconds > 0 and amount.fits_within(cap)
+    total = grants["u-fe"] + grants["u-be"] + budget(1, 60, 900)
+    assert total.fits_within(view.budget.available)
+    assert "state: final" in r.calls[1].turn.prompt and "needs extra_budget" in r.calls[1].turn.prompt
+
+
+async def test_a_working_child_with_budget_left_gets_no_automatic_grant():
+    h = org()
+    h.state("u-fe", UnitState.WORKING)
+    h.add(ev.BudgetAllocated, "u-fe", from_unit_id="u-root", amount=budget(2, 100, 1000), reserve=budget(0, 0, 0))
+    started = queued(h)
+    plan = ChangePlan(routes=[RouteStep(at_unit_id="u-root", to_existing_child="u-fe", reason="Dark mode")])
+    r = ScriptedRunner().add("change impact", IMPACT).add("route change", plan)
+    out = await d(ChangeDriver).handle(started, root_view(h, status=ProjectStatus.RUNNING), r)
+    assert not [e for e in out if isinstance(e, ev.BudgetAllocated)]
+
+
 async def test_invalid_route_is_repaired():
     h = org()
     started = queued(h)

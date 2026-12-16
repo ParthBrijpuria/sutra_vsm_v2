@@ -23,9 +23,7 @@ from .harness import write_files
 from .live import COST_CAP_ENV, Approver, Project, live  # noqa: F401  (live is the fixture)
 from .scenarios import SCENARIOS
 
-SESSION_RACE = pytest.mark.xfail(strict=False, reason="Engine: resume decided before AgentCallFinished is applied "
-                                                      "(see test_scenarios_fake.py)")
-PARAMS = [pytest.param(s, id=s.key, marks=[SESSION_RACE] if s.key == "s3-midsplit" else []) for s in SCENARIOS]
+PARAMS = [pytest.param(s, id=s.key) for s in SCENARIOS]
 
 
 def _create(live, srv, spec: Spec) -> Project:  # noqa: F811

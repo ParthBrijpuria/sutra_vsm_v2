@@ -58,7 +58,7 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
     - `harness.py`: in-process driver (the real Engine, `default_drivers()`, `FakeRunner`, `SutraToolHandlers`) plus `drive()`, which answers intake, approves, and sends follow-ups when their moment comes.
     - `test_scenarios_fake.py`: in-process runs, each asserted by the scenario's `check`.
     - `test_scenarios_live.py`: the same scenarios through Engine's `live.py` (`sutra --fake` over REST; real CLI with `SUTRA_REAL_CLI=1`). The cost cap is 1.25× the scenario budget unless `SUTRA_E2E_COST_CAP` is set.
-    - Status: s1, s2, s4 and s7 are green both ways. s3 is xfail because of the Engine session race reported to the orchestrator (the resume flag is decided before AgentCallFinished is applied). With session checks off, its path runs through to the depth-2 work.
+    - Status: all five are green both ways. s3 went green once Engine fixed the session race (1f4d42a) and I corrected its interface path to `units/root/u-practice/_interfaces/…` (unit folders are `<parent>/<unit id>`).
   - **Task 2, prompt readiness for real models:**
     - `sutra/vsm/structured.py`:
       - `schema_of` sends the CLI self-contained schemas: `$ref`s inlined and pydantic `title` keywords dropped, about 20–30% smaller, with no reliance on `$defs` support.
@@ -69,14 +69,15 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
       - `leaf.md`: an "Ending a turn" section and a `continue` turn.
       - `s5 answer_question`: the reply text is the answer the user reads.
       - Removed the unused `s3_star audit_manifest` turn (the root manifest is checked in code plus the `root-manifest` criterion).
+    - Route-change rule, enforced in code (`followups.fund_accepted_children`): a route to an existing child that has no budget left (Accepted or Final, so its leftover went back to the parent, or nothing available) always carries `extra_budget`. If S3 leaves it out or empty, the child gets an equal share of what remains after the budgets S3 did ask for, capped at its original contract budget. The route_change prompt now shows each child's state and budget left, and says so.
     - Every decision goes through `decide()` with a schema. The only schema-free turn is `answer_question`, whose free text is the answer.
 
 ## In progress
 - Waiting for real transcripts from the orchestrator to tune the prompts.
 
 ## Blocked on
-- Nothing. Scenario 3's xfail clears when Engine fixes the session race.
+- Nothing.
 
 ## Questions for the orchestrator
 Q1–Q14 answered: Q12 handed to Engine; Q13 and Q14 deferred to FUTURE_FEATURES.md (acceptable for v1).
-15. **Engine session race (FYI for Engine, sent by message):** `EngineUnitRunner` decides `resume` from `state.sessions` before the previous call's AgentCallFinished is applied, so two back-to-back jobs for one (unit, role) can both start the session fresh ("Session ID … already in use"). The real CLI fails the same way. Scenario 3 (two S5 child identities after a mid-work split) hits it. Suggested fix: `wait_applied` after appending AgentCallFinished. Also consider keying the session lock by the role actually called.
+15. **(Fixed by Engine in 1f4d42a.) Engine session race:** `EngineUnitRunner` decides `resume` from `state.sessions` before the previous call's AgentCallFinished is applied, so two back-to-back jobs for one (unit, role) can both start the session fresh ("Session ID … already in use"). The real CLI fails the same way. Scenario 3 (two S5 child identities after a mid-work split) hits it. Suggested fix: `wait_applied` after appending AgentCallFinished. Also consider keying the session lock by the role actually called.

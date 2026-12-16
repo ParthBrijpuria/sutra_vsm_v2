@@ -124,7 +124,10 @@ class ChangeDriver(BaseDriver):
                                     route=ChangeRoute(at_unit_id=me, to_existing_child=me, reason=change))]
         kids = {c.id for c in view.children}
         children = "\n".join(
-            f"- {c.id}: {c.title}; goal: {view.child_contracts[c.id].goal if c.id in view.child_contracts else '?'}"
+            f"- {c.id}: {c.title}; goal: {view.child_contracts[c.id].goal if c.id in view.child_contracts else '?'}; "
+            f"state: {tree.units[c.id].state.value if c.id in tree.units else '?'}; budget left: "
+            f"{render.budget(unit_budget(view.history, c.id).available)}"
+            + ("; needs extra_budget for any new part" if _needs_budget(tree, view.history, c.id) else "")
             for c in view.children)
         analysis = await self.decide(runner, view, "impact", S4Analysis, role=Role.S4, purpose="change impact",
                                      check=lambda a: [f"unknown units {[u for u in a.affected_unit_ids if u not in kids]}"]
@@ -153,6 +156,8 @@ class ChangeDriver(BaseDriver):
         plan = await self.decide(runner, view, "route_change", ChangePlan, purpose="route change", check=check,
                                  change_request=change, analysis=render.doc(analysis), children=children,
                                  available=render.budget(available), unit_id=me)
+        plan = fund_accepted_children(plan, tree, view.history, available,
+                                      {k: c.budget for k, c in view.child_contracts.items()})
         out: list = [ev.AnalysisRecorded(**base(me), analysis=analysis.model_copy(
             update={"affected_unit_ids": sorted(analysis.affected_unit_ids)}))]
         out += working_events(tree, me, f"Change request {cid}", base)
@@ -167,6 +172,48 @@ class ChangeDriver(BaseDriver):
                                                   reserve=current.reserve))
             out.append(ev.ChangeRouted(**base(None), change_request_id=cid, route=route))
         return out
+
+
+def _usable(b: BudgetBundle | None) -> bool:
+    return b is not None and b.cost_usd > 1e-9 and b.turns > 0 and b.seconds > 0
+
+
+def _needs_budget(tree: Tree, history, uid: str) -> bool:
+    """An Accepted or Final unit returned its leftover to its parent; any unit with nothing left can't work."""
+    rec = tree.units.get(uid)
+    if rec is not None and rec.state in (UnitState.ACCEPTED, UnitState.FINAL):
+        return True
+    return not _usable(unit_budget(history, uid).available)
+
+
+def _smaller(a: BudgetBundle, b: BudgetBundle) -> BudgetBundle:
+    return BudgetBundle(cost_usd=min(a.cost_usd, b.cost_usd), turns=min(a.turns, b.turns),
+                        seconds=min(a.seconds, b.seconds))
+
+
+def fund_accepted_children(plan: ChangePlan, tree: Tree, history, available: BudgetBundle,
+                           contract_budgets: dict[str, BudgetBundle]) -> ChangePlan:
+    """Enforced in code, not only in the prompt: a route to an existing child that has no budget left
+    (Accepted/Final, its leftover returned) must carry extra_budget. When S3 left it out (or empty),
+    the child gets an equal share of what remains after the budgets S3 did ask for, capped at its
+    original contract budget."""
+    needy = [i for i, r in enumerate(plan.routes)
+             if r.to_existing_child and not _usable(r.extra_budget) and _needs_budget(tree, history, r.to_existing_child)]
+    if not needy:
+        return plan
+    asked = BudgetBundle.zero()
+    for i, r in enumerate(plan.routes):
+        if r.new_child is not None:
+            asked = asked + r.new_child.budget
+        if i not in needy and r.extra_budget is not None:
+            asked = asked + r.extra_budget
+    share = (available - asked).scaled(1 / len(needy))
+    routes = list(plan.routes)
+    for i in needy:
+        r = routes[i]
+        cap = contract_budgets.get(r.to_existing_child)
+        routes[i] = r.model_copy(update={"extra_budget": _smaller(share, cap) if cap is not None else share})
+    return plan.model_copy(update={"routes": routes})
 
 
 class FailureDriver(BaseDriver):

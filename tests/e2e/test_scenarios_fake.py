@@ -19,13 +19,7 @@ from .harness import Scenario, drive, write_files
 from .scenarios import SCENARIOS
 
 
-# Engine race (VSM log, Phase 2 note for Engine): `EngineUnitRunner` takes `resume` from the projection's
-# `sessions`, which is only updated when the consumer applies AgentCallFinished. A second job for the same
-# (unit, role) can take the session lock before that, start the session fresh again and get "Session ID ...
-# is already in use" (the real CLI fails the same way). Scenario 3's two back-to-back S5 child identities
-# for the mid-work split hit it. Strict, so the test reports when the fix lands.
-SESSION_RACE = pytest.mark.xfail(strict=True, reason="Engine: resume decided before AgentCallFinished is applied")
-PARAMS = [pytest.param(s, id=s.key, marks=[SESSION_RACE] if s.key == "s3-midsplit" else []) for s in SCENARIOS]
+PARAMS = [pytest.param(s, id=s.key) for s in SCENARIOS]
 
 
 @pytest.mark.parametrize("scenario", PARAMS)

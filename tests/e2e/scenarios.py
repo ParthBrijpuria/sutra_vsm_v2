@@ -268,7 +268,7 @@ MID_SPLIT = {
     "interfaces": [{"id": "i-questions", "name": "Quiz questions", "description": "The 10 questions as JSON",
                     "path": "questions.json", "provider": "quiz", "consumers": ["answer-key"]}],
 }
-S3_QUESTIONS = "units/root/practice/_interfaces/i-questions/questions.json"
+S3_QUESTIONS = "units/root/u-practice/_interfaces/i-questions/questions.json"  # unit folders: <parent>/<unit id>
 APPROVE = {"scores": [{"factor": f.value, "score": 4, "note": "fits"} for f in RubricFactor],
            "verdict": "approve", "reason": "A clean, independent split that fits the budget"}
 S3_FILES = {
