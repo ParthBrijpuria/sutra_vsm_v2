@@ -125,6 +125,10 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
   - Fixed: `C:\Program Files` split on a space; interpreters and home reads; `/server[.]py/` taken for a path; `../_interfaces/...` reads. Writes to the CLI scratchpad stay blocked, and the block message points to `scratch/` inside the unit's folder.
   - Tests: `tests/workspace/test_sandbox.py`, a table with allowed or blocked and read or write, including every real case from the run's transcripts. `tests/runner/test_claude.py` checks the write roots in `hook.json`.
 
+- **Violation detail for Engine (690cffa):** `policy_violation_blocked.detail` is now ``<tool>: <reason> — `<command or path>` ``, so `signals.dangerous()` can see an `rm -rf` or a `curl`.
+  - Secrets are redacted first (`sutra.workspace.hook.redact`): header values (`Authorization:`, `Cookie:`, `X-...-Key/Token`), `Bearer`/`Basic` credentials, `password=`/`token:`/`API_KEY=`, `--password x`, `curl -u user:pw`, `scheme://user:pw@`, and known token shapes (`sk-ant-`, `ghp_`, `github_pat_`, `xox?-`, `AKIA`, JWTs, ...).
+  - The subject is then put on one line, cut to about 200 characters with "…", and backticks become `'`. Tests are in `tests/workspace/test_sandbox.py`, including a check that Engine's `dangerous()` classifies the new detail as destructive.
+
 ## In progress
 - **`check_manifest` (VSM Q16, orchestrator request 2026-12-16):**
   - A new MCP tool for the `leaf` and `s3` roles. Input `{}`, read-only (no event, no permission prompt).

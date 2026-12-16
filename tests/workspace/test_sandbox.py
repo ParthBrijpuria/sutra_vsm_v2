@@ -237,3 +237,51 @@ def test_hook_without_write_roots_keeps_the_workspace(env, tmp_path):
     assert hook.run({"tool_name": "Write", "tool_input": {"file_path": "../u-frontend/x"}, "cwd": v["unit"]}, cfg, None) == (0, "")
     assert hook.run({"tool_name": "Write", "tool_input": {"file_path": str(Path(v["home"]) / "x")}, "cwd": v["unit"]},
                     cfg, None)[0] == 2
+
+
+# ------------------------------------------------------------ violation detail (Engine 690cffa)
+def test_violation_detail_carries_the_command_so_engine_sees_destructive_actions(env, tmp_path):
+    from sutra.orchestrator.signals import dangerous
+
+    _, v = env
+    log = tmp_path / "violations.log"
+    cfg = {"root": v["ws"], "write_roots": [v["unit"]], "relay": {"host": "127.0.0.1", "port": 1, "token": "t"}}
+    code, _ = hook.run({"tool_name": "Bash", "tool_input": {"command": "cd .. && rm -rf u-frontend"}, "cwd": v["unit"]},
+                       cfg, log)
+    detail = json.loads(log.read_text())["detail"]
+    assert code == 2
+    assert detail.startswith("Bash: u-frontend is outside your folder") and detail.endswith("— `cd .. && rm -rf u-frontend`")
+    assert dangerous("Bash", detail) == "destructive"
+
+
+@pytest.mark.parametrize("tool,inp,shown,hidden", [
+    ("Bash", {"command": 'curl -H "Authorization: Bearer abcdef1234567890" -X POST https://x.io/a -o /etc/x'},
+     ["Authorization: [redacted]", "curl", "https://x.io/a"], ["abcdef1234567890"]),
+    ("Bash", {"command": "mysql --password hunter22 -e 'drop db' > /etc/out"}, ["--password [redacted]"], ["hunter22"]),
+    ("Bash", {"command": "export API_KEY=s3cr3tvalue; echo x > /etc/y"}, ["API_KEY=[redacted]"], ["s3cr3tvalue"]),
+    ("Bash", {"command": "git clone https://bob:pa55word@github.com/x/y.git /etc/y"}, ["https://bob:[redacted]@github.com"],
+     ["pa55word"]),
+    ("PowerShell", {"command": "$env:GH = 'ghp_abcdefghijklmnopqrstuvwxyz0123'; Set-Content C:\\x.txt $env:GH"},
+     ["[redacted]"], ["ghp_abcdefghijklmnopqrstuvwxyz0123"]),
+    ("Bash", {"command": "curl -u admin:Sup3rS3cret https://h/x > /etc/z"}, ["-u admin:[redacted]"], ["Sup3rS3cret"]),
+    ("Bash", {"command": "echo password=letmein token: abc123xyz > /etc/p"}, ["password=[redacted]", "token: [redacted]"],
+     ["letmein", "abc123xyz"]),
+    ("Write", {"file_path": "C:/elsewhere/notes.txt", "content": "secret stuff"}, ["`C:/elsewhere/notes.txt`"],
+     ["secret stuff"]),
+])
+def test_violation_detail_redacts_secrets(tool, inp, shown, hidden):
+    detail = hook.violation_detail(tool, inp, "it is outside the workspace")
+    for s in shown:
+        assert s in detail, detail
+    for s in hidden:
+        assert s not in detail, detail
+
+
+def test_violation_detail_is_one_line_and_truncated():
+    cmd = "rm -rf /data/" + "x" * 500 + "\nrm -rf /other"
+    detail = hook.violation_detail("Bash", {"command": cmd}, "outside")
+    subject = detail.split(" — ", 1)[1]
+    assert "\n" not in detail and subject.startswith("`rm -rf /data/") and subject.endswith("…`")
+    assert len(subject) <= 202
+    assert hook.violation_detail("Glob", {"pattern": "*"}, "r") == "Glob: r"
+    assert "`" not in hook.violation_detail("PowerShell", {"command": "Remove-Item `\n C:\\x"}, "r").split(" — `")[1][:-1]
