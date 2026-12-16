@@ -6,7 +6,9 @@ asks the human, who chooses to continue; with nothing left the engine fails the 
 sends one of its suggested fixes as a change request with a top-up; once approved the project
 runs again from where it stopped and reaches Ready.
 
-Fake mode scripts that path; real mode gives the real CLI a budget too small for the goal.
+Fake mode scripts that path (it runs out of money). Real mode runs out of turns, which doesn't depend on the
+model's price: 15 turns, while the leaf's first call alone takes about 20. A call is never cut off by the
+budget, so that call overshoots, and the next call (the root audit) finds no turns left.
 """
 
 from __future__ import annotations
@@ -22,11 +24,12 @@ ROOT = "u-root"
 ROOT_CRITERIA = ("a1", "root-manifest", "root-usage")
 BUDGET = {"cost_usd": 1.0, "turns": 100, "seconds": 3600}
 TOP_UP = {"cost_usd": 0.5, "turns": 50, "seconds": 1800}
-REAL_BUDGET = {"cost_usd": 0.35, "turns": 40, "seconds": 1800}
-# The fix runs classification, change impact, routing, the leaf and the audit (about 6 calls, $0.02-0.10 each
-# on the configured models), and the top-up first covers whatever the last call overshot the budget by.
-REAL_TOP_UP = {"cost_usd": 1.0, "turns": 100, "seconds": 2400}
-REAL_CAP = 2.5  # the cap counts everything: the $0.35 budget, the any-time calls past it and the top-up
+# Generous money, few turns: the whole real run costs about $0.10 on haiku (s6a), its leaf's first call took 22 turns.
+REAL_BUDGET = {"cost_usd": 1.0, "turns": 15, "seconds": 1800}
+# The top-up first pays back the overshoot (the turns spent past 15), then the fix: classification, change impact,
+# the leaf (20+ turns) and the audit. 150 turns leaves room for a second leaf turn or a rework.
+REAL_TOP_UP = {"cost_usd": 0.5, "turns": 150, "seconds": 2400}
+REAL_CAP = 2.5  # the cap counts everything spent, not the budget: the budget and the top-up together are $1.50
 REAL_BRIEF = "One unit: the root writes the guide itself. Don't split the work."
 
 GOAL = "Write a short guide to brewing green tea in output/guide.md"
@@ -86,11 +89,14 @@ def test_scenario_6_budget_exhaustion_then_fix(live):
     s = p.state
     reason = p.of_type(e.ProjectStatusChanged)[-1].reason
     assert reason.startswith("Out of budget: "), reason
-    if not live.real:
+    if live.real:
+        assert reason.endswith("(no turns left)"), reason
+    else:
         assert reason == "Out of budget: Root (no cost budget left)"
     # Guaranteed in real mode too: even when one turn goes from above the threshold straight to zero, the
-    # engine raises the low-budget signal (reason "no cost budget left") and waits for the human before
-    # it fails the project (MeteredRunner: fail_out_of_budget only after the signal is decided).
+    # engine raises the low-budget signal and waits for the human before it fails the project (MeteredRunner:
+    # fail_out_of_budget only after the signal is decided). At the root, low on turns with money left, the signal
+    # offers grant / continue / stop; the Approver's "deny" isn't offered there and becomes "continue".
     signals = [x for x in s.signals.values() if x.trigger == e.AlgedonicTrigger.LOW_BUDGET]
     assert signals, "the human was asked before the project failed"
     failed_at = p.of_type(e.ProjectStatusChanged)[-1].seq

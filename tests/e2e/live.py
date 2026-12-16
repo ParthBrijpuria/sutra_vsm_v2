@@ -420,7 +420,14 @@ class Project:
         return out
 
     def wait_status(self, status: ProjectStatus, timeout: float) -> None:
-        self.wait_for(lambda p: p.status == status, f"status {status.value}", timeout)
+        """Waiting for Failed fails at once if the project reaches Ready instead (nothing would fail it then)."""
+        def reached(p: Project) -> bool:
+            if status == ProjectStatus.FAILED and p.status == ProjectStatus.READY:
+                last = [f"{ev.seq} {ev.type} {ev.unit_id or ''}".rstrip() for ev in p.events[-12:]]
+                raise AssertionError(f"waiting for status failed, but the project reached ready; last events: {last}")
+            return p.status == status
+
+        self.wait_for(reached, f"status {status.value}", timeout)
 
     def follow_up(self, text: str, budget: dict | None = None) -> str:
         body: dict[str, Any] = {"text": text}

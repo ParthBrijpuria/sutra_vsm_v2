@@ -412,6 +412,14 @@ startup check for the Claude CLI.
   - a further failure of that driver, or one that isn't retryable, cancels the project and raises `DriverFailure`
     with the error and the last 12 events;
   - stub tests: retried once and recovered; failed again; not retryable.
+- **Real s6 runs out of turns, not money** (real s6a fitted its $0.35 on haiku: $0.09, Ready):
+  - The budget is $1, 15 turns and 1800 s. No call is cut off by the budget, so the leaf's first call (about
+    20 turns) overshoots, and the next call (the root audit) is blocked with "no turns left". That doesn't
+    depend on the model or its price.
+  - Real mode asserts the reason ends with "(no turns left)". The top-up is $0.50, 150 turns and 2400 s; it
+    pays back the overshoot first.
+  - The low-turns signal at the root offers grant / continue / stop; the Approver's "deny" becomes "continue".
+  - `Project.wait_status(FAILED)` fails at once if the project reaches Ready (stub test).
 
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
