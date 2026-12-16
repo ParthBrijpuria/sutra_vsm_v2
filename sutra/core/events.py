@@ -321,11 +321,13 @@ class ReserveDrawn(EventBase):
 
 
 class BudgetToppedUp(EventBase):
-    """A change request's own budget added to the root (Q59)."""
+    """Budget added to the root: a change request's own budget (Q59), or the human granting the root more turns or
+    seconds when it runs low on them but not on cost (Q-E12; change_request_id is then None)."""
 
     type: Literal["budget_topped_up"] = "budget_topped_up"
     amount: BudgetBundle
-    change_request_id: str
+    change_request_id: str | None = None
+    reason: str = Field(default="", description="Why, when not a change request (e.g. 'root low on turns: granted')")
 
 
 # ---------------------------------------------------------------- signals and approvals

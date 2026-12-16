@@ -701,7 +701,11 @@ export type Ts40 = string;
 export type ProjectId40 = string;
 export type UnitId43 = string | null;
 export type Type40 = "budget_topped_up";
-export type ChangeRequestId = string;
+export type ChangeRequestId = string | null;
+/**
+ * Why, when not a change request (e.g. 'root low on turns: granted')
+ */
+export type Reason8 = string;
 /**
  * Assigned by the event store on append
  */
@@ -870,7 +874,7 @@ export type FollowUpId1 = string;
  * via the `definition` "FollowUpKind".
  */
 export type FollowUpKind = "question" | "change_request";
-export type Reason8 = string;
+export type Reason9 = string;
 /**
  * True if the change alters what the product is
  */
@@ -940,7 +944,7 @@ export type ChangeRequestId6 = string;
  */
 export type AtUnitId = string;
 export type ToExistingChild = string | null;
-export type Reason9 = string;
+export type Reason10 = string;
 /**
  * Assigned by the event store on append
  */
@@ -1970,7 +1974,8 @@ export interface ReserveDrawn {
   reason: Reason7;
 }
 /**
- * A change request's own budget added to the root (Q59).
+ * Budget added to the root: a change request's own budget (Q59), or the human granting the root more turns or
+ * seconds when it runs low on them but not on cost (Q-E12; change_request_id is then None).
  *
  * This interface was referenced by `SutraContracts`'s JSON-Schema
  * via the `definition` "BudgetToppedUp".
@@ -1982,7 +1987,8 @@ export interface BudgetToppedUp {
   unit_id?: UnitId43;
   type?: Type40;
   amount: BudgetBundle;
-  change_request_id: ChangeRequestId;
+  change_request_id?: ChangeRequestId;
+  reason?: Reason8;
 }
 /**
  * This interface was referenced by `SutraContracts`'s JSON-Schema
@@ -2171,7 +2177,7 @@ export interface FollowUpClassified {
  */
 export interface FollowUpClassification {
   kind: FollowUpKind;
-  reason: Reason8;
+  reason: Reason9;
   identity_change?: IdentityChange;
 }
 /**
@@ -2262,7 +2268,7 @@ export interface ChangeRoute {
   at_unit_id: AtUnitId;
   to_existing_child?: ToExistingChild;
   new_child?: ProposedChild | null;
-  reason: Reason9;
+  reason: Reason10;
 }
 /**
  * This interface was referenced by `SutraContracts`'s JSON-Schema

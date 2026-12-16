@@ -166,7 +166,7 @@
 {"seq":166,"ts":"2026-12-16T10:07:38.800000Z","project_id":"p-split","unit_id":null,"type":"change_request_queued","change_request_id":"cr1","follow_up_id":"f2","text":"Add dark mode and CSV export","position":1}
 {"seq":167,"ts":"2026-12-16T10:07:40.800000Z","project_id":"p-split","unit_id":"u-root","type":"approval_requested","approval_id":"ap-cr1","kind":"change_request","title":"Approve change request","detail":"Dark mode -> Frontend; CSV export -> new unit. Top-up: medium","tool_name":null,"tool_input":null,"options":[],"change_request_id":"cr1","signal_id":null}
 {"seq":168,"ts":"2026-12-16T10:07:48.800000Z","project_id":"p-split","unit_id":"u-root","type":"approval_resolved","approval_id":"ap-cr1","approved":true,"scope":null,"choice":"","note":""}
-{"seq":169,"ts":"2026-12-16T10:07:50.800000Z","project_id":"p-split","unit_id":"u-root","type":"budget_topped_up","amount":{"cost_usd":3.0,"turns":200,"seconds":2400},"change_request_id":"cr1"}
+{"seq":169,"ts":"2026-12-16T10:07:50.800000Z","project_id":"p-split","unit_id":"u-root","type":"budget_topped_up","amount":{"cost_usd":3.0,"turns":200,"seconds":2400},"change_request_id":"cr1","reason":""}
 {"seq":170,"ts":"2026-12-16T10:07:52.800000Z","project_id":"p-split","unit_id":null,"type":"workspace_snapshotted","commit":"3333333","label":"change request cr1 start"}
 {"seq":171,"ts":"2026-12-16T10:07:54.800000Z","project_id":"p-split","unit_id":null,"type":"change_request_started","change_request_id":"cr1"}
 {"seq":172,"ts":"2026-12-16T10:07:56.800000Z","project_id":"p-split","unit_id":null,"type":"project_status_changed","status":"running","reason":""}

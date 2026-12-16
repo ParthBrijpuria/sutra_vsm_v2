@@ -419,7 +419,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
         r.budget.allocated = add(r.budget.allocated, e.amount)
       }
       s.project.budget = add(s.project.budget, e.amount)
-      const cr = s.changeRequests[e.change_request_id]
+      const cr = e.change_request_id ? s.changeRequests[e.change_request_id] : undefined
       if (cr) cr.topUp = e.amount
       break
     }
@@ -586,7 +586,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       break
     }
     case 'change_request_edited': {
-      const cr = s.changeRequests[e.change_request_id]
+      const cr = e.change_request_id ? s.changeRequests[e.change_request_id] : undefined
       if (cr) {
         cr.text = e.text
         cr.edited = true
@@ -594,12 +594,12 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       break
     }
     case 'change_request_withdrawn': {
-      const cr = s.changeRequests[e.change_request_id]
+      const cr = e.change_request_id ? s.changeRequests[e.change_request_id] : undefined
       if (cr) cr.status = 'withdrawn'
       break
     }
     case 'change_request_started': {
-      const cr = s.changeRequests[e.change_request_id]
+      const cr = e.change_request_id ? s.changeRequests[e.change_request_id] : undefined
       if (cr) {
         cr.status = 'running'
         cr.startedSeq = e.seq
@@ -609,7 +609,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       break
     }
     case 'change_routed': {
-      const cr = s.changeRequests[e.change_request_id]
+      const cr = e.change_request_id ? s.changeRequests[e.change_request_id] : undefined
       if (cr) cr.routes.push({ seq: e.seq, route: e.route })
       touch(s, e.route.at_unit_id, e)
       if (e.route.to_existing_child) touch(s, e.route.to_existing_child, e)
@@ -617,7 +617,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       break
     }
     case 'change_request_completed': {
-      const cr = s.changeRequests[e.change_request_id]
+      const cr = e.change_request_id ? s.changeRequests[e.change_request_id] : undefined
       if (cr) {
         cr.status = 'completed'
         cr.completedSeq = e.seq

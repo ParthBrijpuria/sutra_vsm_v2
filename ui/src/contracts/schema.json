@@ -964,7 +964,7 @@
     },
     "BudgetToppedUp": {
       "additionalProperties": false,
-      "description": "A change request's own budget added to the root (Q59).",
+      "description": "Budget added to the root: a change request's own budget (Q59), or the human granting the root more turns or\nseconds when it runs low on them but not on cost (Q-E12; change_request_id is then None).",
       "properties": {
         "seq": {
           "default": 0,
@@ -1003,15 +1003,28 @@
           "$ref": "#/$defs/BudgetBundle"
         },
         "change_request_id": {
-          "title": "Change Request Id",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Change Request Id"
+        },
+        "reason": {
+          "default": "",
+          "description": "Why, when not a change request (e.g. 'root low on turns: granted')",
+          "title": "Reason",
           "type": "string"
         }
       },
       "required": [
         "ts",
         "project_id",
-        "amount",
-        "change_request_id"
+        "amount"
       ],
       "title": "BudgetToppedUp",
       "type": "object"
