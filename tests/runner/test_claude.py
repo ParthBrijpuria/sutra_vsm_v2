@@ -286,3 +286,45 @@ async def test_hook_write_roots_are_the_unit_folder_and_its_provided_interfaces(
     cfg = json.loads((files.dir / "hook.json").read_text(encoding="utf-8"))
     assert cfg["root"] == str(ws)
     assert [Path(p) for p in cfg["write_roots"]] == [unit, ws / "units/root/_interfaces/api-contract"]
+
+
+async def test_processes_a_turn_starts_do_not_outlive_it(runner, tmp_path, monkeypatch):
+    """A turn that starts a background `python -m http.server` (and an orphaned grandchild that a
+    parent-chain kill can't find) leaves no process behind once the call ends (Job Object)."""
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "spawn")
+    try:
+        res = await asyncio.wait_for(
+            runner.run_turn(make_spec(cwd=str(tmp_path)), AgentTurn(prompt="p"), resume=False), 60)
+    finally:
+        await runner.aclose()
+    assert res.ok and res.text == "server started"
+    logged = [json.loads(l) for l in runner.test_log.read_text().splitlines()]
+    pids = [x[k] for x in logged for k in ("child_pid", "orphan_pid") if k in x]
+    assert len(pids) == 2, logged
+    for _ in range(50):
+        if not any(_alive(p) for p in pids):
+            break
+        await asyncio.sleep(0.1)
+    assert not any(_alive(p) for p in pids), [p for p in pids if _alive(p)]
+
+
+def test_process_job_kills_only_its_own_tree():
+    """Closing one job leaves an unrelated process alone (no kills by name or pattern)."""
+    import subprocess
+
+    from sutra.runner.procs import ProcessJob
+
+    mine = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        job = ProcessJob()
+        assert job.assign(mine.pid) or os.name != "nt"
+        job.close()
+        job.close()  # idempotent
+        if os.name == "nt":
+            assert mine.wait(timeout=10) is not None
+        assert other.poll() is None
+    finally:
+        for p in (mine, other):
+            p.kill()
+            p.wait()

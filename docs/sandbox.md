@@ -43,6 +43,19 @@ older behaviour, still used by the module-level helpers).
   - Every other path-shaped token is checked only against the read deny list. So `/server[.]py/` in `awk` or `grep` is never treated as a path to write.
   - A write target that contains a variable the hook can't resolve is not guessed. It is let through.
 
+## Processes
+
+- **Every CLI call runs in its own process container** (`sutra.runner.procs.ProcessJob`): a Windows Job Object with `KILL_ON_JOB_CLOSE`, or the process group on POSIX.
+  - Everything the turn starts joins the job, including a background `python server.py &`, `Start-Process`, and orphans whose parent has already exited.
+  - Everything in it is killed when the call ends, is cancelled or times out, and when Sutra exits, because Windows then closes the job's handle.
+  - Deliverable runs (the Run button) are separate: `DeliverableRunner` owns and stops them.
+- **Killing processes found by name, port or pattern is blocked:**
+  - `taskkill /IM` and `/FI`, `pkill`, `killall`, `Stop-Process -Name`;
+  - anything piped into `Stop-Process` or `kill`, and `Stop-Process -Id $_.OwningProcess` / `$_.ProcessId`, `$_.Kill()`;
+  - `kill -1`, `kill 0`, `xargs kill`, `fuser -k`, `wmic process ... delete`.
+  
+  In the real s2 run, units stopped "whatever listens on port 8000" and "every python.exe running server.py started between 20:36 and 20:40". Commands like these can stop Sutra or the user's own programs. A unit may stop only a process it started, by PID (`Stop-Process -Id $p.Id`, `kill $!`, `taskkill /PID n`).
+
 ## Known limits (accepted in Q22)
 
 - Writes made by programs the command runs (`python -c "open('C:/x', 'w')"`, `npm install -g`, `git -C ...`) are not seen. OS-level isolation is out of scope for v1.

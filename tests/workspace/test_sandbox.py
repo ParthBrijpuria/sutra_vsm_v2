@@ -285,3 +285,43 @@ def test_violation_detail_is_one_line_and_truncated():
     assert len(subject) <= 202
     assert hook.violation_detail("Glob", {"pattern": "*"}, "r") == "Glob: r"
     assert "`" not in hook.violation_detail("PowerShell", {"command": "Remove-Item `\n C:\\x"}, "r").split(" — `")[1][:-1]
+
+
+# ------------------------------------------------------------ broad process kills (never by name, port or pattern)
+KILL_CASES = [
+    ("taskkill by image name", "Bash", "taskkill //IM python.exe //F", BLOCK),
+    ("taskkill by filter", "PowerShell", 'taskkill /FI "IMAGENAME eq python.exe" /F', BLOCK),
+    ("taskkill one PID", "PowerShell", "taskkill /PID 4242 /T /F", ALLOW),
+    ("pkill pattern (real)", "Bash", 'pkill -f "python server.py" 2>/dev/null; sleep 1', BLOCK),
+    ("killall", "Bash", "killall python", BLOCK),
+    ("Stop-Process by name", "PowerShell", "Stop-Process -Name python -Force", BLOCK),
+    ("Get-Process piped to Stop-Process", "PowerShell", "Get-Process python | Stop-Process -Force", BLOCK),
+    ("port owner (real)", "PowerShell",
+     "Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue | ForEach-Object "
+     "{ Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }", BLOCK),
+    ("port owner in a loop (real)", "PowerShell",
+     "$c = Get-NetTCPConnection -LocalPort 8000 -State Listen; foreach ($x in $c) { Stop-Process -Id $x.OwningProcess -Force }",
+     BLOCK),
+    ("command-line filter (real)", "PowerShell",
+     "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -match 'server\\.py$' } "
+     "| ForEach-Object { Stop-Process -Id $_.ProcessId -Force }", BLOCK),
+    ("$_.Kill()", "PowerShell", "Get-Process -Name node | ForEach-Object { $_.Kill() }", BLOCK),
+    ("kill every process", "Bash", "kill -9 -1", BLOCK),
+    ("xargs kill", "Bash", "lsof -t -i :8000 | xargs kill -9", BLOCK),
+    ("fuser -k", "Bash", "fuser -k 8000/tcp", BLOCK),
+    ("wmic delete", "PowerShell", "wmic process where name='python.exe' delete", BLOCK),
+    ("stop the server it started (real)", "PowerShell",
+     "$p = Start-Process -FilePath python -ArgumentList 'server.py' -PassThru; Start-Sleep 1; Stop-Process -Id $p.Id -Force",
+     ALLOW),
+    ("kill the background job it started", "Bash", "python server.py & PID=$!; sleep 1; kill $PID; kill -9 4242", ALLOW),
+    ("listing processes is fine", "PowerShell", "Get-Process python | Select-Object Id,Path", ALLOW),
+]
+
+
+@pytest.mark.parametrize("label,tool,cmd,blocked", KILL_CASES, ids=[c[0] for c in KILL_CASES])
+def test_broad_kills(env, label, tool, cmd, blocked):
+    sandbox, v = env
+    reason = sandbox.check_tool_call(tool, {"command": cmd}, v["unit"])
+    assert (reason is not None) is blocked, reason
+    if blocked:
+        assert "by its PID" in reason

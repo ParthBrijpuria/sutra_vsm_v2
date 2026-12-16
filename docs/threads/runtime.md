@@ -129,6 +129,15 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
   - Secrets are redacted first (`sutra.workspace.hook.redact`): header values (`Authorization:`, `Cookie:`, `X-...-Key/Token`), `Bearer`/`Basic` credentials, `password=`/`token:`/`API_KEY=`, `--password x`, `curl -u user:pw`, `scheme://user:pw@`, and known token shapes (`sk-ant-`, `ghp_`, `github_pat_`, `xox?-`, `AKIA`, JWTs, ...).
   - The subject is then put on one line, cut to about 200 characters with "…", and backticks become `'`. Tests are in `tests/workspace/test_sandbox.py`, including a check that Engine's `dangerous()` classifies the new detail as destructive.
 
+- **Process containment (orchestrator request 2026-12-16, real s2 rerun leaked two `server.py`):**
+  - Every CLI call (`run_turn`, and `discover_connectors` too) is put in a `ProcessJob`: a Job Object with `KILL_ON_JOB_CLOSE` on Windows, the process group on POSIX. The job is closed when the call ends, is cancelled or times out, and on `aclose`; if Sutra dies, Windows closes it.
+  - Test: a turn that starts a background `python -m http.server` and an orphaned grandchild (which `taskkill /T` can't find) leaves no process behind. I checked that the test fails with the job disabled. A second test checks that closing a job leaves an unrelated process alone.
+  - Deliverable runs are unchanged (`DeliverableRunner`).
+  - The sandbox now also blocks process kills by name, port or pattern (see docs/sandbox.md "Processes"), with table-driven tests built from the run's real commands.
+- **Answer: what killed the real s2 run and the `sutra --fake` demo server at about 15:35 UTC?**
+  - **Not my code or my commands.** Runtime kills only trees it started, by PID: `kill_process_tree` runs `taskkill /PID <its own child> /T /F` and the job is closed. No test or command of mine uses `/IM`, `-Name`, a port or a pattern. Today I ran pytest on my suites, one `claude -p` cost probe in my scratchpad, and read-only `Get-CimInstance` listings. I also checked that a probe I ran left nothing behind. I killed nothing.
+  - **The likely culprit is the units themselves.** The saved transcripts of the earlier s2 run (15:07–15:10 UTC) show leaf and S3* sessions running broad kills: `Get-NetTCPConnection -LocalPort 8000 ... | Stop-Process -Id $_.OwningProcess`, `pkill -f "python server.py"`, and `Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { CreationDate in a window and CommandLine -match 'server\.py$' } | Stop-Process`. The 15:35 rerun has no saved artifacts, so I can't prove it, but a unit stopping "whatever is on port N" or "python.exe processes matching X" would take down the demo server or the run's own `sutra` process if they matched. The sandbox now blocks all of these.
+
 ## In progress
 - **`check_manifest` (VSM Q16, orchestrator request 2026-12-16):**
   - A new MCP tool for the `leaf` and `s3` roles. Input `{}`, read-only (no event, no permission prompt).

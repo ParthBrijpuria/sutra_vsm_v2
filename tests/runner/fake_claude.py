@@ -32,6 +32,21 @@ elif mode == "sleep":
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps({"child_pid": child.pid}) + "\n")
     time.sleep(60)
+elif mode == "spawn":  # a turn that starts a background server and ends without stopping it
+    child = subprocess.Popen([sys.executable, "-m", "http.server", "0", "--bind", "127.0.0.1"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # an orphan: its parent exits at once, so a parent-chain kill (taskkill /T) can't find it
+    orphan_maker = ("import json, os, subprocess, sys; p = subprocess.Popen([sys.executable, '-c', "
+                    "'import time; time.sleep(120)'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, "
+                    "stderr=subprocess.DEVNULL); log = os.environ.get('FAKE_CLAUDE_LOG'); "
+                    "log and open(log, 'a').write(json.dumps({'orphan_pid': p.pid}) + chr(10))")
+    subprocess.run([sys.executable, "-c", orphan_maker], stdin=subprocess.DEVNULL)
+    if log:
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"child_pid": child.pid}) + "\n")
+    time.sleep(0.5)
+    print(json.dumps({"type": "result", "is_error": False, "result": "server started", "session_id": sid,
+                      "total_cost_usd": 0.001, "num_turns": 1}))
 elif mode == "dup":  # the session already exists (a retried first turn)
     if "--session-id" in args:
         print(f"Error: Session ID {sid} is already in use.")

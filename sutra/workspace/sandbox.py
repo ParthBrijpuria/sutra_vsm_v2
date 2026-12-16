@@ -273,6 +273,38 @@ PREFIX_WORDS = {"if", "then", "do", "else", "elif", "while", "until", "time", "n
                 "env", "try", "foreach", "for", "function", "xargs"}
 
 
+BROAD_KILL = ("stopping processes found by name, port or pattern is not allowed (it can stop Sutra or the user's "
+              "programs); stop only a process you started, by its PID. Everything you start is stopped at the end "
+              "of your turn anyway")
+
+
+def broad_kill(cmd: str, raw_args: list[str], piped: bool) -> bool:  # raw_args: the whole simple command
+    """True for a process kill aimed at processes *found* by name, port, filter or pipeline, rather than one
+    PID the unit started: `taskkill /IM`, `pkill`, `killall`, `Stop-Process -Name`, `... | Stop-Process`,
+    `Stop-Process -Id $_.OwningProcess`, `$_.Kill()`, `kill -1`/`kill 0`, `xargs kill`, `fuser -k`,
+    `wmic process ... delete`. `kill $!`, `kill 1234`, `Stop-Process -Id $p.Id`, `taskkill /PID n` stay allowed."""
+    low = [a.lower() for a in raw_args]
+    found = any("$_" in a or "owningprocess" in a or ".processid" in a for a in low)
+    if any(".kill()" in a for a in low) and (piped or "$_" in " ".join(low)):
+        return True
+    if cmd in ("pkill", "killall"):
+        return True
+    if cmd == "taskkill":
+        return any(a.lstrip("/") in ("im", "fi") for a in low if a.startswith("/"))
+    if cmd in ("stop-process", "spps"):
+        return piped or found or any(re.fullmatch(r"-(?:processname|name|nam|na|n):?", a) for a in low)
+    if cmd == "kill":  # `kill -1` / `kill 0` signal every process / the whole group
+        targets = [a for a in low if not a.startswith("-") or a == "-1"]
+        return piped or found or any(t in ("-1", "0") for t in targets)
+    if cmd == "xargs":
+        return any(a in ("kill", "taskkill", "stop-process", "pkill") for a in low)
+    if cmd == "fuser":
+        return any(a.startswith("-") and "k" in a for a in low)
+    if cmd == "wmic":
+        return "process" in low and any(a in ("delete", "terminate", "call") for a in low)
+    return False
+
+
 def _cmd_name(word: str) -> str:
     base = re.split(r"[\\/]", word)[-1].lower()
     for ext in (".exe", ".cmd", ".bat", ".com", ".ps1"):
@@ -508,13 +540,15 @@ class Sandbox:
         cwd_stack: list[str | None] = []
         dir_stack: list[str | None] = []
         seg: list[Tok] = []
+        piped = False  # the current segment reads a pipeline
         for tok in [*toks, Tok("", "sep")]:
             if tok.kind in ("sep", "open", "close"):
                 if seg:
-                    reason, cwd = self._check_segment(seg, vars_, cwd, dir_stack)
+                    reason, cwd = self._check_segment(seg, vars_, cwd, dir_stack, piped=piped)
                     if reason:
                         return reason
                     seg = []
+                piped = tok.kind == "sep" and tok.text == "|"
                 if tok.kind == "open":
                     cwd_stack.append(cwd)
                 elif tok.kind == "close" and cwd_stack:
@@ -524,7 +558,7 @@ class Sandbox:
         return None
 
     def _check_segment(self, seg: list[Tok], vars_: dict[str, str], cwd: str | None,
-                       dir_stack: list[str | None]) -> tuple[str | None, str | None]:
+                       dir_stack: list[str | None], *, piped: bool = False) -> tuple[str | None, str | None]:
         words: list[tuple[Tok, str | None]] = []
         writes: list[str | None] = []
         reads: list[str | None] = []
@@ -576,6 +610,8 @@ class Sandbox:
 
         cmd = _cmd_name(words[0][1] or words[0][0].text)
         args = [w for _, w in words[1:]]
+        if broad_kill(cmd, [t.text for t, _ in words], piped):
+            return BROAD_KILL, cwd
         if cmd in CD_COMMANDS:
             dests = [a for a in args if a is None or not (a.startswith("-") or a.lower() == "/d")]
             if cmd in ("pushd", "push-location"):

@@ -180,6 +180,8 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
 
 - **(Done: in the leaf, S3* and S3 integrate prompts.)** **From Runtime (sandbox, 2026-12-16):** the hook now allows reads anywhere except `.sutra/` and credential stores. Writes are allowed only in the unit's folder plus the `_interfaces/<id>/` folders it provides (`docs/sandbox.md`). Please add one line to the leaf and S3* prompts (and S3 integrate): "Write only inside your folder; put temporary files in scratch/ inside it. You may read anything else in the workspace, including interface files, and run any installed tool." The CLI's own scratchpad (`...\Temp\claude\...\scratchpad`) is blocked for writes, and models used it in the real run.
 
+- **From Runtime (processes, 2026-12-16):** everything a turn starts is now killed when the turn ends (Job Object), so units never need to clean up servers from earlier turns. The sandbox blocks killing processes by name, port or pattern (`Stop-Process -Name`, `Get-NetTCPConnection ... | Stop-Process`, `pkill`, `taskkill /IM`; see docs/sandbox.md). Please add to the leaf and S3* prompts: "A server you start stops when your turn ends; start it again in the turn that tests it. Stop only a process you started, by its PID (Stop-Process -Id $p.Id, kill $!). Never stop processes by name, port or pattern." Also: "Prefer a free port (e.g. 0, or check first) over taking over a busy one."
+
 ## In progress
 - Waiting for real transcripts from the orchestrator to tune the prompts.
 

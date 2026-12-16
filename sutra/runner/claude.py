@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -33,8 +34,10 @@ from sutra.mcp.handlers import SutraToolHandlers, ToolContext
 from sutra.mcp.permissions import PermissionBridge
 from sutra.mcp.relay import ToolRelay
 from sutra.runner.parse import parse_cli_output, parse_init_line
-from sutra.runner.procs import kill_process_tree, new_group_kwargs
+from sutra.runner.procs import ProcessJob, kill_process_tree, new_group_kwargs
 from sutra.workspace.sandbox import HOOK_MATCHER
+
+log = logging.getLogger(__name__)
 
 DEFAULT_TOOLS = "default"  # builtin_tools == ["default"] keeps the CLI's full built-in set
 SUTRA_SERVER = "sutra"
@@ -126,6 +129,7 @@ def _fwd(p: str | Path) -> str:
 class _Running:
     spec: AgentSessionSpec
     proc: asyncio.subprocess.Process
+    job: ProcessJob | None = None
     cancelled: bool = False
 
 
@@ -200,7 +204,11 @@ class ClaudeCodeRunner:
             self._forget_tokens(files)
             return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
                                error=f"could not start the Claude CLI: {exc}"), ""
-        entry = _Running(spec, proc)
+        # Everything this call starts (a unit's background server included) dies when the call ends.
+        job = ProcessJob()
+        if not job.assign(proc.pid):
+            log.warning("could not put the CLI process %s in a job; its children may outlive the turn", proc.pid)
+        entry = _Running(spec, proc, job)
         self._running.append(entry)
         timed_out = False
         try:
@@ -214,6 +222,7 @@ class ClaudeCodeRunner:
         finally:
             self._running.remove(entry)
             self._forget_tokens(files)
+            job.close()
         elapsed_ms = int((time.monotonic() - started) * 1000)
         if entry.cancelled:
             return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH, error="cancelled",
@@ -280,6 +289,8 @@ class ClaudeCodeRunner:
             if entry.spec.project_id == project_id and (unit_id is None or entry.spec.unit_id == unit_id):
                 entry.cancelled = True
                 await kill_process_tree(entry.proc)
+                if entry.job is not None:
+                    entry.job.close()
 
     async def discover_connectors(self) -> list[str]:
         """Read the stream-json init line (emitted before any API call), then kill the process."""
@@ -291,6 +302,8 @@ class ClaudeCodeRunner:
             *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, cwd=tempfile.gettempdir(), env=self._env(), **new_group_kwargs(),
         )
+        job = ProcessJob()
+        job.assign(proc.pid)
         try:
             assert proc.stdin is not None and proc.stdout is not None
             proc.stdin.write(b"Reply with OK.")
@@ -304,10 +317,13 @@ class ClaudeCodeRunner:
             return []
         finally:
             await kill_process_tree(proc)
+            job.close()
 
     async def aclose(self) -> None:
         for entry in list(self._running):
             await kill_process_tree(entry.proc)
+            if entry.job is not None:
+                entry.job.close()
         await self.relay.stop()
 
     # ------------------------------------------------------------ building the call
