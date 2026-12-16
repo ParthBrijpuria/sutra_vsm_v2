@@ -159,12 +159,38 @@ def parse_cli_output(stdout: str, stderr: str = "", exit_code: int | None = 0, *
     try:
         raw = extract_result_json(stdout)
     except CliOutputError as exc:
-        kind, retry = classify_error(None, f"{stderr}\n{stdout}", exit_code)
-        detail = (stderr or "").strip() or (stdout or "").strip()[:500] or str(exc)
+        text = _fallback_text(stdout)
+        kind, retry = classify_error(None, f"{stderr}\n{text}", exit_code)
+        detail = (stderr or "").strip() or text.strip()[:500] or (stdout or "").strip()[:500] or str(exc)
         return AgentResult(
             ok=False, session_id=session_id, error_kind=kind, error=detail, retry_after_seconds=retry
         )
     return parse_result_object(raw, session_id=session_id, stderr=stderr, exit_code=exit_code)
+
+
+def _fallback_text(stdout: str) -> str:
+    """What to classify when there is no result line. stream-json stdout always carries informational lines
+    (`rate_limit_event` with status "allowed", init, tool calls) whose text would match the rate-limit and
+    auth patterns, so keep only lines that are not JSON, plus the text of assistant messages marked as
+    errors (the CLI's synthetic "API Error: ..." message)."""
+    keep: list[str] = []
+    for line in (stdout or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            obj = json.loads(stripped) if stripped.startswith("{") else None
+        except json.JSONDecodeError:
+            obj = None
+        if not isinstance(obj, dict):
+            keep.append(line)
+            continue
+        if obj.get("type") == "assistant" and obj.get("error"):
+            content = (obj.get("message") or {}).get("content")
+            texts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"] \
+                if isinstance(content, list) else []
+            keep.append(f"{obj.get('error')} {' '.join(texts)}".strip())
+    return "\n".join(keep)
 
 
 def parse_init_line(line: str | dict[str, Any]) -> list[str] | None:

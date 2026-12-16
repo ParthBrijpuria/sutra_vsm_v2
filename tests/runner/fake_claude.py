@@ -66,3 +66,27 @@ elif mode == "init":
     print(json.dumps({"type": "system", "subtype": "init", "mcp_servers": [
         {"name": "claude.ai Gmail", "status": "connected"}, {"name": "claude.ai Slack", "status": "connected"}]}), flush=True)
     time.sleep(60)
+elif mode == "replay":  # print a recorded stream-json file line by line (its exit code: 1 if the result is_error)
+    code = 0
+    for line in open(os.environ["FAKE_CLAUDE_REPLAY"], encoding="utf-8"):
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        if '"type": "result"' in line or '"type":"result"' in line:
+            code = 1 if json.loads(line).get("is_error") else 0
+    sys.exit(code)
+elif mode == "live":  # one tool call, then wait for the test's go file before the result: the step must arrive first
+    print(json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "toolu_live", "name": "Bash", "input": {"command": "npm test"}}]}}), flush=True)
+    go = os.environ["FAKE_CLAUDE_GO"]
+    deadline = time.time() + 20
+    while not os.path.exists(go) and time.time() < deadline:
+        time.sleep(0.02)
+    print(json.dumps({"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "toolu_live", "content": "3 passed", "is_error": False}]}}))
+    print(json.dumps({"type": "result", "is_error": False, "result": "done", "session_id": sid,
+                      "total_cost_usd": 0.002, "num_turns": 2}), flush=True)
+elif mode == "huge_line":  # one tool result of 3 MB on a single line, then the result
+    print(json.dumps({"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": "first line\n" + "x" * 3_000_000}]}}))
+    print(json.dumps({"type": "result", "is_error": False, "result": "ok", "session_id": sid,
+                      "total_cost_usd": 0.001, "num_turns": 1}))

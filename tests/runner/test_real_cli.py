@@ -101,3 +101,36 @@ async def test_discover_connectors(env):
     runner, _, _ = env
     names = await runner.discover_connectors()
     assert isinstance(names, list) and "sutra" not in names
+
+
+async def test_steps_stream_from_a_real_call(tmp_path):
+    """stream-json on the real CLI: a Bash call and its result arrive as steps with the engine's call id, the
+    result is parsed as before, and the transcript normalises to readable items."""
+    from sutra.runner.steps import call_scope
+    from sutra.runner.transcript import read_transcript
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    seen = []
+
+    async def sink(step):
+        seen.append(step)
+
+    runner = ClaudeCodeRunner(InMemoryEventStore(), step_sink=sink)
+    s = spec(ws, builtin_tools=["Bash"], allowed_tools=["Bash"], permission_prompts=False,
+             system_prompt="Be brief.")
+    try:
+        with call_scope("c-smoke"):
+            r = await runner.run_turn(s, AgentTurn(prompt="Run the shell command: echo sutra-step. Then reply OK."),
+                                      resume=False)
+    finally:
+        await runner.aclose()
+    assert r.ok, r.error
+    assert r.cost_usd > 0 and r.turns >= 2
+    tools = [x for x in seen if x.kind == "tool"]
+    results = [x for x in seen if x.kind == "result"]
+    assert tools and tools[0].tool == "Bash" and "echo sutra-step" in tools[0].summary
+    assert results and results[0].ok and "sutra-step" in results[0].summary
+    assert all(x.call_id == "c-smoke" for x in seen)
+    items = read_transcript(runner.transcript_path(s), cwd=str(ws))
+    assert any(i["kind"] == "tool" and i.get("ok") for i in items) and all(i["text"] for i in items)

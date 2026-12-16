@@ -30,18 +30,20 @@ REST (all JSON, prefix /api):
   GET    /api/health                         -> HealthStatus
 
 WebSocket /api/stream?project={id}&after={seq}:
-  server -> client: StreamMessage frames. Sends the backlog after `after`, then live events.
+  server -> client: StreamMessage frames. Sends the backlog after `after`, then live events,
+  `run_output` chunks and `agent_step` frames (steps of running agent calls; their backlog is a route).
   The UI rebuilds all state (including the replay scrubber) by folding events in seq order.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import Field
 
 from sutra.core.documents import FollowUpKind, Policy
-from sutra.core.domain import BudgetBundle, Model, ProjectStatus
+from sutra.core.domain import BudgetBundle, Model, ProjectStatus, Role
 from sutra.core.events import ApprovalScope, Event
 
 
@@ -113,10 +115,31 @@ class RunOutput(Model):
     text: str
 
 
+class AgentStep(Model):
+    """One step of a running agent call, streamed live and kept in the project's step store, never the event
+    log (docs/vsm-view.md, decisions 10 and 22-24). `kind`: `tool` = a tool call (`summary` is the command, the
+    path with its action, the query or the URL); `result` = that call's result (`ok` from its is_error,
+    `summary` its first line); `text` = the first line of a narration block. Summaries are at most 200
+    characters, secrets masked; the full output stays in the transcript."""
+
+    project_id: str
+    unit_id: str
+    role: Role
+    call_id: str = Field(description="AgentCallStarted.call_id of the call this step belongs to")
+    index: int = Field(description="Position in the call, from 0; orders steps with equal ts")
+    ts: datetime
+    kind: Literal["tool", "text", "result"]
+    tool: str = Field(default="", description="Tool name as the CLI gives it, e.g. Bash, mcp__sutra__submit_deliverable")
+    tool_use_id: str = Field(default="", description="Pairs a `result` with its `tool` step")
+    summary: str
+    ok: bool | None = Field(default=None, description="`result` steps only: false when the tool call failed")
+
+
 class StreamMessage(Model):
-    kind: Literal["event", "backlog_done", "ping", "run_output"]
+    kind: Literal["event", "backlog_done", "ping", "run_output", "agent_step"]
     event: Event | None = None
     run_output: RunOutput | None = None
+    agent_step: AgentStep | None = Field(default=None, description="kind agent_step: live only, never an event")
 
 
 class UnitNoteRequest(Model):

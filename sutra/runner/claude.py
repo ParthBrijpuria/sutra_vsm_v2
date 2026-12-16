@@ -10,6 +10,11 @@ Per session, files are written to `<state dir>/<session id>/`: the MCP config, t
 MCP server config, the hook settings + config and the system prompt. The prompt goes in
 on stdin, and the system prompt from a file, so no long or quoted text ever passes through
 `cmd.exe` (the npm `claude.CMD` shim is bypassed when it points at a real executable).
+
+Output is `--output-format stream-json --verbose` (`--verbose` is required with stream-json in `-p`
+mode, verified), read line by line while the call runs: each tool call, tool result and narration line
+becomes an `AgentStep` for the step sink (sutra/runner/steps.py), and the final `result` line is parsed
+exactly as the single `--output-format json` object was.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ import shutil
 import sys
 import tempfile
 import time
+import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +41,7 @@ from sutra.mcp.permissions import PermissionBridge
 from sutra.mcp.relay import ToolRelay
 from sutra.runner.parse import parse_cli_output, parse_init_line
 from sutra.runner.procs import ProcessJob, kill_process_tree, new_group_kwargs
+from sutra.runner.steps import StepBuilder, StepRecorder, StepSink, current_call_id
 from sutra.workspace.sandbox import HOOK_MATCHER
 
 log = logging.getLogger(__name__)
@@ -46,6 +53,7 @@ MCP_TOOL_TIMEOUT_MS = str(7 * 24 * 3600 * 1000)
 # Wall-clock cap per CLI call; on expiry the whole process tree is killed. A permission prompt
 # waiting on the user counts, so this is generous; the engine's budget deadline is the real limit.
 DEFAULT_CALL_TIMEOUT_S = 4 * 3600
+_READ_CHUNK = 1 << 16
 # Recovery markers, verified on the real CLI (2.1.346, docs/cli-facts.md).
 _SESSION_IN_USE = "is already in use"
 _SESSION_MISSING = "No conversation found with session ID"
@@ -156,6 +164,7 @@ class ClaudeCodeRunner:
         bridge: PermissionBridge | None = None,
         extra_env: dict[str, str] | None = None,
         call_timeout_seconds: float = DEFAULT_CALL_TIMEOUT_S,
+        step_sink: StepSink | None = None,
     ) -> None:
         self.store = store
         self._claude_command = claude_command
@@ -167,6 +176,9 @@ class ClaudeCodeRunner:
         self.extra_env = dict(extra_env or {})
         self.call_timeout_seconds = call_timeout_seconds
         self._running: list[_Running] = []
+        # Live steps of every call (decision 22): by default kept in the project's own database and handed to
+        # listeners (`steps.add_listener`, the /api/stream `agent_step` frames).
+        self.steps: StepSink = step_sink if step_sink is not None else StepRecorder.for_event_store(store)
 
     # ------------------------------------------------------------ AgentRunner
     async def run_turn(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool) -> AgentResult:
@@ -174,18 +186,22 @@ class ClaudeCodeRunner:
         attempt created it) resumes it, and a resume of a session the CLI no longer has starts
         it again (the event log is the source of truth, Q15)."""
         await self.relay.start()
-        result, raw = await self._run_once(spec, turn, resume=resume)
+        # One builder for the whole call, so a recovery retry keeps counting the steps' index.
+        builder = StepBuilder(project_id=spec.project_id, unit_id=spec.unit_id, role=spec.role,
+                              call_id=current_call_id() or f"x-{uuid.uuid4().hex[:10]}", cwd=spec.cwd)
+        result, raw = await self._run_once(spec, turn, resume=resume, builder=builder)
         recovered = None
         if not result.ok and not resume and _SESSION_IN_USE in raw:
             recovered = "session already existed: resumed it"
-            result, raw = await self._run_once(spec, turn, resume=True)
+            result, raw = await self._run_once(spec, turn, resume=True, builder=builder)
         elif not result.ok and resume and _SESSION_MISSING in raw:
             recovered = "session not found by the CLI: started it again"
-            result, raw = await self._run_once(spec, turn, resume=False)
+            result, raw = await self._run_once(spec, turn, resume=False, builder=builder)
         self._record_session(spec, result, recovered)
         return result
 
-    async def _run_once(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool) -> tuple[AgentResult, str]:
+    async def _run_once(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool,
+                        builder: StepBuilder | None = None) -> tuple[AgentResult, str]:
         """One CLI process. Returns the parsed result and the raw output (for recovery checks)."""
         files = self._write_session_files(spec, write_roots=await self._write_roots(spec))
         argv = self.command() + self.build_args(spec, turn, resume=resume, files=files)
@@ -211,14 +227,20 @@ class ClaudeCodeRunner:
         entry = _Running(spec, proc, job)
         self._running.append(entry)
         timed_out = False
+        stdout, stderr = bytearray(), bytearray()
         try:
             try:
                 async with asyncio.timeout(self.call_timeout_seconds):
-                    stdout, stderr = await proc.communicate(turn.prompt.encode("utf-8"))
+                    await asyncio.gather(
+                        _feed_stdin(proc, turn.prompt.encode("utf-8")),
+                        self._read_stdout(proc, stdout, builder),
+                        _read_all(proc.stderr, stderr),
+                    )
+                    await proc.wait()
             except TimeoutError:
                 timed_out = True
                 await kill_process_tree(proc)
-                stdout, stderr = b"", b""
+                stdout, stderr = bytearray(), bytearray()
         finally:
             self._running.remove(entry)
             self._forget_tokens(files)
@@ -239,6 +261,37 @@ class ClaudeCodeRunner:
         if not result.ok:
             self._capture_failure(files.dir, out, err, proc.returncode, result)
         return result, f"{out}\n{err}"
+
+    async def _read_stdout(self, proc: asyncio.subprocess.Process, out: bytearray, builder: StepBuilder | None) -> None:
+        """Keep the whole stdout (the result line is parsed from it at the end) and turn each complete line
+        into steps as it arrives. Read in chunks, not `readline`, so a huge line (a big tool result) can't
+        overrun the stream's line limit."""
+        assert proc.stdout is not None
+        pending = bytearray()
+        while chunk := await proc.stdout.read(_READ_CHUNK):
+            out.extend(chunk)
+            if builder is None:
+                continue
+            pending.extend(chunk)
+            if b"\n" in chunk:
+                *lines, rest = bytes(pending).split(b"\n")
+                pending = bytearray(rest)
+                for line in lines:
+                    await self._emit(builder, line)
+        if builder is not None and pending.strip():
+            await self._emit(builder, bytes(pending))
+
+    async def _emit(self, builder: StepBuilder, line: bytes) -> None:
+        try:
+            steps = builder.feed_line(line)
+        except Exception:  # noqa: BLE001 - an unexpected line shape must never stop the call
+            log.debug("could not build steps from a stream-json line", exc_info=True)
+            return
+        for step in steps:
+            try:
+                await self.steps(step)
+            except Exception:  # noqa: BLE001
+                log.warning("step sink failed", exc_info=True)
 
     # ------------------------------------------------------------ transcripts and failure capture
     def transcript_path(self, spec: AgentSessionSpec) -> Path | None:
@@ -325,6 +378,9 @@ class ClaudeCodeRunner:
             if entry.job is not None:
                 entry.job.close()
         await self.relay.stop()
+        closer = getattr(self.steps, "aclose", None)
+        if closer is not None:
+            await closer()
 
     # ------------------------------------------------------------ building the call
     def command(self) -> list[str]:
@@ -333,7 +389,7 @@ class ClaudeCodeRunner:
         return list(self._claude_command)
 
     def build_args(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool, files: SessionFiles) -> list[str]:
-        args = ["-p", "--output-format", "json", "--model", spec.model]
+        args = ["-p", "--output-format", "stream-json", "--verbose", "--model", spec.model]
         args += ["--resume", spec.session_id] if resume else ["--session-id", spec.session_id]
         args += ["--strict-mcp-config", "--mcp-config", _fwd(files.mcp_config)]
         args += ["--setting-sources", "project", "--disable-slash-commands"]
@@ -437,6 +493,29 @@ class ClaudeCodeRunner:
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(_package_root()), env.get("PYTHONPATH", "")]))
         env.update(self.extra_env)
         return env
+
+
+async def _feed_stdin(proc: asyncio.subprocess.Process, data: bytes) -> None:
+    """Send the prompt and close stdin (the CLI reads the prompt to EOF). A process that died early is not
+    an error here: its exit shows in the result."""
+    assert proc.stdin is not None
+    try:
+        proc.stdin.write(data)
+        await proc.stdin.drain()
+    except (BrokenPipeError, ConnectionResetError, OSError):
+        pass
+    finally:
+        try:
+            proc.stdin.close()
+        except (BrokenPipeError, ConnectionResetError, OSError, RuntimeError):
+            pass
+
+
+async def _read_all(stream: asyncio.StreamReader | None, into: bytearray) -> None:
+    if stream is None:
+        return
+    while chunk := await stream.read(_READ_CHUNK):
+        into.extend(chunk)
 
 
 def _package_root() -> Path:

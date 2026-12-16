@@ -29,6 +29,12 @@ Fields Sutra uses:
 | `stop_reason` | model stop reason |
 
 - Exit code is `1` on error, and stderr carries a tagged line, for example `[claude-code:unrecognized_model] {...}`.
+- **Agent calls use `--output-format stream-json --verbose` (since the VSM view, docs/vsm-view.md).** `--verbose` is required: `-p --output-format stream-json` alone fails with "When using --print, --output-format=stream-json requires --verbose" (verified, 2.1.349). Facts about the stream (verified with Haiku, recordings in `tests/runner/fixtures/stream/`):
+  - The last line is `{"type":"result",...}` with exactly the fields of the `--output-format json` object (cost, turns, session, `is_error`, `api_error_status`, `errors[]` for `error_max_budget_usd`), so it is parsed as before. Exit code 1 when `is_error`.
+  - Tool calls are `assistant` lines with `tool_use` blocks (`id`, `name`, `input`); results are `user` lines with `tool_result` blocks (`tool_use_id`, `content` as a string or a list of text blocks, `is_error: true` on failure). Parallel calls' results can arrive out of order: pair them by id.
+  - Every run has a `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed",...}}` line, plus `system/thinking_tokens` lines. These are informational: never classify a failure from them. When there is no result line, only non-JSON output and assistant lines carrying `"error"` are classified.
+  - An API error (bad model, 404) arrives as a synthetic `assistant` line (`model: "<synthetic>"`, `"error": "model_not_found"`) before the result.
+  - A single line can be megabytes long (a big tool result): read stdout in chunks, not with `readline` (64 KiB limit).
 - `--output-format stream-json --verbose` emits NDJSON. **The first line is a `{"type":"system","subtype":"init"}` message, emitted before any API call**, listing `mcp_servers[] {name,status}`, `tools[]`, `model`, `cwd`, `permissionMode`, `session_id`, `skills`, `plugins`. Reading that line and then killing the process is a **free way to discover the user's available connectors**.
 
 ## Sessions

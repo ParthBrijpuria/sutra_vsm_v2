@@ -163,6 +163,25 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
   app" (`/files/open`, and the deliverable Open fallback). Nothing else in the file changed. Tests are in
   `tests/api/test_open_files.py`.
 
+- **VSM view, build step 1: live steps (docs/vsm-view.md, decisions 10, 22-24):**
+  - **Streaming runner:** `ClaudeCodeRunner` runs `--output-format stream-json --verbose` and reads stdout in 64 KiB chunks while the prompt is written to stdin. The final `result` line is parsed as before, so `AgentResult` is unchanged: tested on every recorded stream against the `--output-format json` parse of its result line. Recovery, timeouts, cancel and the saved raw output on failure are unchanged.
+  - **No-result fallback:** it now ignores the informational stream lines (`rate_limit_event` would have made any crash look like a rate limit).
+  - **Steps** (`sutra/runner/steps.py`, model `AgentStep` in core `api.py`): `{project_id, unit_id, role, call_id, index, ts, kind: tool|result|text, tool, tool_use_id, summary, ok}`.
+    - `tool` is a tool call, `result` its result (`ok` = not `is_error`), `text` the first line of a narration block.
+    - `summary` is at most 200 chars, one line, with secrets masked by the hook's `redact`.
+    - The call id comes from `call_scope(call_id)`, which Engine sets around `run_turn` in `metered.py`. Without it, the runner names the call `x-…`.
+  - **Step store:** a `steps` table in the project's own DB file (`<workspace>/.sutra/sutra.db`), on its own connection. Primary key `(project_id, call_id, idx)`; indexes `(call_id, ts)` and `(project_id, ts)`.
+    - `StepRecorder.for_event_store(hub)` is the runner's default sink (`runner.steps`): it stores each step and calls listeners.
+    - Queries: `for_call(project_id, call_id)` and `between(project_id, since, until, unit_id=, limit=)`.
+  - **Live frame:** `StreamMessage(kind="agent_step", agent_step=AgentStep)`. Engine wires it with `add_listener`/`remove_listener`, plus the backlog routes.
+  - **Transcripts:** `sutra/runner/transcript.py` `normalize_transcript`/`read_transcript` gives `{role, kind: text|tool, text, ts, tool?, ok?, detail?}`.
+    - Bookkeeping lines, meta lines and sidechains (unless asked) are dropped.
+    - Each tool call is folded with its result. `detail` is the first 4,000 chars of output, masked.
+    - `since`/`until` cut out one call's window.
+    - `claude_projects_dir()` honours `CLAUDE_CONFIG_DIR`. Engine switched `app.py` to it.
+  - **Core change:** `sutra/core/api.py` gains `AgentStep`, the `agent_step` kind and the `StreamMessage.agent_step` field (permitted by the orchestrator for this kind).
+  - **Tests:** `tests/runner/test_steps.py`, `test_transcript.py`; fixtures are real Haiku streams (tools, budget exceeded, bad model) plus a 429 built from the real 404 shape. The real-CLI smoke test `test_steps_stream_from_a_real_call` passed once here (with the resume test).
+
 ## In progress
 - **`check_manifest` (VSM Q16, orchestrator request 2026-12-16):**
   - A new MCP tool for the `leaf` and `s3` roles. Input `{}`, read-only (no event, no permission prompt).
