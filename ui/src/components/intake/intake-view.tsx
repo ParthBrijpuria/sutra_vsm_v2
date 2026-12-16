@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
-import { Check, Pencil, X } from 'lucide-react'
+import { Check } from 'lucide-react'
 import type { SplitProposal } from '@/contracts/types'
 import type { SutraEvent } from '@/model/events'
 import { foldEvents } from '@/model/fold'
@@ -8,13 +8,11 @@ import { stallOf } from '@/model/stall'
 import type { SutraState } from '@/model/state'
 import { ROLE_LABEL } from '@/model/labels'
 import { designReady, getStore, useProjectEntry } from '@/store/store'
-import { bundle } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
-import { CallFailure, Chip, Mono } from '@/components/common/bits'
-import { ConfirmDialog } from '@/components/common/confirm-dialog'
-import { VsmView } from '@/components/vsm/lazy'
+import { CallFailure } from '@/components/common/bits'
+import { Disclosure } from '@/components/ui/disclosure'
+import { DecisionFooter, DesignSummary, useApprovalDraft } from './approval'
+import { identitySummary } from './shapes'
 import { AnsweredList, QuestionCards } from './question-cards'
 
 export function showIntake(s: SutraState) {
@@ -33,10 +31,12 @@ export function IntakeView({ state, projectId }: { state: SutraState; projectId:
   const ready = designReady(state)
   const unanswered = intake.questions.length > 0 && !intake.answers
   const redesigning = intake.decision && !intake.decision.approved && !!intake.decision.editNotes && !ready
+  const draft = useApprovalDraft(state)
 
   return (
-    <div className="scrollbar-thin h-full overflow-y-auto" data-testid="intake">
-      <div className="mx-auto max-w-[680px] space-y-6 px-6 pt-10 pb-32">
+    <div className="flex h-full flex-col" data-testid="intake">
+    <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-[760px] space-y-6 px-6 pt-10 pb-10">
         <motion.div {...appear} className="space-y-1.5 text-center">
           <div className="text-[11.5px] font-medium text-muted-foreground">Intake</div>
           <h2 className="text-[22px] font-semibold tracking-[-0.02em]">Designing the organisation</h2>
@@ -75,11 +75,11 @@ export function IntakeView({ state, projectId }: { state: SutraState; projectId:
           </p>
         )}
 
-        {intake.identity && <IdentityCard state={state} />}
-        {ready && intake.analysis && <AnalysisCard state={state} />}
-        {ready && <PreviewCard state={state} />}
-        {ready && <DecisionBar projectId={projectId} disabled={replaying} />}
+        {intake.identity && !ready && <IdentityBrief state={state} />}
+        {ready && <DesignSummary state={state} draft={draft} disabled={replaying} />}
       </div>
+    </div>
+    {ready && <DecisionFooter projectId={projectId} draft={draft} disabled={replaying} />}
     </div>
   )
 }
@@ -169,82 +169,16 @@ function Bubble({ from, children }: { from: 'you' | 'sutra'; children: React.Rea
   )
 }
 
-const TASCOI_ROWS = [
-  ['T', 'Transformation', 'transformation'],
-  ['A', 'Actors', 'actors'],
-  ['S', 'Suppliers', 'suppliers'],
-  ['C', 'Customers', 'customers'],
-  ['O', 'Owners', 'owners'],
-  ['I', 'Interveners', 'interveners'],
-] as const
-
-function IdentityCard({ state }: { state: SutraState }) {
+/** While S3 is still designing: the identity in one sentence, the rest on demand. */
+function IdentityBrief({ state }: { state: SutraState }) {
   const id = state.intake.identity!
-  const contract = state.intake.contract
   return (
-    <motion.section {...appear} className="overflow-hidden rounded-2xl border bg-card shadow-xs" data-testid="identity-card">
-      <div className="space-y-2 p-5">
-        <div className="text-[11px] font-medium text-muted-foreground">Identity statement</div>
-        <p className="text-[15px] leading-relaxed font-medium tracking-[-0.01em]">{id.statement}</p>
-      </div>
-      <dl className="grid grid-cols-2 border-t sm:grid-cols-3">
-        {TASCOI_ROWS.map(([letter, label, key]) => {
-          const v = id.tascoi[key]
-          return (
-            <div key={key} className="space-y-1 border-r border-b p-3.5 last:border-r-0 [&:nth-child(3n)]:sm:border-r-0">
-              <dt className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <span className="flex size-4 items-center justify-center rounded bg-subtle font-mono text-[10px] font-semibold text-foreground">{letter}</span>
-                {label}
-              </dt>
-              <dd className="text-[12.5px] leading-snug">{Array.isArray(v) ? v.join(', ') : v}</dd>
-            </div>
-          )
-        })}
-      </dl>
-      {contract && (
-        <div className="space-y-2 p-5">
-          <div className="flex items-center justify-between">
-            <div className="text-[11px] font-medium text-muted-foreground">Root contract</div>
-            <span className="tabular text-[11px] text-muted-foreground">{bundle(contract.budget)}</span>
-          </div>
-          <p className="text-[13.5px]">{contract.goal}</p>
-          <ul className="space-y-1">
-            {contract.acceptance.map((a) => (
-              <li key={a.id} className="flex gap-2 text-[12.5px]">
-                <Check className="mt-0.5 size-3.5 shrink-0 text-faint" />
-                <span>
-                  {a.description} {a.check && <Mono className="ml-1">{a.check}</Mono>}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </motion.section>
-  )
-}
-
-function AnalysisCard({ state }: { state: SutraState }) {
-  const a = state.intake.analysis!
-  return (
-    <motion.section {...appear} className="space-y-3 rounded-2xl border bg-card p-5 shadow-xs">
-      <div className="flex items-center justify-between">
-        <div className="text-[11px] font-medium text-muted-foreground">S4 · activities and complexity</div>
-        <div className="flex gap-1">
-          {a.drivers.map((d) => (
-            <Chip key={d}>{d}</Chip>
-          ))}
-        </div>
-      </div>
-      <ul className="grid gap-2 sm:grid-cols-2">
-        {a.activities.map((x) => (
-          <li key={x.name} className="rounded-lg bg-subtle/60 px-3 py-2">
-            <div className="text-[12.5px] font-medium">{x.name}</div>
-            <div className="text-[11.5px] text-muted-foreground">{x.description}</div>
-          </li>
-        ))}
-      </ul>
-      {a.notes && <p className="text-[12px] text-muted-foreground">{a.notes}</p>}
+    <motion.section {...appear} className="space-y-1.5 rounded-2xl border bg-card p-5 shadow-xs" data-testid="identity-card">
+      <div className="text-[11px] font-medium text-muted-foreground">What we'll build</div>
+      <p className="text-[15px] leading-relaxed font-medium tracking-[-0.01em]">{identitySummary(id)}</p>
+      <Disclosure summary={<span className="text-muted-foreground">The full identity</span>}>
+        <p>{id.statement}</p>
+      </Disclosure>
     </motion.section>
   )
 }
@@ -277,79 +211,4 @@ export function previewState(projectId: string, structure: SplitProposal | null,
     if (provider && consumers.length) events.push(ev({ type: 'interface_registered', unit_id: 'root', interface: { ...spec, provider, consumers } }))
   }
   return foldEvents(events, projectId)
-}
-
-function PreviewCard({ state }: { state: SutraState }) {
-  const structure = state.intake.structure
-  const preview = useMemo(() => previewState(state.project.id, structure), [state.project.id, structure])
-  return (
-    <motion.section {...appear} className="overflow-hidden rounded-2xl border bg-card shadow-xs" data-testid="design-preview">
-      <div className="flex items-baseline justify-between gap-3 px-5 pt-4">
-        <div className="text-[11px] font-medium text-muted-foreground">First structure</div>
-        <div className="text-[11.5px] text-muted-foreground">
-          {structure ? `${structure.children.length} units · ${structure.driver}` : 'The root unit does the work itself'}
-        </div>
-      </div>
-      {structure?.reason && <p className="px-5 pt-1 text-[12.5px]">{structure.reason}</p>}
-      <div className="mt-3 h-[380px] border-t">
-        <VsmView state={preview} events={[]} at="root" preview />
-      </div>
-    </motion.section>
-  )
-}
-
-function DecisionBar({ projectId, disabled }: { projectId: string; disabled?: boolean }) {
-  const [mode, setMode] = useState<'idle' | 'edit'>('idle')
-  const [notes, setNotes] = useState('')
-  const [confirm, setConfirm] = useState(false)
-  const src = getStore().source
-  return (
-    <motion.div {...appear} className="sticky bottom-[108px] z-10 space-y-3 rounded-2xl border bg-panel/95 p-3 shadow-[0_12px_40px_-16px_rgb(0_0_0/0.35)] backdrop-blur" data-testid="design-decision">
-      {mode === 'edit' && (
-        <Textarea
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          autoFocus
-          placeholder="What should change? For example: keep it to one unit, or split research from writing."
-          className="min-h-20 text-[13px]"
-        />
-      )}
-      <div className="flex items-center gap-2">
-        <span className="pl-1 text-[12.5px] text-muted-foreground">{mode === 'edit' ? 'S5 and S3 will redesign with your notes.' : 'Approve to start the organisation.'}</span>
-        <div className="ml-auto flex gap-1.5">
-          {mode === 'edit' ? (
-            <>
-              <Button variant="ghost" size="sm" onClick={() => setMode('idle')}>
-                Back
-              </Button>
-              <Button size="sm" disabled={!notes.trim() || disabled} onClick={() => void src.decideDesign(projectId, false, notes.trim())}>
-                Redesign
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button variant="ghost" size="sm" className="text-failed" disabled={disabled} onClick={() => setConfirm(true)}>
-                <X /> Cancel
-              </Button>
-              <Button variant="outline" size="sm" disabled={disabled} onClick={() => setMode('edit')}>
-                <Pencil /> Edit
-              </Button>
-              <Button size="sm" disabled={disabled} onClick={() => void src.decideDesign(projectId, true)}>
-                <Check /> Approve
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
-      <ConfirmDialog
-        open={confirm}
-        onOpenChange={setConfirm}
-        title="Cancel this project?"
-        description="Nothing has run yet. The project is cancelled before any work starts."
-        confirmLabel="Cancel project"
-        destructive
-        onConfirm={() => void src.decideDesign(projectId, false, '')}
-      />
-    </motion.div>
-  )
 }
