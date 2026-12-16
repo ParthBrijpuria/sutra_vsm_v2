@@ -23,15 +23,14 @@
                      "drivers": ["technology"], "notes": "Small enough for one leaf unit", "affected_unit_ids": []}}
   },
   {
-    "note": "c4: root S3 proposes the first structure: no split, the root does the work under this contract",
+    "note": "c4: root S3's first structure (sutra.vsm.decisions.FirstStructure): no split, the root does the work",
     "match": {"role": "s3", "unit_id": "u-root", "purpose": "first structure"},
     "result": {"ok": true, "turns": 3, "cost_usd": 0.02, "duration_ms": 7000,
       "structured": {
-        "contract": {"id": "k-root", "unit_id": "u-root", "goal": "Write the report",
-                     "acceptance": [{"id": "a1", "description": "report.md exists in output/", "check": "test -f output/report.md"},
-                                    {"id": "a2", "description": "Cites at least 3 sources", "check": ""}],
-                     "budget": {"cost_usd": 2.0, "turns": 150, "seconds": 1800}, "provides": [], "consumes": [], "notes": ""},
-        "structure": null}}
+        "root_goal": "Write the report",
+        "root_acceptance": [{"id": "a1", "description": "report.md exists in output/", "check": "test -f output/report.md"},
+                            {"id": "a2", "description": "Cites at least 3 sources", "check": ""}],
+        "split": false, "structure": null}}
   },
   {
     "note": "c5: the root does the work itself (first turn)",

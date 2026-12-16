@@ -3,6 +3,27 @@
 Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scripts/`, `tests/runner|mcp|workspace/`.
 
 ## Done
+- **Phase 2, Runtime part (2026-12-16).**
+  - **Retries:** Engine's `MeteredRunner` already retries per `Settings.call_retries` (2 s / 8 s backoff; auth and budget errors not retried; rate limits pause the queue). So **the runner does not retry**, which would double up the attempts. Instead, `run_turn` is made safe to retry:
+    - A first turn whose session already exists (`is already in use`, because an earlier attempt created it) resumes it.
+    - A resume the CLI can't find (`No conversation found`) starts the session again.
+    - Both are recorded under `recoveries` in `session.json`. Error texts verified on the real CLI.
+  - **Timeouts:** `ClaudeCodeRunner(call_timeout_seconds=4 h by default)`. On expiry the whole process tree is killed (tested on a grandchild) and the turn returns `crash` "timed out…". Cancel already killed the tree.
+  - **Large outputs:** a 5–6 MB result parses, both in the parser and through the subprocess.
+  - **Error classes:**
+    - The real not-logged-in shape (`api_error: "no_credential"`) is `auth`.
+    - 529 or "overloaded" is `rate_limit` with a 30 s pause; 429 or rate/usage-limit text is `rate_limit` with 60 s or the parsed reset time.
+    - **Every failed call's raw output is saved** to `.sutra/sessions/<sid>/errors/NNNN.json`, so the first real rate-limit error will be captured for `docs/cli-facts.md`.
+  - **Resume cwd (finding, added to cli-facts):** in 2.1.346 a resume from another cwd works, and the transcript stays under the creating cwd. The runner still uses `spec.cwd`; transcript lookup falls back to a search by id.
+  - **Transcripts:** each session keeps `.sutra/sessions/<sid>/session.json` up to date. It holds the session id, project, unit, role, model and cwd, plus **`transcript_path`**, `transcript_exists`, `turns_run`, `last_ok` and `recoveries`. `ClaudeCodeRunner.transcript_path(spec)` and `sutra.runner.claude.find_transcript(session_id, cwd)` return the JSONL path; Engine's transcript route can use them. Verified on the real CLI.
+  - **Cost:** the strict MCP config, `--setting-sources project` and `--disable-slash-commands` were already on every call. New: when a role has no built-in tools (S2), the runner uses `--system-prompt-file` and so replaces Claude Code's default coding prompt instead of appending to it.
+  - **`FakeRunner` permission prompts:** a scripted `{"tool": "permission_prompt", "input": {tool_name, input, tool_use_id}}` goes through the real `PermissionBridge`, as the CLI's prompt does. It waits for the user, can be cancelled, and a deny lands in `permission_denials`. The bridge is built automatically from `tool_handlers.store`.
+  - **Scenario 5** (`tests/e2e/test_scenario_5_permission.py`, self-contained, built on the gate-test pattern):
+    - Fake run (passes): the real Engine, VSM drivers, bridge and `GitWorkspaceManager`. The leaf's first turn POSTs the report, which asks once; the user answers "run". The root audit fails, the leaf's `rework` turn POSTs again, and it is **not asked**.
+    - Real run (`SUTRA_REAL_CLI=1`, **not run by me**): a local HTTP inbox and a goal that POSTs twice with `curl -X POST` / `Invoke-RestMethod -Method Post`. All roles use Haiku unless `SUTRA_E2E_MODEL` says otherwise, with a $1.5 budget.
+    - The same `check()` judges both: Ready, exactly one permission request, resolved with scope run, and every call ok.
+  - `small.json`'s S3 step now returns VSM's `FirstStructure` (`root_goal`, `root_acceptance`, `split: false`).
+  - Real-CLI smoke tests: 6/6 pass, now including a check that the transcript is recorded.
 - **Orchestrator items (2026-12-16):**
   - `test_real_mcp_server_process` is hardened.
     - It waits until the relay (on an OS-chosen free port) accepts connections, then starts the server with an explicit cwd and `PYTHONPATH`.
@@ -104,6 +125,7 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
 - Nothing.
 
 ## Questions for the orchestrator
-- Answered in 0e7898c: `purpose` was added; a non-blocking `request_approval` is OK; `builtin_tools` semantics confirmed; cli-facts updated; the S3 step has been added to `small.json`.
-- **For Engine (Q-E2):** no internal HTTP endpoints are needed. `ClaudeCodeRunner(store)` runs the `ToolRelay` inside the engine process, and the CLI-spawned MCP server and hook forward to it over localhost with per-session tokens. So events are written by the engine's own store and live subscriptions see them. The permission bridge waits on `store.subscribe` / `store.read(after_seq=…)` for `approval_resolved`.
-- **For Engine (Run button):** build one `DeliverableRunner(store, on_output=…)` per project, or one shared across projects. Your `on_output` gets `sutra.core.api.RunOutput` and should wrap it in `StreamMessage(kind="run_output", run_output=…)`. The routes map like this: `POST …/run` calls `start(…, user_initiated=True, project_id, index)` and returns `handle.run_id`; `POST …/runs/{id}/stop` calls `stop(id)`; `GET …/log` calls `read_log`. Only the Run route may pass `user_initiated=True`. Hosting uses `DeliverableHosting.host()`, and Show in folder uses `show_in_folder()`.
+- **For Engine (security):** `sessions.py` pre-approves Bash/PowerShell for S3* (`CHECK_RUNNERS`). So an S3* `git push` or `curl -X POST` **never reaches the permission bridge**. The bridge already allows ordinary commands without asking and asks only for outbound or irreversible ones, so the pre-approval adds no speed and only bypasses Q23. Suggest dropping Bash/PowerShell from S3*'s `allowed_tools`.
+- **For Engine:** `Engine.request_permission` duplicates Runtime's `PermissionBridge`, which writes `approval_requested` and waits for `approval_resolved` itself. Both use the same events, so nothing conflicts, but only one should stay. I suggest the bridge, since that is what the CLI calls.
+- **For Engine (e2e):** your harness's `drive()` approves with `approved=True` and no scope, so Engine defaults that to `once`. Scenario 5 needs `scope=run`, so my test drives the run itself. If you add a scope hook to `drive()`, I'll move Scenario 5 onto it.
+- Earlier questions are answered (0e7898c).

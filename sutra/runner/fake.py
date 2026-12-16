@@ -16,19 +16,24 @@ Each turn takes the first unused step whose `match` fits. Match keys:
 
 The step's `tool_calls` run through `SutraToolHandlers` (so the same events are written as
 in a real run), then its `result` becomes the `AgentResult`; `session_id` is filled in
-from the spec. `repeat: true` lets a step match any number of times.
+from the spec. A `permission_prompt` tool call stands for the CLI asking before a tool that
+isn't pre-approved: it goes to the real `PermissionBridge` (writing `approval_requested` and
+waiting for the user when needed), and a deny is added to the result's `permission_denials`. `repeat: true` lets a step match any number of times.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from sutra.core.protocols import AgentResult, AgentSessionSpec, AgentTurn, RunErrorKind
+from sutra.core.tools import PERMISSION_TOOL
 from sutra.mcp.handlers import SutraToolHandlers, ToolContext
+from sutra.mcp.permissions import PermissionBridge
 
 MATCH_KEYS = {"role", "unit_id", "project_id", "resume", "purpose", "prompt_contains", "has_schema"}
 STEP_KEYS = {"match", "result", "tool_calls", "repeat", "delay_ms", "note"}
@@ -144,9 +149,14 @@ class FakeRunner:
         connectors: list[str] | None = None,
         check_sessions: bool = True,
         raise_tool_errors: bool = True,
+        permission_bridge: PermissionBridge | None = None,
     ) -> None:
         self.steps = load_script(script)
         self.tool_handlers = tool_handlers
+        if permission_bridge is None and tool_handlers is not None:
+            permission_bridge = PermissionBridge(tool_handlers.store, clock=tool_handlers.clock,
+                                                 new_id=tool_handlers.new_id)
+        self.permission_bridge = permission_bridge
         self.connectors = list(connectors or [])
         self.check_sessions = check_sessions
         self.raise_tool_errors = raise_tool_errors
@@ -180,15 +190,31 @@ class FakeRunner:
                     await asyncio.wait_for(stop.wait(), step.delay_ms / 1000)
                 except TimeoutError:
                     pass
+            denials: list[dict[str, Any]] = []
+            tool_results: list[dict[str, Any]] = []
+            if not stop.is_set():
+                # Tool calls can block (a permission prompt waits for the user), so race them with cancel.
+                work = asyncio.ensure_future(self._run_tool_calls(spec, step, denials))
+                stopper = asyncio.ensure_future(stop.wait())
+                await asyncio.wait({work, stopper}, return_when=asyncio.FIRST_COMPLETED)
+                stopper.cancel()
+                if work.done():
+                    tool_results = work.result()
+                else:
+                    work.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await work
             if stop.is_set():
                 result = _cancelled(spec)
                 self.calls.append(FakeCall(spec, turn, resume, step.index, result))
                 return result
-            tool_results = await self._run_tool_calls(spec, step)
         finally:
             self._running.remove(entry)
 
-        result = AgentResult.model_validate({"session_id": spec.session_id, **step.result})
+        data = {"session_id": spec.session_id, **step.result}
+        if denials:
+            data["permission_denials"] = [*data.get("permission_denials", []), *denials]
+        result = AgentResult.model_validate(data)
         self.calls.append(FakeCall(spec, turn, resume, step.index, result, tool_results))
         return result
 
@@ -223,7 +249,8 @@ class FakeRunner:
             return None
         return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH, error=msg)
 
-    async def _run_tool_calls(self, spec: AgentSessionSpec, step: ScriptStep) -> list[dict[str, Any]]:
+    async def _run_tool_calls(self, spec: AgentSessionSpec, step: ScriptStep,
+                              denials: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not step.tool_calls:
             return []
         if self.tool_handlers is None:
@@ -232,6 +259,16 @@ class FakeRunner:
         out = []
         for call in step.tool_calls:
             try:
+                if call["tool"] == PERMISSION_TOOL:
+                    # What the CLI does before a tool that isn't pre-approved: ask Sutra's
+                    # permission bridge and wait. A deny shows up in permission_denials, as in a real run.
+                    args = call.get("input") or {}
+                    decision = await self.permission_bridge.decide(ctx, args)
+                    if decision.get("behavior") != "allow":
+                        denials.append({"tool_name": args.get("tool_name"), "tool_use_id": args.get("tool_use_id"),
+                                        "tool_input": args.get("input") or {}})
+                    out.append(decision)
+                    continue
                 out.append(await self.tool_handlers.call(ctx, call["tool"], call.get("input") or {}))
             except Exception as exc:
                 if self.raise_tool_errors:

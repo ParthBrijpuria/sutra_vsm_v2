@@ -34,7 +34,9 @@ Fields Sutra uses:
 ## Sessions
 
 - `--session-id <uuid>` starts a session with an ID Sutra chooses. `--resume <uuid>` continues it with its memory intact (verified: a code word was recalled after resuming).
-- Sessions are stored at `~/.claude/projects/<cwd-slug>/<session-id>.jsonl`, where the slug is the cwd with separators replaced by `-`. **A resume must run from the same cwd.**
+- Sessions are stored at `~/.claude/projects/<cwd-slug>/<session-id>.jsonl` (under `$CLAUDE_CONFIG_DIR` if that is set). The slug is the absolute cwd with **every character outside `[A-Za-z0-9]` replaced by `-`**, so `C:\Users\Parth\Desktop\sutra_vsm_2` becomes `C--Users-Parth-Desktop-sutra-vsm-2` (verified by the Runtime thread).
+- **Correction (Runtime, Phase 2):** in 2.1.346 a `--resume` from a *different* cwd works. The memory is intact, and the transcript stays in the folder of the cwd that *created* the session. Sutra still resumes from the same cwd (the hook and relative paths depend on it), and it looks a transcript up by session id when it isn't where expected.
+- Starting with `--session-id` when that session already exists fails with exit 1 and `Error: Session ID <id> is already in use.` on stdout, with no JSON. Resuming a session the CLI doesn't have fails with exit 1 and `No conversation found with session ID: <id>` on stderr, with an empty stdout. The runner recovers from both: it resumes or starts the session again.
 - `--no-session-persistence` makes a call that can't be resumed (good for throwaway checks).
 - `--fork-session` with `--resume` branches a session under a new ID.
 - `--system-prompt-snapshot on` (the default) records the system prompt on the first request and **reuses it on every resume, even if later launches pass different text**. Role prompts are therefore fixed for the life of a session; changes to a unit's situation must travel in the user message (turn prompt), not the system prompt.
@@ -92,6 +94,8 @@ Fields Sutra uses:
 ## Errors and rate limits
 
 - Generic failure: `is_error: true` plus `api_error_status` and the `result` text, with exit code 1.
+- **Not logged in (verified, Runtime):** `is_error: true`, `api_error_status: null`, **`api_error: "no_credential"`**, `terminal_reason: "api_error"`, `result: "Not logged in · Please run /login"`, exit 1. Classified as `auth`.
+- **Capture:** the runner saves the raw stdout and stderr of every failed call to `<workspace>/.sutra/sessions/<session id>/errors/NNNN.json`, with the class it chose. The first real rate-limit error will be there; read it, then update the classifier and this section.
 - **Unverified (couldn't be triggered safely):** the exact shape of a rate-limit or usage-limit error. Planned classification:
   - `api_error_status` of 429 or 529 → rate limited
   - `result` text matching `/usage limit|rate limit/i` with a reset time → subscription usage limit; parse the reset time if present, otherwise back off for 60 s and retry

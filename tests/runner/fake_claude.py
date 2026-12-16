@@ -32,6 +32,21 @@ elif mode == "sleep":
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps({"child_pid": child.pid}) + "\n")
     time.sleep(60)
+elif mode == "dup":  # the session already exists (a retried first turn)
+    if "--session-id" in args:
+        print(f"Error: Session ID {sid} is already in use.")
+        sys.exit(1)
+    print(json.dumps({"type": "result", "is_error": False, "result": "resumed", "session_id": sid,
+                      "total_cost_usd": 0.001, "num_turns": 1}))
+elif mode == "missing":  # the CLI lost the session
+    if "--resume" in args:
+        print(f"No conversation found with session ID: {sid}", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps({"type": "result", "is_error": False, "result": "fresh", "session_id": sid,
+                      "total_cost_usd": 0.001, "num_turns": 1}))
+elif mode == "big":
+    print(json.dumps({"type": "result", "is_error": False, "result": "z" * 5_000_000, "session_id": sid,
+                      "total_cost_usd": 0.001, "num_turns": 1}))
 elif mode == "init":
     print(json.dumps({"type": "system", "subtype": "init", "mcp_servers": [
         {"name": "claude.ai Gmail", "status": "connected"}, {"name": "claude.ai Slack", "status": "connected"}]}), flush=True)

@@ -9,7 +9,7 @@ import pytest
 from sutra.core.domain import Role
 from sutra.core.protocols import AgentRunner, AgentTurn, RunErrorKind
 from sutra.core.tools import ROLE_TOOLS
-from sutra.runner.claude import ClaudeCodeRunner, _target_of_shim, connector_disallow_list
+from sutra.runner.claude import ClaudeCodeRunner, _target_of_shim, connector_disallow_list, cwd_slug, find_transcript
 from sutra.runner.memory_store import InMemoryEventStore
 
 from runtime_helpers import make_spec
@@ -127,18 +127,6 @@ async def test_missing_cli_is_a_crash_result(tmp_path):
     assert not res.ok and res.error_kind is RunErrorKind.CRASH
 
 
-def _alive(pid: int) -> bool:
-    if os.name == "nt":
-        import subprocess
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
-        return str(pid) in out
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
-
-
 async def test_cancel_kills_the_process_tree(runner, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
     a = asyncio.create_task(runner.run_turn(make_spec(unit_id="u-a", cwd=str(tmp_path)), AgentTurn(prompt="p"), resume=False))
@@ -166,3 +154,106 @@ async def test_discover_connectors_reads_init_line(runner, monkeypatch):
     finally:
         await runner.aclose()
     assert names == ["claude.ai Gmail", "claude.ai Slack"]
+
+
+from runner_alive import alive as _alive  # noqa: E402
+
+
+def test_cwd_slug_matches_the_cli():
+    # Verified on the real CLI: every non-alphanumeric character becomes '-'.
+    assert cwd_slug("C:\\Users\\Parth\\Desktop\\sutra_vsm_2") == "C--Users-Parth-Desktop-sutra-vsm-2"
+
+
+async def test_first_turn_retry_resumes_an_existing_session(runner, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "dup")
+    spec = make_spec(cwd=str(tmp_path))
+    try:
+        r = await runner.run_turn(spec, AgentTurn(prompt="p"), resume=False)
+    finally:
+        await runner.aclose()
+    assert r.ok and r.text == "resumed"
+    c = calls(runner)
+    assert "--session-id" in c[0]["args"] and "--resume" in c[1]["args"]
+    info = json.loads((runner.session_dir(spec) / "session.json").read_text())
+    assert info["recoveries"] == ["session already existed: resumed it"]
+
+
+async def test_lost_session_starts_again(runner, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "missing")
+    try:
+        r = await runner.run_turn(make_spec(cwd=str(tmp_path)), AgentTurn(prompt="p"), resume=True)
+    finally:
+        await runner.aclose()
+    assert r.ok and r.text == "fresh"
+
+
+async def test_timeout_kills_the_tree(tmp_path, monkeypatch):
+    log = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("FAKE_CLAUDE_LOG", str(log))
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
+    r = ClaudeCodeRunner(InMemoryEventStore(), claude_command=[sys.executable, FAKE], state_dir=tmp_path / "s",
+                         call_timeout_seconds=3)
+    try:
+        res = await asyncio.wait_for(r.run_turn(make_spec(cwd=str(tmp_path)), AgentTurn(prompt="p"), resume=False), 30)
+    finally:
+        await r.aclose()
+    assert not res.ok and res.error_kind is RunErrorKind.CRASH and "timed out" in res.error
+    child = next(json.loads(l)["child_pid"] for l in log.read_text().splitlines() if "child_pid" in l)
+    await asyncio.sleep(0.5)
+    assert not _alive(child)
+
+
+async def test_large_stdout(runner, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "big")
+    try:
+        r = await runner.run_turn(make_spec(cwd=str(tmp_path)), AgentTurn(prompt="p"), resume=False)
+    finally:
+        await runner.aclose()
+    assert r.ok and len(r.text) == 5_000_000
+
+
+async def test_session_record_and_transcript(runner, tmp_path, monkeypatch):
+    cfg = tmp_path / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "ok")
+    spec = make_spec(cwd=str(tmp_path))
+    transcript = cfg / "projects" / cwd_slug(tmp_path) / f"{spec.session_id}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text("{}\n")
+    try:
+        await runner.run_turn(spec, AgentTurn(prompt="p"), resume=False)
+    finally:
+        await runner.aclose()
+    info = json.loads((runner.session_dir(spec) / "session.json").read_text())
+    assert info["transcript_path"] == str(transcript) and info["transcript_exists"]
+    assert info["unit_id"] == "u-root" and info["role"] == "leaf" and info["turns_run"] == 1
+    assert runner.transcript_path(spec) == transcript
+    # Created in another cwd (a resume from elsewhere keeps writing there): found by id.
+    other = cfg / "projects" / "elsewhere" / "sid-x.jsonl"
+    other.parent.mkdir()
+    other.write_text("{}")
+    assert find_transcript("sid-x", tmp_path) == other
+
+
+async def test_failures_are_captured_raw(runner, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "error")
+    spec = make_spec(cwd=str(tmp_path))
+    try:
+        await runner.run_turn(spec, AgentTurn(prompt="p"), resume=False)
+    finally:
+        await runner.aclose()
+    saved = json.loads((runner.session_dir(spec) / "errors" / "0001.json").read_text())
+    assert saved["classified_as"] == "rate_limit" and "Rate limit reached" in saved["stdout"]
+
+
+async def test_no_builtin_tools_replaces_the_default_system_prompt(runner, tmp_path):
+    await runner.relay.start()
+    try:
+        s2 = make_spec(Role.S2, cwd=str(tmp_path), builtin_tools=[])
+        leaf = make_spec(Role.LEAF, cwd=str(tmp_path), builtin_tools=["default"])
+        a2 = runner.build_args(s2, AgentTurn(prompt="p"), resume=False, files=runner._write_session_files(s2))
+        al = runner.build_args(leaf, AgentTurn(prompt="p"), resume=False, files=runner._write_session_files(leaf))
+    finally:
+        await runner.aclose()
+    assert "--system-prompt-file" in a2 and "--append-system-prompt-file" not in a2
+    assert "--append-system-prompt-file" in al

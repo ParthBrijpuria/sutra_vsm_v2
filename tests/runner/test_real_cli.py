@@ -47,6 +47,12 @@ async def test_session_resume_and_structured_output(env):
     r2 = await runner.run_turn(s, AgentTurn(prompt="What is the codeword?", json_schema=schema), resume=True)
     assert r2.ok, r2.error
     assert "PAPAYA" in r2.structured["word"]
+    # The transcript is recorded for prompt tuning, and it really is where we say.
+    transcript = runner.transcript_path(s)
+    assert transcript is not None and transcript.is_file() and s.session_id in transcript.name
+    import json as _json
+    info = _json.loads((runner.session_dir(s) / "session.json").read_text(encoding="utf-8"))
+    assert info["transcript_exists"] and info["transcript_path"] == str(transcript) and info["turns_run"] == 2
 
 
 async def test_sutra_tool_call_writes_an_event(env):

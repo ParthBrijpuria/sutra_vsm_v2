@@ -14,6 +14,7 @@ from typing import Any
 from sutra.core.protocols import AgentResult, RunErrorKind
 
 DEFAULT_RATE_LIMIT_BACKOFF_S = 60
+OVERLOAD_BACKOFF_S = 30
 
 
 class CliOutputError(ValueError):
@@ -88,7 +89,9 @@ def _parse_retry_after(text: str, now: datetime | None = None) -> int | None:
     return None
 
 
-_RATE_TEXT = re.compile(r"rate[ _-]?limit|usage[ _-]?limit|overloaded|too many requests", re.I)
+_RATE_TEXT = re.compile(r"rate[ _-]?limit|usage[ _-]?limit|too many requests", re.I)
+_OVERLOAD_TEXT = re.compile(r"overloaded", re.I)
+_AUTH_API_ERRORS = {"no_credential", "invalid_credential", "authentication_error", "permission_error"}
 _AUTH_TEXT = re.compile(
     r"not logged in|please run /login|invalid api key|authentication|unauthori[sz]ed|oauth token|credential",
     re.I,
@@ -110,16 +113,21 @@ def classify_error(
     """
     raw = raw or {}
     status = raw.get("api_error_status")
+    api_error = str(raw.get("api_error") or "")  # e.g. "no_credential" (verified: not logged in)
     text = " ".join(
-        str(x) for x in (raw.get("result") or "", raw.get("api_error_type") or "", raw.get("subtype") or "", stderr or "")
+        str(x) for x in (raw.get("result") or "", raw.get("api_error_type") or "", api_error,
+                         raw.get("subtype") or "", stderr or "")
     )
-    if status in (429, 529) or _RATE_TEXT.search(text):
+    if status == 529 or _OVERLOAD_TEXT.search(text):
+        # Server overload: transient, so a shorter queue pause than a rate limit.
+        return RunErrorKind.RATE_LIMIT, _parse_retry_after(text, now) or OVERLOAD_BACKOFF_S
+    if status == 429 or _RATE_TEXT.search(text):
         return RunErrorKind.RATE_LIMIT, _parse_retry_after(text, now) or DEFAULT_RATE_LIMIT_BACKOFF_S
-    if status in (401, 403) or _AUTH_TEXT.search(text):
+    if status in (401, 403) or api_error in _AUTH_API_ERRORS or _AUTH_TEXT.search(text):
         return RunErrorKind.AUTH, None
     if _BUDGET_TEXT.search(text) or raw.get("subtype") == "error_max_budget_usd":
         return RunErrorKind.BUDGET, None
-    if status is not None or raw.get("terminal_reason") == "api_error":
+    if status is not None or raw.get("terminal_reason") == "api_error" or api_error:
         return RunErrorKind.API, None
     return RunErrorKind.CRASH, None
 

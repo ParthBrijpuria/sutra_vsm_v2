@@ -55,8 +55,10 @@ async def test_small_script_reproduces_small_fixture():
     r3 = await runner.run_turn(s4, AgentTurn(prompt="List activities and complexity drivers.", json_schema=schema), resume=False)
     d.S4Analysis.model_validate(r3.structured)
     rs3 = await runner.run_turn(s3, AgentTurn(prompt="Propose the first structure.", purpose="first structure", json_schema=schema), resume=False)
-    d.Contract.model_validate(rs3.structured["contract"])
-    assert rs3.structured["structure"] is None
+    from sutra.vsm.decisions import FirstStructure
+
+    fs = FirstStructure.model_validate(rs3.structured)
+    assert not fs.split and fs.structure is None and [c.id for c in fs.root_acceptance] == ["a1", "a2"]
     r4 = await runner.run_turn(leaf, AgentTurn(prompt="Do the work in your contract."), resume=False)
     r5 = await runner.run_turn(leaf, AgentTurn(prompt="Continue the work."), resume=True)
     r6 = await runner.run_turn(s3s, AgentTurn(prompt="Audit the deliverable.", json_schema=schema), resume=False)
@@ -181,3 +183,54 @@ async def test_purpose_matches_turn_purpose_exactly_when_set():
     # The prompt mentions "identity", but the declared purpose wins.
     r = await runner.run_turn(make_spec(), AgentTurn(prompt="check identity fit", purpose="judge split"), resume=False)
     assert r.text == "judge"
+
+
+async def test_permission_prompt_steps_go_through_the_bridge():
+    from sutra.core.events import ApprovalResolved
+
+    store = InMemoryEventStore()
+    send = {"tool_name": "mcp__claude_ai_Gmail__send_message", "input": {"to": "a@b.c"}, "tool_use_id": "t1"}
+    runner = FakeRunner([
+        {"match": {"unit_id": "u-a"}, "result": {"text": "sent"}, "tool_calls": [{"tool": "permission_prompt", "input": send}]},
+        {"match": {"unit_id": "u-b"}, "result": {"text": "sent"}, "tool_calls": [{"tool": "permission_prompt", "input": send}]},
+        {"match": {"unit_id": "u-c"}, "result": {"text": "x"}, "tool_calls": [{"tool": "permission_prompt", "input": send}]},
+    ], tool_handlers=SutraToolHandlers(store, clock=fixed_clock))
+    a = asyncio.create_task(runner.run_turn(make_spec(unit_id="u-a"), AgentTurn(prompt="p"), resume=False))
+    for _ in range(100):
+        asked = [e for e in store.all("p-small") if e.type == "approval_requested"]
+        if asked:
+            break
+        await asyncio.sleep(0.01)
+    assert not a.done()  # only this unit waits
+    await store.append(ApprovalResolved(ts=T, project_id="p-small", unit_id="u-a", approval_id=asked[0].approval_id,
+                                        approved=True, scope="run"))
+    ra = await asyncio.wait_for(a, 5)
+    assert ra.ok and ra.permission_denials == [] and runner.calls[0].tool_results[0]["behavior"] == "allow"
+    # Run scope: another unit isn't asked again.
+    rb = await asyncio.wait_for(runner.run_turn(make_spec(unit_id="u-b"), AgentTurn(prompt="p"), resume=False), 5)
+    assert rb.permission_denials == []
+    assert len([e for e in store.all("p-small") if e.type == "approval_requested"]) == 1
+    # A waiting permission prompt is cancellable.
+    store2 = InMemoryEventStore()
+    r2 = FakeRunner([{"match": {}, "result": {}, "tool_calls": [{"tool": "permission_prompt", "input": send}]}],
+                    tool_handlers=SutraToolHandlers(store2, clock=fixed_clock))
+    c = asyncio.create_task(r2.run_turn(make_spec(unit_id="u-c"), AgentTurn(prompt="p"), resume=False))
+    await asyncio.sleep(0.1)
+    await r2.cancel("p-small", "u-c")
+    assert (await asyncio.wait_for(c, 5)).error == "cancelled"
+
+
+async def test_denied_permission_lands_in_permission_denials():
+    from sutra.core.events import ApprovalResolved
+
+    store = InMemoryEventStore()
+    send = {"tool_name": "Bash", "input": {"command": "git push origin main"}, "tool_use_id": "t9"}
+    runner = FakeRunner([{"match": {}, "result": {"text": "x"}, "tool_calls": [{"tool": "permission_prompt", "input": send}]}],
+                        tool_handlers=SutraToolHandlers(store, clock=fixed_clock))
+    task = asyncio.create_task(runner.run_turn(make_spec(), AgentTurn(prompt="p"), resume=False))
+    while not [e for e in store.all("p-small") if e.type == "approval_requested"]:
+        await asyncio.sleep(0.01)
+    req = [e for e in store.all("p-small") if e.type == "approval_requested"][0]
+    await store.append(ApprovalResolved(ts=T, project_id="p-small", unit_id="u-root", approval_id=req.approval_id, approved=False))
+    r = await asyncio.wait_for(task, 5)
+    assert r.permission_denials == [{"tool_name": "Bash", "tool_use_id": "t9", "tool_input": {"command": "git push origin main"}}]

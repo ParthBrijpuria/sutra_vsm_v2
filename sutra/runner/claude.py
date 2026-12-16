@@ -40,6 +40,41 @@ DEFAULT_TOOLS = "default"  # builtin_tools == ["default"] keeps the CLI's full b
 SUTRA_SERVER = "sutra"
 # MCP tool calls (a permission prompt waiting for the user) must not time out. Value in ms.
 MCP_TOOL_TIMEOUT_MS = str(7 * 24 * 3600 * 1000)
+# Wall-clock cap per CLI call; on expiry the whole process tree is killed. A permission prompt
+# waiting on the user counts, so this is generous; the engine's budget deadline is the real limit.
+DEFAULT_CALL_TIMEOUT_S = 4 * 3600
+# Recovery markers, verified on the real CLI (2.1.346, docs/cli-facts.md).
+_SESSION_IN_USE = "is already in use"
+_SESSION_MISSING = "No conversation found with session ID"
+
+
+def claude_projects_dir() -> Path:
+    """Where the CLI keeps session transcripts (honours CLAUDE_CONFIG_DIR)."""
+    base = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(base) if base else Path.home() / ".claude") / "projects"
+
+
+def cwd_slug(cwd: str | Path) -> str:
+    """The CLI's folder name for a cwd: every character outside [A-Za-z0-9] becomes '-' (verified)."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(Path(cwd).resolve()))
+
+
+def expected_transcript_path(cwd: str | Path, session_id: str) -> Path:
+    return claude_projects_dir() / cwd_slug(cwd) / f"{session_id}.jsonl"
+
+
+def find_transcript(session_id: str, cwd: str | Path | None = None) -> Path | None:
+    """The session's transcript. It lives under the cwd the session was *created* in (a resume
+    from another cwd keeps writing there, verified), so fall back to a search by id."""
+    if cwd is not None:
+        p = expected_transcript_path(cwd, session_id)
+        if p.exists():
+            return p
+    root = claude_projects_dir()
+    if root.is_dir():
+        for p in root.glob(f"*/{session_id}.jsonl"):
+            return p
+    return None
 
 
 class ClaudeNotFound(RuntimeError):
@@ -116,6 +151,7 @@ class ClaudeCodeRunner:
         handlers: SutraToolHandlers | None = None,
         bridge: PermissionBridge | None = None,
         extra_env: dict[str, str] | None = None,
+        call_timeout_seconds: float = DEFAULT_CALL_TIMEOUT_S,
     ) -> None:
         self.store = store
         self._claude_command = claude_command
@@ -125,11 +161,28 @@ class ClaudeCodeRunner:
         self.bridge = bridge or PermissionBridge(store, clock=self.handlers.clock, new_id=self.handlers.new_id)
         self.relay = ToolRelay(self.handlers, self.bridge)
         self.extra_env = dict(extra_env or {})
+        self.call_timeout_seconds = call_timeout_seconds
         self._running: list[_Running] = []
 
     # ------------------------------------------------------------ AgentRunner
     async def run_turn(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool) -> AgentResult:
+        """Run one turn. Safe to retry: a first turn whose session already exists (an earlier
+        attempt created it) resumes it, and a resume of a session the CLI no longer has starts
+        it again (the event log is the source of truth, Q15)."""
         await self.relay.start()
+        result, raw = await self._run_once(spec, turn, resume=resume)
+        recovered = None
+        if not result.ok and not resume and _SESSION_IN_USE in raw:
+            recovered = "session already existed: resumed it"
+            result, raw = await self._run_once(spec, turn, resume=True)
+        elif not result.ok and resume and _SESSION_MISSING in raw:
+            recovered = "session not found by the CLI: started it again"
+            result, raw = await self._run_once(spec, turn, resume=False)
+        self._record_session(spec, result, recovered)
+        return result
+
+    async def _run_once(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool) -> tuple[AgentResult, str]:
+        """One CLI process. Returns the parsed result and the raw output (for recovery checks)."""
         files = self._write_session_files(spec)
         argv = self.command() + self.build_args(spec, turn, resume=resume, files=files)
         started = time.monotonic()
@@ -146,23 +199,81 @@ class ClaudeCodeRunner:
         except OSError as exc:
             self._forget_tokens(files)
             return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
-                               error=f"could not start the Claude CLI: {exc}")
+                               error=f"could not start the Claude CLI: {exc}"), ""
         entry = _Running(spec, proc)
         self._running.append(entry)
+        timed_out = False
         try:
-            stdout, stderr = await proc.communicate(turn.prompt.encode("utf-8"))
+            try:
+                async with asyncio.timeout(self.call_timeout_seconds):
+                    stdout, stderr = await proc.communicate(turn.prompt.encode("utf-8"))
+            except TimeoutError:
+                timed_out = True
+                await kill_process_tree(proc)
+                stdout, stderr = b"", b""
         finally:
             self._running.remove(entry)
             self._forget_tokens(files)
-        out = stdout.decode("utf-8", errors="replace")
-        err = stderr.decode("utf-8", errors="replace")
+        elapsed_ms = int((time.monotonic() - started) * 1000)
         if entry.cancelled:
             return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH, error="cancelled",
-                               duration_ms=int((time.monotonic() - started) * 1000))
+                               duration_ms=elapsed_ms), ""
+        if timed_out:
+            return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
+                               error=f"timed out after {self.call_timeout_seconds:.0f} s; the CLI process tree was killed",
+                               duration_ms=elapsed_ms), ""
+        out = stdout.decode("utf-8", errors="replace")
+        err = stderr.decode("utf-8", errors="replace")
         result = parse_cli_output(out, err, proc.returncode, session_id=spec.session_id)
         if not result.duration_ms:
-            result.duration_ms = int((time.monotonic() - started) * 1000)
-        return result
+            result.duration_ms = elapsed_ms
+        if not result.ok:
+            self._capture_failure(files.dir, out, err, proc.returncode, result)
+        return result, f"{out}\n{err}"
+
+    # ------------------------------------------------------------ transcripts and failure capture
+    def transcript_path(self, spec: AgentSessionSpec) -> Path | None:
+        """The CLI's transcript (JSONL) of this session, if it exists."""
+        return find_transcript(spec.session_id, spec.cwd)
+
+    def _record_session(self, spec: AgentSessionSpec, result: AgentResult, recovered: str | None) -> None:
+        """Keep `<session dir>/session.json` current: where the transcript is, for prompt tuning."""
+        d = self.session_dir(spec)
+        path = d / "session.json"
+        try:
+            info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        except (OSError, json.JSONDecodeError):
+            info = {}
+        transcript = find_transcript(spec.session_id, spec.cwd)
+        info.update({
+            "session_id": spec.session_id, "project_id": spec.project_id, "unit_id": spec.unit_id,
+            "role": spec.role.value, "model": spec.model, "cwd": spec.cwd,
+            "transcript_path": str(transcript) if transcript else str(expected_transcript_path(spec.cwd, spec.session_id)),
+            "transcript_exists": transcript is not None,
+            "turns_run": int(info.get("turns_run", 0)) + 1,
+            "last_ok": result.ok,
+        })
+        if recovered:
+            info.setdefault("recoveries", []).append(recovered)
+        try:
+            _write_json(path, info)
+        except OSError:
+            pass
+
+    def _capture_failure(self, session_dir: Path, out: str, err: str, code: int | None, result: AgentResult) -> None:
+        """Save the raw output of every failed call, so unknown shapes (the real rate-limit
+        error, F5) can be read and added to the classifier and docs/cli-facts.md."""
+        try:
+            errors = session_dir / "errors"
+            errors.mkdir(exist_ok=True)
+            n = len(list(errors.glob("*.json"))) + 1
+            _write_json(errors / f"{n:04d}.json", {
+                "exit_code": code, "classified_as": result.error_kind.value if result.error_kind else None,
+                "retry_after_seconds": result.retry_after_seconds,
+                "stdout": out[-200_000:], "stderr": err[-50_000:],
+            })
+        except OSError:
+            pass
 
     async def cancel(self, project_id: str, unit_id: str | None = None) -> None:
         for entry in list(self._running):
@@ -213,7 +324,10 @@ class ClaudeCodeRunner:
         if files.settings is not None:
             args += ["--settings", _fwd(files.settings)]
         if spec.system_prompt:
-            args += ["--append-system-prompt-file", _fwd(files.system_prompt)]
+            # No built-in tools (S2): Claude Code's default coding prompt is dead weight, so
+            # replace it. Otherwise append, keeping its tool-use guidance.
+            flag = "--system-prompt-file" if spec.builtin_tools == [] else "--append-system-prompt-file"
+            args += [flag, _fwd(files.system_prompt)]
         if spec.builtin_tools != [DEFAULT_TOOLS]:
             args += ["--tools", ",".join(spec.builtin_tools)]
         allowed = list(dict.fromkeys([*spec.allowed_tools, *(mcp_tool_name(t) for t in spec.sutra_tools)]))
