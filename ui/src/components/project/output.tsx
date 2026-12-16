@@ -27,6 +27,11 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Chip, Empty, Mono, Section } from '@/components/common/bits'
+import { Disclosure } from '@/components/ui/disclosure'
+import { firstSentence } from '@/lib/short'
+import { PROJECT_STATUS_LABEL } from '@/model/labels'
+import { IdentityCard } from './identity-card'
+import { ReworkText } from './contract-parts'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { FileChip } from '@/components/common/file-chip'
 
@@ -429,7 +434,6 @@ export function DiffView({ text }: { text: string }) {
 // ------------------------------------------------------------------ run report (Q45)
 
 function RunReport({ state, projectId }: { state: SutraState; projectId: string }) {
-  const [full, setFull] = useState<string | null>(null)
   const units = Object.values(state.units)
   const splits = units.flatMap((u) => u.splits.map((s) => ({ u, s })))
   const conflicts = Object.values(state.conflicts)
@@ -438,78 +442,113 @@ function RunReport({ state, projectId }: { state: SutraState; projectId: string 
   const total = root ? root.budget.allocated.cost_usd + root.budget.drawnIn.cost_usd : state.project.budget.cost_usd
   const elapsed = state.lastTs && state.project.createdTs ? (Date.parse(state.lastTs) - Date.parse(state.project.createdTs)) / 1000 : 0
   const maxDepth = Math.max(0, ...units.map((u) => u.depth))
+  const status = state.project.status
+  const outcome = runOutcome(state)
   const stats = useMemo(
     () => [
-      { label: 'Units', value: String(units.length), sub: `depth ${maxDepth}` },
       { label: 'Spent', value: money(state.totals.spent.cost_usd), sub: `of ${money(total)}` },
-      { label: 'Agent calls', value: String(state.totals.calls), sub: `${state.totals.spent.turns} turns` },
-      { label: 'Elapsed', value: duration(elapsed), sub: plural(rework.length, 'rework') },
+      { label: 'Time', value: duration(elapsed), sub: `${state.totals.calls} agent calls` },
+      { label: 'Units', value: String(units.length), sub: `depth ${maxDepth} · ${plural(rework.length, 'rework')}` },
     ],
-    [units.length, maxDepth, state.totals, total, elapsed, rework.length],
+    [state.totals, total, elapsed, units.length, maxDepth, rework.length],
   )
+  const happened = splits.length + conflicts.length + rework.length
 
   return (
-    <Section
-      title="Run report"
-      aside={
-        state.runReportPath ? (
-          <Button size="xs" variant="ghost" onClick={() => void getStore().source.report(projectId).then(setFull)}>
-            Full report
-          </Button>
-        ) : undefined
-      }
-    >
-      <div className="grid grid-cols-2 gap-2">
-        {stats.map((s, i) => (
-          <motion.div key={s.label} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }} className="rounded-xl border px-3 py-2.5">
-            <div className="text-[11px] text-muted-foreground">{s.label}</div>
-            <div className="tabular text-[17px] font-semibold tracking-tight">{s.value}</div>
-            <div className="text-[11px] text-faint">{s.sub}</div>
-          </motion.div>
-        ))}
-      </div>
-      {state.intake.identity && (
-        <div className="rounded-xl border p-3">
-          <div className="text-[11px] text-muted-foreground">Identity</div>
-          <p className="mt-1 text-[12.5px] leading-relaxed">{state.intake.identity.statement}</p>
+    <Section title="Run report">
+      <motion.div initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="space-y-3 rounded-xl border p-3.5" data-testid="run-summary">
+        <div className="flex items-center gap-2">
+          <span
+            className={cn(
+              'rounded-full px-2 py-0.5 text-[11px] font-medium',
+              status === 'ready' ? 'bg-final/12 text-final' : status === 'failed' ? 'bg-failed/12 text-failed' : 'bg-working/12 text-working',
+            )}
+          >
+            {PROJECT_STATUS_LABEL[status]}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-[12.5px]" title={outcome}>
+            {outcome}
+          </span>
         </div>
+        <div className="grid grid-cols-3 gap-2">
+          {stats.map((s) => (
+            <div key={s.label}>
+              <div className="text-[11px] text-muted-foreground">{s.label}</div>
+              <div className="tabular text-[16px] font-semibold tracking-tight">{s.value}</div>
+              <div className="text-[10.5px] text-faint">{s.sub}</div>
+            </div>
+          ))}
+        </div>
+      </motion.div>
+      <IdentityCard state={state} />
+      {happened > 0 && (
+        <Disclosure summary={<span className="text-muted-foreground">What happened: {[splits.length && plural(splits.length, 'split'), conflicts.length && plural(conflicts.length, 'conflict'), rework.length && plural(rework.length, 'rework')].filter(Boolean).join(', ')}</span>}>
+          <ul className="space-y-2">
+            {splits.map(({ u, s }) => (
+              <li key={`${u.id}-${s.seq}`} className="flex gap-2">
+                <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-working" />
+                <span>
+                  <span className="font-medium">{u.title}</span> split into {s.proposal.children.map((c) => c.title).join(', ')}: {firstSentence(s.proposal.reason)}
+                  {s.verdict && <span className="text-muted-foreground"> ({s.verdict.verdict})</span>}
+                </span>
+              </li>
+            ))}
+            {conflicts.map((c) => (
+              <li key={c.conflict.id} className="flex gap-2">
+                <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-blocked" />
+                <span>
+                  Conflict in {state.units[c.at]?.title ?? c.at}: {firstSentence(c.conflict.description)}
+                  {c.resolution && <span className="text-muted-foreground"> → {firstSentence(c.resolution.text)}</span>}
+                </span>
+              </li>
+            ))}
+            {rework.map((r) => (
+              <li key={r.seq} className="flex gap-2">
+                <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-failed" />
+                <ReworkText className="min-w-0 flex-1" reason={r.reason} prefix={`Rework sent to ${state.units[r.to]?.title ?? r.to}: `} />
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
       )}
-      <ul className="space-y-2 text-[12.5px]">
-        {splits.map(({ u, s }) => (
-          <li key={`${u.id}-${s.seq}`} className="flex gap-2">
-            <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-working" />
-            <span>
-              <span className="font-medium">{u.title}</span> split into {s.proposal.children.map((c) => c.title).join(', ')}: {s.proposal.reason}
-              {s.verdict && <span className="text-muted-foreground"> ({s.verdict.verdict})</span>}
-            </span>
-          </li>
-        ))}
-        {conflicts.map((c) => (
-          <li key={c.conflict.id} className="flex gap-2">
-            <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-blocked" />
-            <span>
-              Conflict in {state.units[c.at]?.title ?? c.at}: {c.conflict.description}
-              {c.resolution && <span className="text-muted-foreground"> → {c.resolution.text}</span>}
-            </span>
-          </li>
-        ))}
-        {rework.map((r) => (
-          <li key={r.seq} className="flex gap-2">
-            <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-failed" />
-            <span>
-              Rework sent to {state.units[r.to]?.title ?? r.to}: {r.reason}
-            </span>
-          </li>
-        ))}
-      </ul>
-      <Dialog open={full !== null} onOpenChange={(o) => !o && setFull(null)}>
-        <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-[14px]">Run report</DialogTitle>
-          </DialogHeader>
-          <pre className="scrollbar-thin max-h-[62vh] overflow-auto text-[12.5px] leading-relaxed whitespace-pre-wrap">{full}</pre>
-        </DialogContent>
-      </Dialog>
+      {state.runReportPath && (
+        <Disclosure summary={<span className="font-medium">Full report</span>} testId="full-report">
+          <FullReport projectId={projectId} />
+        </Disclosure>
+      )}
     </Section>
   )
+}
+
+/** One line on how the run ended (or where it is). */
+function runOutcome(state: SutraState): string {
+  const p = state.project
+  if (p.statusReason) return firstSentence(p.statusReason, 160)
+  if (p.status === 'ready') {
+    const n = state.manifest?.items.length ?? 0
+    return n ? `Delivered ${plural(n, 'deliverable')}.` : 'Delivered.'
+  }
+  if (p.status === 'failed') return 'The run failed.'
+  return 'Still running.'
+}
+
+/** The engine's full run report, loaded when opened. */
+function FullReport({ projectId }: { projectId: string }) {
+  const [text, setText] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    getStore()
+      .source.report(projectId)
+      .then(
+        (t) => live && setText(t),
+        (e: unknown) => live && setError(errorText(e)),
+      )
+    return () => {
+      live = false
+    }
+  }, [projectId])
+  if (error) return <p className="text-failed">Couldn't load the report: {error}</p>
+  if (text === null) return <p className="text-muted-foreground">Loading the report…</p>
+  return <pre className="scrollbar-thin max-h-[60vh] overflow-auto font-sans text-[12.5px] leading-relaxed whitespace-pre-wrap">{text}</pre>
 }
