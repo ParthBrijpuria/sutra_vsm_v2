@@ -31,6 +31,13 @@ def unit_budget(b: UnitBudget) -> str:
     return f"available {budget(b.available)} (reserve {budget(b.reserve)} held back)"
 
 
+# Real s5 run: "ask the human first" read as "wait until someone approves"; the leaf never ran the command, so the
+# permission prompt that asks the human never fired.
+OUTBOUND_RULE = ("To do an outbound or irreversible action, just run the command. Sutra pauses it and asks the human "
+                 "for you; if they allow it, it runs; if they deny it, you get the denial. Never wait for, or ask for, "
+                 "approval yourself, and never report blocked or waiting on approval.")
+
+
 def policy(p: Policy) -> str:
     lines = [f"Layer: {p.kind.value}"]
     if p.scope:
@@ -38,8 +45,9 @@ def policy(p: Policy) -> str:
     lines += [f"- Rule: {r}" for r in p.rules]
     lines += [f"- Forbidden: {f}" for f in p.forbidden]
     lines.append("- Connectors allowed: " + (", ".join(p.allowed_connectors) or "none"))
-    lines.append("- Outbound or irreversible actions: " + ("ask the human first" if p.outbound_requires_approval
-                                                          else "allowed"))
+    lines.append("- Outbound or irreversible actions: " + (
+        "the human approves each one when you run it (just run it: Sutra asks them for you)"
+        if p.outbound_requires_approval else "allowed"))
     return "\n".join(lines)
 
 

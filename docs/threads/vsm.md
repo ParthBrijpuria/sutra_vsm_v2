@@ -235,6 +235,13 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   - `_check_s4` now finds it by what it says ("link"/"href" plus about.html/menu.html) in the root contract signed before the first root audit. It asserts that criterion failed, that rework after it went only to the page units, and that the last root audit passed.
   - s1 and s2 now accept the expected manifest item anywhere in the list, not only first.
   - Checked by replaying the kept real runs through the checks: s4a passes `_check_s4`, s3c passes `_check_s3`. The fake scripts keep their ids.
+- **Real s5 (permission): the leaf waited for an approval nobody gives in advance.** It read "outbound or irreversible actions: ask the human first; wait for the answer" as "wait until someone approves". It never ran the curl, so the permission prompt never fired. Two empty "continue" answers, then held.
+  - **The rule, wherever the policy reaches the leaf:** `render.OUTBOUND_RULE` is "just run the command. Sutra pauses it and asks the human for you; … Never wait for, or ask for, approval yourself, and never report blocked or waiting on approval". It is in `leaf.md`'s system prompt and the new `approval` turn; `render.policy` now says "the human approves each one when you run it (just run it: Sutra asks them for you)".
+  - **Stall handling:** `stall.awaiting_approval(words)` detects "waiting/blocked/needs … approval/permission".
+    - A leaf turn ending that way gets one "approval guidance" turn with the rule, not a continue, contract review or escalation; a blocked report raises no review before that correction.
+    - An empty "continue" on a stuck escalation about approval runs the correction (up to two per unit) before the hold logic.
+  - **S3 criteria:** "the human approved…", "approved by the human", "human-approved" are process criteria now (the run's contract had "ra-2: the first POST ran only after the human approved that exact outbound action").
+  - Tests: `tests/e2e/test_approval_wait.py` (replay: waiting, then blocked; each corrected once, then Ready with no escalation, review or hold), plus unit tests in `test_drivers_stall.py`.
 
 ## From Engine
 - **Contract reviews and ephemeral turns (core 2e0d1bf):**

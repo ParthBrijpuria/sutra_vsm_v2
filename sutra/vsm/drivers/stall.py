@@ -39,6 +39,7 @@ from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.drivers.escalation import OPTIONS, STUCK_PREFIX, WORDS_PREFIX, escalate, is_marker, marker_words
 from sutra.vsm.drivers.review import request_review, review_pending
 from sutra.vsm.manifest import manifest_help
+from sutra.vsm.render import OUTBOUND_RULE
 from sutra.vsm.situation import situation
 from sutra.vsm.structured import answer_of, schema_of
 
@@ -77,7 +78,9 @@ def after_turn(driver: BaseDriver, view: UnitView, result: AgentResult) -> list:
     status = outcome.status.value if outcome is not None else "no report"
     out: list = []
     if outcome is not None and outcome.status == LeafStatus.BLOCKED:
-        if platform_fault(words):  # a Sutra tool failed: a fault in Sutra, not in the contract
+        if awaiting_approval(words) and approval_corrections(view.history, view.unit.id) == 0:
+            pass  # a misunderstanding, not a block: LeafWatch corrects it on the marker below
+        elif platform_fault(words):  # a Sutra tool failed: a fault in Sutra, not in the contract
             out += escalate(driver, view, "This is a fault in Sutra, not a problem with the unit's contract: one of "
                                           f"Sutra's tools failed. What the unit reported: {words}",
                             heading=f"{view.unit.title}{PLATFORM_TITLE}")
@@ -97,6 +100,34 @@ _TOOLS = ("propose_split", "submit_deliverable", "publish_interface", "post_to_s
 _FAULT = re.compile(r"\b(?:" + "|".join(_TOOLS) + r")\b[^.]{0,120}?\b(?:error|errors|errored|exception|failed|fails|"
                     r"crash(?:ed|es)?|traceback|broken)\b|\b(?:sutra|mcp) tool\b[^.]{0,60}?\b(?:error|failed|fails|"
                     r"exception)\b", re.I)
+
+
+# Real s5 run: the leaf read the outbound policy as "wait until someone approves", reported waiting, then blocked, and
+# never ran the command (so the permission prompt that asks the human never fired). That is a misunderstanding to
+# correct, not a reason to review the contract or ask the human.
+APPROVAL_PURPOSE = "approval guidance"
+_APPROVAL_WAIT = re.compile(
+    r"\b(?:wait\w*|blocked|pending|held|need\w*|requires?|until|before)\b[^.;]{0,60}?\b(?:approv\w*|permission|"
+    r"go-ahead|sign-?off|consent)\b|\bapprov\w*\b[^.;]{0,40}?\b(?:not (?:yet )?(?:been )?given|needed|required|missing|"
+    r"pending)\b", re.I)
+
+
+def awaiting_approval(words: str) -> bool:
+    """The leaf says it is waiting for someone to approve an action (it should just run it)."""
+    return _APPROVAL_WAIT.search(words) is not None
+
+
+def approval_corrections(history, me: str) -> int:
+    return sum(1 for e in history if isinstance(e, ev.AgentCallStarted) and e.unit_id == me
+               and e.purpose == APPROVAL_PURPOSE)
+
+
+async def correct_approval_wait(driver: BaseDriver, view: UnitView, runner: UnitRunner, words: str) -> list:
+    """One turn that tells the leaf to run the action itself: Sutra asks the human when it does."""
+    result = await driver.act(runner, view, "approval", purpose=APPROVAL_PURPOSE, schema=OUTCOME_SCHEMA,
+                              left=words or "(you didn't say)", outbound_rule=OUTBOUND_RULE,
+                              situation=leaf_situation(view))
+    return after_turn(driver, view, result)
 
 
 def platform_fault(words: str) -> bool:
@@ -252,10 +283,16 @@ class LeafWatchDriver(BaseDriver):
             if not event.approved or not event.approval_id.startswith(f"{STUCK_PREFIX}{me}-"):
                 return []  # "stop this unit": the human decided; nothing more from Sutra
             if not (event.note or "").strip():
-                if not changed_since_empty_answer(view.history, me, event.seq):
-                    return hold(self, view)  # the same answer to the same situation: wait for a note or a stop
                 request = next((e for e in view.history if isinstance(e, ev.ApprovalRequested)
                                 and e.approval_id == event.approval_id), None)
+                if (request is not None and awaiting_approval(request.detail)
+                        and approval_corrections(view.history, me) < 2):
+                    # it waits for an approval nobody gives in advance: "continue" means run the action now
+                    words = next((marker_words(e.text) for e in reversed(view.history) if is_marker(e)
+                                  and e.unit_id == me), request.detail)
+                    return await correct_approval_wait(self, view, runner, words)
+                if not changed_since_empty_answer(view.history, me, event.seq):
+                    return hold(self, view)  # the same answer to the same situation: wait for a note or a stop
                 platform = request is not None and request.title.endswith(PLATFORM_TITLE)
                 if view.parent_id is not None and not platform:
                     # "continue" with nothing new would rerun the same thing: the parent decides instead
@@ -272,9 +309,11 @@ class LeafWatchDriver(BaseDriver):
             return []  # never given work (should not happen for a leaf that ran)
         if waiting_on(view.history, me, assignment.seq) is not None:
             return []
+        last_words = marker_words(event.text)
+        if awaiting_approval(last_words) and approval_corrections(view.history, me) == 0:
+            return await correct_approval_wait(self, view, runner, last_words)
         continues = [e for e in view.history if isinstance(e, ev.AgentCallStarted) and e.unit_id == me
                      and e.role == Role.LEAF and e.purpose == CONTINUE_PURPOSE and e.seq > assignment.seq]
-        last_words = marker_words(event.text)
         if len(continues) >= LEAF_CONTINUES:
             return request_review(self, view, f"It ended {len(continues) + 1} turns in a row without submitting its "
                                         f"deliverable. Its last words: {last_words or '(none)'}", "continues_exhausted")

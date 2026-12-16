@@ -256,3 +256,64 @@ async def test_a_held_unit_waits_takes_a_note_and_is_released_by_new_work():
     (first,) = hold(d(LeafWatchDriver), view(h3))
     h3.events.append(first.model_copy(update={"seq": len(h3.events) + 1}))
     assert hold(d(LeafWatchDriver), view(h3)) == []
+
+
+# ------------------------------------------------------------------ real s5: waiting for an approval nobody gives
+def test_awaiting_approval_reads_the_real_runs_words_but_not_ordinary_waits():
+    from sutra.vsm.drivers.stall import awaiting_approval
+
+    for words in ["Three-line report drafted. Waiting for the human's approval before the first POST.",
+                  "Waiting on human approval for POST 1. Nothing sent yet.",
+                  "Still blocked on explicit human approval. The 'try again' note does not approve the first POST",
+                  "The deploy needs your permission first", "Approval for the email has not been given yet"]:
+        assert awaiting_approval(words), words
+    for words in ["Waiting for the questions-json interface to be published", "the CSV export is left",
+                  "Blocked: the criterion needs a live browser run"]:
+        assert not awaiting_approval(words), words
+
+
+async def test_a_leaf_waiting_for_approval_gets_the_outbound_rule_not_a_review():
+    from sutra.vsm.drivers.stall import APPROVAL_PURPOSE, after_turn
+
+    h = started()
+    words = "[blocked] Blocked on human approval, so I have not run the POST."
+    marker = leaf_call(h, words=words)
+    r = ScriptedRunner().add(APPROVAL_PURPOSE, {"status": "submitted"})
+    out = await d(LeafWatchDriver).handle(marker, view(h), r)
+    assert r.purposes() == [APPROVAL_PURPOSE]
+    prompt = r.calls[0].turn.prompt
+    assert "just run the command" in prompt and "Never wait for, or ask for, approval yourself" in prompt
+    assert "Blocked on human approval" in prompt
+    assert not any(isinstance(e, (ev.ContractReviewRequested, ev.ApprovalRequested)) for e in out)
+    # the blocked report itself raises no review while the correction is still to come
+    blocked = AgentResult(ok=True, structured={"status": "blocked", "note": "Blocked on human approval"},
+                          session_id="s")
+    (only,) = after_turn(d(LeafWatchDriver), view(h), blocked)
+    assert isinstance(only, ev.ProgressReported)
+    # corrected once already and still saying it: the usual path (a continue turn here)
+    h.add(ev.AgentCallStarted, "u-fe", call_id="cx", role=Role.LEAF, session_id="s", model="m", purpose=APPROVAL_PURPOSE)
+    again = h.add(ev.ProgressReported, "u-fe", text=f"Leaf's report: {words}")
+    r2 = ScriptedRunner().add("continue work", MORE)
+    await d(LeafWatchDriver).handle(again, view(h), r2)
+    assert r2.purposes() == ["continue work"]
+
+
+async def test_continue_on_an_escalation_about_approval_means_run_the_action_now():
+    from sutra.vsm.drivers.stall import APPROVAL_PURPOSE
+
+    h = started()
+    h.add(ev.ApprovalRequested, "u-fe", approval_id=f"{STUCK_PREFIX}u-fe-30", kind=ApprovalKind.ESCALATION,
+          title="Frontend is stuck", detail="It reports it is blocked: Blocked on human approval, so I have not "
+          "called submit_deliverable.", options=["continue with my note", "stop this unit"])
+    answer = h.add(ev.ApprovalResolved, None, approval_id=f"{STUCK_PREFIX}u-fe-30", approved=True, choice="", note="")
+    r = ScriptedRunner().add(APPROVAL_PURPOSE, {"status": "submitted"})
+    out = await d(LeafWatchDriver).handle(answer, view(h), r)
+    assert r.purposes() == [APPROVAL_PURPOSE] and "just run the command" in r.calls[0].turn.prompt
+    assert not any(isinstance(e, (ev.ContractReviewRequested, ev.UnitHeld)) for e in out)
+
+
+def test_the_policy_text_says_sutra_asks_the_human():
+    from sutra.vsm import render
+
+    text = render.policy(ROOT_POLICY.model_copy(update={"outbound_requires_approval": True}))
+    assert "just run it: Sutra asks them for you" in text and "ask the human first" not in text

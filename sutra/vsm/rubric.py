@@ -200,6 +200,11 @@ _PROCESS = [
     re.compile(r"\b(reports?\s+(?:its\s+|the\s+)?progress(?:\s+to\s+sutra)?)\b(?!\s*(?:file|\.md|in\s|to\s+(?!sutra)))",
                re.I),
     re.compile(r"\b((?:sutra|the parent|parent s3)(?:'s)?\s+(?:records?|event log|logs?|approv\w*|decision))\b", re.I),
+    # real s5: "the first POST ran only after the human approved that exact outbound action"; Sutra's permission
+    # prompts enforce that, and no file shows it
+    # ("human" only: "the user's permissions page" is an app feature, not a Sutra action)
+    re.compile(r"\b((?:the\s+)?human(?:'s)?\s+(?:approv\w*|allow\w*|permi\w*|consent\w*)"
+               r"|approv\w*\s+by\s+(?:the\s+)?(?:human|user)|human-approved)\b", re.I),
 ]
 
 
