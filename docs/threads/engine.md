@@ -51,20 +51,66 @@ startup check for the Claude CLI.
     (carve, reserve draws, top-up), approvals, grants, follow-ups and change requests; mid-stream prefixes; replay
     determinism at every prefix; append-only; two connections on one file.
 
+- **Milestone 2** (`uv run pytest tests/store tests/orchestrator`: 62 passed), on fake drivers and a scripted runner.
+  - `orchestrator/engine.py`: `Engine` (all open projects, the shared runner, the global concurrency `Limiter`,
+    the rate-limit pause, connector discovery cache) and `ProjectOrchestrator` (one consumer per project: apply
+    event → engine reactions → wake drivers whose `triggers()` include the event, one job per (driver, unit);
+    one turn at a time per (unit, role) session; a gate parks jobs while paused, cancelled, rate limited or waiting
+    on a signal decision).
+  - `orchestrator/metered.py`: `EngineUnitRunner` implements `core.views.UnitRunner.call(role, system_prompt, turn)`
+    over `MeteredRunner`: budget check (cost, turns, wall-clock deadline) with the call's `max_cost_usd` set to what
+    is left, the cap, `AgentCallStarted/Finished` (with `turn.purpose`) + `BudgetConsumed`, 2 retries with 2 s/8 s
+    backoff, AUTH/BUDGET not retried, rate limits pause every project's queue until the resume time and don't use
+    up retries.
+  - `orchestrator/sessions.py`: the session spec: deterministic uuid5 session id per (project, unit, role); cwd = the
+    unit's folder; model from Settings; `ROLE_BUILTIN_TOOLS`/`ROLE_TOOLS`; reads and in-workspace edits pre-approved,
+    S3* may run Bash/PowerShell checks without asking; connectors not on a leaf unit's allowlist (and all of them for
+    meta-system roles) go to `disallowed_tools`; `sandbox_root` = workspace. Resume iff the projection has seen the
+    session take a turn (or a call cut off by a restart).
+  - `orchestrator/ledger.py`: carve (from `available`, child keeps 15%), charge, return leftovers on Accepted, rework
+    draw (shortfall of 15% of the contract, from the parent's reserve), grant after a low-budget signal (25% of the
+    unit's allocation from the parent's reserve), split fit.
+  - `orchestrator/signals.py`: low budget (below threshold or exhausted/deadline, once until the unit gets more),
+    policy violation (hook blocks, widening child identities), repeated audit failure (at N), limit exceeded (depth
+    cap or budget, on `split_proposed`: the parent's S3 is not woken). S3–S4 deadlock comes from VSM (`raise_signal`);
+    any signal without an approval gets one.
+  - `orchestrator/guards.py`: every driver event passes through: depth cap, carve within the parent's available,
+    reserve forced to `reserve_fraction`, child policy must `narrows()`, engine-only events refused (drivers may set
+    a project Failed, never Running/Ready). A refused unit takes its earlier events in the batch with it.
+  - `orchestrator/splits.py`: the engine applies an approved split (or S3's counter), the approved intake design, and
+    a change routed to a `new_child`: UnitKindChanged, UnitCreated (policy = parent's narrowed to the child's goal),
+    BudgetAllocated, ContractSigned, InterfaceRegistered with child keys rewritten to unit ids.
+  - Reactions: design proposed → design approval; design approved → snapshot + Running + first structure; root Final →
+    (change request end) snapshot + Ready; Ready → approval for the head of the change-request queue; approved →
+    top-up + snapshot + ChangeRequestStarted + Running; signal choices `grant` (reserve draw) / `stop` (cancel + Failed).
+  - Crash recovery: replay; open calls closed (`interrupted: Sutra restarted`); events after the dispatch cursor
+    reacted to again; unfinished jobs (`jobs` table) re-run and resume their sessions.
+  - `store`: `StoreHub` is a full `EventStore` routed by project, for `ClaudeCodeRunner(engine.hub)`; appends are
+    shielded from cancellation.
+
 ## Notes for other threads
+- **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
+  A driver may define `target_unit(event, state) -> unit_id | None` (state = `sutra.store.ProjectState`) to pick
+  another unit, e.g. the parent for `split_proposed` or `unit_state_changed`; `None` skips the event.
+- **VSM, what the engine does so drivers don't:** applies approved splits/counters and the approved design (don't emit
+  `UnitCreated`/`BudgetAllocated` for them), routes `ChangeRouted(new_child)` into a new unit, opens approvals for
+  signals and the design, sets Running/Ready, runs the change-request queue, draws reserves for rework and grants.
+  Drivers *may* emit `BudgetAllocated` from a parent to an existing child (e.g. budget for a routed change); it is
+  guarded. Event timestamps are re-stamped by the engine.
 - **Checks reset on Working.** When a unit moves back to Working (rework or a change request), the projection clears
   its checks, so a reworking unit shows no stale ticks. UI: please fold the same way (or tell me if you'd rather not).
 - `UnitBudget.available` (core) excludes the reserve; `sutra.store.remaining(budget)` = allocated - delegated - spent.
+- A second `BudgetAllocated` to the same unit adds to its allocation and its reserve.
 
 ## In progress
-- Milestone 2: orchestrator loop on fakes.
+- Milestone 3: API + WebSocket, settings and projects registry in `~/.sutra/`, the `sutra` command.
 
 ## Blocked on
 - Nothing.
 
 ## Questions for the orchestrator
 
-### Q-E1: the read model handed to role drivers (`RoleDriver.handle(event, context, runner)`)
+### Q-E1 (resolved in 0e7898c: `sutra.core.views`): the read model handed to role drivers
 Proposal: add to `sutra/core/protocols.py` (or a new `sutra/core/views.py`):
 
 ```python
@@ -103,7 +149,7 @@ class UnitView(Model):
 The engine builds a fresh `UnitView` from its projection for each `handle` call, so drivers stay pure
 functions of (event, view). Happy to adjust field names to whatever VSM prefers.
 
-### Q-E2: how do MCP tool calls reach the engine's event log?
+### Q-E2 (resolved: Runtime's in-process `ToolRelay`; engine passes `engine.hub`): how do MCP tool calls reach the engine's event log?
 Runtime's `SutraToolHandlers` append through an injected `EventStore`, and the MCP server runs as one process per
 CLI session. If that process opens the SQLite file directly, seq stays correct (I made appends cross-process safe),
 but the engine process gets no live notification, and the orchestrator is event-driven. Permission prompts in
@@ -113,7 +159,12 @@ particular must reach the engine while the CLI is waiting.
 the MCP server's args. Runtime's MCP server process gets an `HttpEventStore` client implementing `EventStore`.
 Alternative if you prefer: the MCP server runs in-process in the engine (HTTP/SSE transport instead of stdio).
 
-### Q-E3: events for editing and withdrawing a queued change request
+### Q-E3 (resolved in 0e7898c): events for editing and withdrawing a queued change request
 `sutra/core/api.py` has `PATCH` and `DELETE /api/projects/{id}/change-requests/{cid}` (queued only), but the event
 catalog has no event for either. Proposal: `ChangeRequestEdited(change_request_id, text)` and
 `ChangeRequestWithdrawn(change_request_id)`. Until then I'll return 501 from those two routes.
+
+### Q-E5: a change request's budget top-up is not in the event log
+`FollowUpRequest.budget` (the top-up, Q59) arrives with the follow-up, but `FollowUpReceived` has no field for it,
+so the engine keeps it in memory until the change request is approved; after a restart it falls back to the Small
+preset. Proposal: add `budget: BudgetBundle | None = None` to `FollowUpReceived`.

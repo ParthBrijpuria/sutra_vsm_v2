@@ -133,3 +133,38 @@ async def test_hub_merges_stores(tmp_path):
     sub.close()
     await s1.close()
     await s2.close()
+
+
+async def test_dispatch_bookkeeping_survives_reopen(tmp_path):
+    path = tmp_path / "db.sqlite"
+    s = await SqliteEventStore.open(path)
+    assert await s.dispatch_cursor("p1") == 0
+    await s.record_dispatch("p1", 3, [("s3", "u-root"), ("leaf", "u-a")])
+    await s.record_dispatch("p1", 2, [])  # the cursor never moves back
+    await s.finish_job("p1", 3, "s3", "u-root")
+    await s.close()
+    s = await SqliteEventStore.open(path)
+    assert await s.dispatch_cursor("p1") == 3
+    assert await s.pending_jobs("p1") == [(3, "leaf", "u-a")]
+    await s.finish_job("p1", 3, "leaf", "u-a", error="boom")
+    assert await s.pending_jobs("p1") == []
+    await s.close()
+
+
+async def test_hub_is_an_event_store_routed_by_project(tmp_path):
+    from sutra.core.protocols import EventStore
+
+    s1 = await SqliteEventStore.open(tmp_path / "a.db")
+    s2 = await SqliteEventStore.open(tmp_path / "b.db")
+    hub = StoreHub()
+    hub.add("p1", s1)
+    hub.add("p2", s2)
+    assert isinstance(hub, EventStore)
+    await hub.append(progress("p1", "a"))
+    await hub.append_many([progress("p2", "b"), progress("p2", "c")])
+    assert [ev.text for ev in await s1.read("p1")] == ["a"]
+    assert [ev.seq for ev in await hub.read("p2", after_seq=1)] == [2]
+    with pytest.raises(KeyError):
+        await hub.append(progress("p3", "x"))
+    await s1.close()
+    await s2.close()

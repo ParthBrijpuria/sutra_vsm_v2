@@ -1,0 +1,149 @@
+"""The `AgentRunner` role drivers receive: every call is gated, capped, charged and retried.
+
+Wraps the real runner (Claude Code or fake) so drivers get, for free:
+- the pause, cancel and rate-limit gate (Q29, Q54) and the wait while a signal is open (Q21);
+- the budget check before each call, with the call's cost ceiling set to what is left (F4);
+- the global concurrency cap on CLI processes (Q18);
+- `AgentCallStarted`, `AgentCallFinished` and `BudgetConsumed` for every call (Q24);
+- retries with backoff for failed calls, then the failure goes back to the driver (Q54);
+- a whole-queue pause on rate limits, resuming automatically (Q54).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from typing import TYPE_CHECKING
+
+from sutra.core import events as e
+from sutra.core.domain import Role
+from sutra.core.protocols import AgentResult, AgentRunner, AgentSessionSpec, AgentTurn, RunErrorKind
+from sutra.orchestrator import ledger, signals
+
+if TYPE_CHECKING:
+    from sutra.orchestrator.engine import ProjectOrchestrator
+
+BACKOFF_SECONDS = (2.0, 8.0, 30.0)
+DEFAULT_RATE_LIMIT_WAIT = 60
+
+
+def backoff(attempt: int) -> float:
+    return BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS)) - 1]
+
+
+class MeteredRunner:
+    def __init__(self, orch: ProjectOrchestrator, *, any_time: bool = False, purpose: str = "",
+                 job: object | None = None) -> None:
+        self.orch = orch
+        self.job = job
+        self.any_time = any_time
+        self.purpose = purpose
+
+    @property
+    def inner(self) -> AgentRunner:
+        return self.orch.engine.runner
+
+    async def run_turn(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool) -> AgentResult:
+        o, engine = self.orch, self.orch.engine
+        uid = spec.unit_id
+        attempts = 0
+        while True:
+            if not await o.wait_gate(uid, any_time=self.any_time, job=self.job):
+                return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
+                                   error="cancelled by the user")
+            why = ledger.exhausted(o.state, uid, engine.clock.now())
+            if why is not None:
+                await o.settled()  # a just-granted reserve draw may still be on its way
+                why = ledger.exhausted(o.state, uid, engine.clock.now())
+            if why is not None:
+                if uid not in o.state.low_budget_signalled:
+                    spec_ = signals.low_budget(o.state, uid, engine.settings, reason=why.capitalize())
+                    if spec_ is not None:
+                        await o.raise_signals([spec_], seq_hint=o.state.last_seq)
+                        await o.wait_applied(await o.store.last_seq(o.project_id))
+                        continue  # the gate now waits for the human's decision
+                return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.BUDGET, error=why)
+
+            left = ledger.own_remaining(o.state, uid).cost_usd
+            ceiling = left if turn.max_cost_usd is None else min(turn.max_cost_usd, left)
+            capped = turn.model_copy(update={"max_cost_usd": ceiling})
+            call_id = f"c-{uuid.uuid4().hex[:10]}"
+            async with engine.limiter:
+                await o.append(e.AgentCallStarted(
+                    ts=engine.clock.now(), project_id=o.project_id, unit_id=uid, call_id=call_id, role=spec.role,
+                    session_id=spec.session_id, model=spec.model,
+                    purpose=turn.purpose or self.purpose or _purpose(turn)))
+                t0 = engine.clock.monotonic()
+                try:
+                    result = await self.inner.run_turn(spec, capped, resume=resume)
+                except asyncio.CancelledError:
+                    why = "interrupted: Sutra stopped" if o.closed else "cancelled"
+                    await o.append(self._finished(spec, call_id, AgentResult(
+                        ok=False, session_id=spec.session_id, error=why), 0))
+                    raise
+                except Exception as exc:  # a runner bug must not take the engine down
+                    result = AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
+                                         error=f"{type(exc).__name__}: {exc}")
+                duration = result.duration_ms or int((engine.clock.monotonic() - t0) * 1000)
+            await o.append(
+                self._finished(spec, call_id, result, duration),
+                ledger.charge(o.project_id, uid, spec.role, cost_usd=result.cost_usd, turns=result.turns,
+                              duration_ms=duration, ts=engine.clock.now()),
+            )
+            if result.ok:
+                return result
+            if result.error_kind == RunErrorKind.RATE_LIMIT:
+                await engine.rate_limit_pause(result.retry_after_seconds or DEFAULT_RATE_LIMIT_WAIT,
+                                              result.error or "Rate limited")
+                continue  # rate limits don't use up retries
+            if result.error_kind in (RunErrorKind.AUTH, RunErrorKind.BUDGET):
+                return result
+            attempts += 1
+            if attempts > engine.settings.call_retries:
+                return result
+            await engine.clock.sleep(backoff(attempts))
+            if result.turns > 0:
+                resume = True  # the session exists now
+            elif resume and "session" in result.error.lower():
+                resume = False  # the session we meant to resume was never created: start it
+
+    def _finished(self, spec: AgentSessionSpec, call_id: str, result: AgentResult, duration: int) -> e.AgentCallFinished:
+        o = self.orch
+        return e.AgentCallFinished(
+            ts=o.engine.clock.now(), project_id=o.project_id, unit_id=spec.unit_id, call_id=call_id, role=spec.role,
+            ok=result.ok, cost_usd=result.cost_usd, turns=result.turns, duration_ms=duration,
+            error=result.error if not result.ok else "")
+
+    async def cancel(self, project_id: str, unit_id: str | None = None) -> None:
+        await self.inner.cancel(project_id, unit_id)
+
+    async def discover_connectors(self) -> list[str]:
+        return await self.inner.discover_connectors()
+
+
+def _purpose(turn: AgentTurn) -> str:
+    first = turn.prompt.strip().splitlines()[0] if turn.prompt.strip() else ""
+    return first[:80]
+
+
+class EngineUnitRunner:
+    """`sutra.core.views.UnitRunner`: what drivers call. Builds the session spec, decides start or
+    resume, and runs the turn through `MeteredRunner` for the unit being handled."""
+
+    def __init__(self, orch: ProjectOrchestrator, unit_id: str, *, any_time: bool = False,
+                 job: object | None = None) -> None:
+        self.orch = orch
+        self.unit_id = unit_id
+        self.metered = MeteredRunner(orch, any_time=any_time, job=job)
+
+    async def call(self, role: Role, system_prompt: str, turn: AgentTurn) -> AgentResult:
+        from pathlib import Path
+
+        from sutra.orchestrator.sessions import build_spec
+
+        o = self.orch
+        connectors = await o.engine.connectors()
+        spec = build_spec(o.state, self.unit_id, role, system_prompt, o.settings, connectors)
+        Path(spec.cwd).mkdir(parents=True, exist_ok=True)  # a session's cwd must exist and never change
+        resume = (self.unit_id, str(role)) in o.state.sessions
+        return await self.metered.run_turn(spec, turn, resume=resume)

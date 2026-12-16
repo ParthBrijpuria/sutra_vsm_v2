@@ -1,0 +1,643 @@
+"""Engine mechanics on fake drivers: concurrency cap, session serialisation, pause/resume/cancel,
+retries, rate limits, budget ledger and signals, guards, approvals, follow-up queue, recovery."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from sutra.core import documents as d
+from sutra.core import events as e
+from sutra.core.domain import BudgetBundle, ProjectStatus, Role, UnitState
+from sutra.core.protocols import RunErrorKind
+from sutra.core.settings import Settings
+from sutra.orchestrator import Engine, EngineError
+
+from .fakes import FnDriver, ScriptedRunner, call, create_children, ev, fail, ok, proposed
+
+
+async def spawn_children(orch, n: int, parent: str = "u-root", budget: float = 1.0, prefix: str = "u-k"):
+    """Create n children of `parent` through the guarded path, as a parent's S3 would."""
+    from sutra.orchestrator.context import unit_view
+
+    view = unit_view(orch.state, parent, orch.settings)
+    kids = [(f"{prefix}{i}", proposed(f"K{i}", cost=budget, turns=50, seconds=600)) for i in range(n)]
+    await orch.submit(create_children(view, kids))
+    await orch.idle()
+    return [k for k, _ in kids]
+
+
+def leaf_driver(trigger: str = "progress_reported", **kw) -> FnDriver:
+    async def work(event, view, runner):
+        r = await call(view, runner, Role.LEAF)
+        return [ev(e.DeliverableSubmitted, view, summary=f"ok={r.ok} {r.error_kind}")]
+
+    return FnDriver(Role.LEAF, [trigger], work, **kw)
+
+
+async def poke(orch, unit_id: str, text: str = "go"):
+    await orch.append(e.ProgressReported(ts=orch.now(), project_id=orch.project_id, unit_id=unit_id, text=text))
+
+
+async def until(pred, timeout: float = 2.0) -> None:
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while not pred():
+        if loop.time() > end:
+            raise TimeoutError("condition not met")
+        await asyncio.sleep(0.001)
+
+
+def submissions(orch) -> dict[str, str]:
+    return {u: s.summary for u, s in orch.state.submissions.items()}
+
+
+# ------------------------------------------------------------------ concurrency
+async def test_global_concurrency_cap(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()], settings=Settings(max_concurrent_calls=2))
+    orch = await new_project(engine)
+    kids = await spawn_children(orch, 5)
+    runner.hold()
+    for k in kids:
+        await poke(orch, k)
+    await asyncio.wait_for(runner.started.wait(), 1)
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert runner.running == 2
+    runner.release()
+    await orch.idle()
+    assert runner.peak == 2 and engine.limiter.peak == 2
+    assert len(submissions(orch)) == 5
+
+
+async def test_cap_is_shared_by_projects(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()], settings=Settings(max_concurrent_calls=3))
+    a = await new_project(engine, project_id="p-a")
+    b = await new_project(engine, project_id="p-b")
+    ka = await spawn_children(a, 3)
+    kb = await spawn_children(b, 3)
+    runner.hold()
+    for k in ka:
+        await poke(a, k)
+    for k in kb:
+        await poke(b, k)
+    await until(lambda: runner.running == 3)
+    for _ in range(30):
+        await asyncio.sleep(0)
+    assert runner.running == 3
+    runner.release()
+    await a.idle()
+    await b.idle()
+    assert runner.peak == 3
+
+
+async def test_one_turn_at_a_time_per_session(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    runner.hold()
+    await poke(orch, k, "one")
+    await poke(orch, k, "two")
+    await until(lambda: runner.running == 1)
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert runner.running == 1  # the second job waits for the session
+    runner.release()
+    await orch.idle()
+    assert runner.peak == 1 and len([c for c in runner.calls if c[0].unit_id == k]) == 2
+
+
+# ------------------------------------------------------------------ pause, resume, cancel (Q29)
+async def test_pause_and_resume_project(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    await orch.control("pause")
+    await poke(orch, k)
+    await orch.idle()  # the job is parked, so the project counts as idle
+    assert runner.calls == []
+    await orch.control("resume")
+    await orch.idle()
+    assert len(runner.calls) == 1 and k in submissions(orch)
+
+
+async def test_pause_one_unit_pauses_only_its_subtree(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    a, b = await spawn_children(orch, 2)
+    await orch.control("pause", unit_id=a)
+    await poke(orch, a)
+    await poke(orch, b)
+    await orch.idle()
+    assert [c[0].unit_id for c in runner.calls] == [b]
+    await orch.control("resume", unit_id=a)
+    await orch.idle()
+    assert sorted(submissions(orch)) == sorted([a, b])
+
+
+async def test_pause_stops_new_calls_between_turns(make_engine, new_project, runner):
+    async def two_calls(event, view, r):
+        await call(view, r, Role.LEAF, "first")
+        await call(view, r, Role.LEAF, "second")
+        return [ev(e.DeliverableSubmitted, view, summary="both")]
+
+    engine = make_engine([FnDriver(Role.LEAF, ["progress_reported"], two_calls)])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    runner.hold()
+    await poke(orch, k)
+    await asyncio.wait_for(runner.started.wait(), 1)
+    await orch.control("pause")
+    runner.release()
+    await orch.idle()
+    assert len(runner.calls) == 1  # the running call finished; the next waits
+    await orch.control("resume")
+    await orch.idle()
+    assert len(runner.calls) == 2
+
+
+async def test_cancel_unit_drops_its_parked_work_and_kills_processes(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    a, b = await spawn_children(orch, 2)
+    await orch.control("pause")
+    await poke(orch, a)
+    await poke(orch, b)
+    await orch.idle()
+    await orch.control("cancel", unit_id=a)
+    await orch.control("resume")
+    await orch.idle()
+    assert [c[0].unit_id for c in runner.calls] == [b]
+    assert ("p-test", a) in runner.cancelled
+    assert orch.state.project.status == ProjectStatus.INTAKE  # cancelling one unit doesn't fail the project
+
+
+async def test_cancel_project_fails_it(make_engine, new_project, runner):
+    engine = make_engine()
+    orch = await new_project(engine)
+    await orch.control("cancel")
+    await orch.idle()
+    assert orch.state.project.status == ProjectStatus.FAILED and orch.state.cancelled
+    assert ("p-test", None) in runner.cancelled
+    with pytest.raises(EngineError):
+        await orch.control("explode")
+
+
+# ------------------------------------------------------------------ retries and rate limits (Q54)
+async def test_failed_call_is_retried_twice_with_backoff(make_engine, new_project, runner, clock):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    runner.script(k, Role.LEAF, fail(), fail(), ok())
+    await poke(orch, k)
+    await orch.idle()
+    assert len(runner.calls) == 3 and clock.sleeps == [2.0, 8.0]
+    assert submissions(orch)[k].startswith("ok=True")
+    finished = [x for x in orch.state.recent_events(k) if x.type == "agent_call_finished"]
+    assert [f.ok for f in finished] == [False, False, True]
+
+
+async def test_failure_after_retries_goes_back_to_the_driver(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    runner.script(k, Role.LEAF, fail(), fail(), fail(), ok())
+    await poke(orch, k)
+    await orch.idle()
+    assert len(runner.calls) == 3
+    assert submissions(orch)[k] == "ok=False crash"
+
+
+async def test_auth_errors_are_not_retried(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    runner.script(k, Role.LEAF, fail(RunErrorKind.AUTH))
+    await poke(orch, k)
+    await orch.idle()
+    assert len(runner.calls) == 1 and submissions(orch)[k] == "ok=False auth"
+
+
+async def test_rate_limit_pauses_every_project_and_resumes(make_engine, new_project, runner, clock):
+    engine = make_engine([leaf_driver()])
+    a = await new_project(engine, project_id="p-a")
+    b = await new_project(engine, project_id="p-b")
+    [ka] = await spawn_children(a, 1)
+    runner.script(ka, Role.LEAF, fail(RunErrorKind.RATE_LIMIT, retry_after=90), ok())
+    t0 = clock.now()
+    await poke(a, ka)
+    await a.idle()
+    await b.idle()
+    assert 90 in clock.sleeps
+    for orch in (a, b):
+        kinds = [x for x in orch.state.recent_events(None) if x.type.startswith("rate_limit")]
+        assert [x.type for x in kinds] == ["rate_limit_paused", "rate_limit_resumed"]
+        assert (kinds[0].resume_at - t0).total_seconds() == 90
+        assert not orch.state.rate_limited
+    assert submissions(a)[ka].startswith("ok=True")
+    assert len(runner.calls) == 2  # the rate-limited call didn't use up a retry
+
+
+async def test_work_waits_during_a_rate_limit(make_engine, new_project, runner, clock):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    a, b = await spawn_children(orch, 2)
+    engine.rate_limited = True
+    await poke(orch, b)
+    await orch.idle()
+    assert runner.calls == []
+    engine.rate_limited = False
+    await orch.notify()
+    await orch.idle()
+    assert len(runner.calls) == 1
+
+
+# ------------------------------------------------------------------ budget ledger and signals
+async def test_call_cost_ceiling_is_what_is_left(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    await poke(orch, k)
+    await orch.idle()
+    assert runner.calls[0][1].max_cost_usd == pytest.approx(1.0)
+
+
+async def test_low_budget_signal_and_grant_from_parent_reserve(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    runner.script(k, Role.LEAF, ok(cost=0.95))
+    await poke(orch, k)
+    await orch.idle()
+    s = orch.state
+    [sig] = [x for x in s.signals.values() if x.trigger == e.AlgedonicTrigger.LOW_BUDGET]
+    assert sig.unit_id == k
+    [ap] = s.pending_approvals(k)
+    assert ap.request.kind == e.ApprovalKind.SIGNAL and ap.request.options == ["grant", "deny"]
+    reserve_before = s.budgets["u-root"].reserve
+    alloc_before = s.budgets[k].allocated
+    await orch.resolve_approval(ap.id, approved=True, choice="grant")
+    await orch.idle()
+    drawn = s.budgets[k].allocated - alloc_before
+    assert drawn == BudgetBundle(cost_usd=1.0, turns=50, seconds=600).scaled(0.25)
+    assert s.budgets["u-root"].reserve == reserve_before - drawn
+    assert k not in s.low_budget_signalled
+
+
+async def test_low_budget_signal_fires_once(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    runner.script(k, Role.LEAF, ok(cost=0.92), ok(cost=0.01))
+    await poke(orch, k)
+    await orch.idle()
+    await poke(orch, k)
+    await orch.idle()
+    assert len([x for x in orch.state.signals.values() if x.unit_id == k]) == 1
+    assert len(runner.calls) == 2  # low but not empty: work continues while the human decides
+
+
+async def test_exhausted_unit_waits_for_the_signal_decision(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    runner.script(k, Role.LEAF, ok(cost=1.0))
+    await poke(orch, k)
+    await orch.idle()
+    await poke(orch, k)  # nothing left: the call must wait
+    await orch.idle()
+    assert len(runner.calls) == 1
+    [ap] = orch.state.pending_approvals(k)
+    await orch.resolve_approval(ap.id, approved=True, choice="grant")
+    await orch.idle()
+    assert len(runner.calls) == 2 and orch.errors == []
+
+
+async def test_exhausted_unit_gets_a_budget_error_after_deny(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    runner.script(k, Role.LEAF, ok(cost=1.0))
+    await poke(orch, k)
+    await orch.idle()
+    [ap] = orch.state.pending_approvals(k)
+    await orch.resolve_approval(ap.id, approved=False, choice="deny")
+    await poke(orch, k)
+    await orch.idle()
+    assert len(runner.calls) == 1
+    assert list(submissions(orch).values())[-1] == "ok=False budget"
+
+
+async def test_deadline_counts_as_exhausted(make_engine, new_project, runner, clock):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    clock.advance(601)  # the child's 600 s have passed
+    await poke(orch, k)
+    await orch.idle()
+    assert runner.calls == []
+    [sig] = orch.state.signals.values()
+    assert "deadline" in sig.detail.lower()
+
+
+async def test_rework_paid_from_leftover_then_parent_reserve(make_engine, new_project, runner):
+    engine = make_engine()
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    s = orch.state
+    # rework needs 15% of the contract (0.15, 7 turns, 90 s); the leftover (0.05, 5, 500) is short by (0.10, 2, 0)
+    await orch.append(e.BudgetConsumed(ts=orch.now(), project_id="p-test", unit_id=k, role=Role.LEAF,
+                                       amount=BudgetBundle(cost_usd=0.95, turns=45, seconds=100)))
+    await orch.idle()
+    reserve_before = s.budgets["u-root"].reserve
+    await orch.append(e.ReworkRouted(ts=orch.now(), project_id="p-test", unit_id="u-root", from_unit_id="u-root",
+                                     to_unit_id=k, reason="fix it"))
+    await orch.idle()
+    [draw] = [x for x in s.recent_events(k) if x.type == "reserve_drawn"]
+    assert draw.from_unit_id == "u-root"
+    assert draw.amount.cost_usd == pytest.approx(0.10, abs=1e-9) and draw.amount.turns == 2 and draw.amount.seconds == 0
+    assert s.budgets["u-root"].reserve == reserve_before - draw.amount
+
+
+async def test_no_reserve_draw_when_leftover_covers_rework(make_engine, new_project):
+    engine = make_engine()
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    await orch.append(e.ReworkRouted(ts=orch.now(), project_id="p-test", unit_id="u-root", from_unit_id="u-root",
+                                     to_unit_id=k, reason="fix it"))
+    await orch.idle()
+    assert not [x for x in orch.state.recent_events(k) if x.type == "reserve_drawn"]
+
+
+# ------------------------------------------------------------------ guards and limit signals
+async def test_split_below_depth_cap_raises_signal_and_does_not_wake_s3(make_engine, new_project):
+    s3 = FnDriver(Role.S3, ["split_proposed"], lambda *a: asyncio.sleep(0))
+    engine = make_engine([s3], settings=Settings(max_depth=1))
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    proposal = d.SplitProposal(unit_id=k, reason="big", driver=d.ComplexityDriver.TECHNOLOGY,
+                               children=[proposed("x", 0.1), proposed("y", 0.1)])
+    await orch.append(e.SplitProposed(ts=orch.now(), project_id="p-test", unit_id=k, proposal=proposal))
+    await orch.idle()
+    [sig] = orch.state.signals.values()
+    assert sig.trigger == e.AlgedonicTrigger.LIMIT_EXCEEDED and "depth" in sig.detail
+    assert s3.seen == []
+
+
+async def test_split_over_budget_raises_signal(make_engine, new_project):
+    engine = make_engine()
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    proposal = d.SplitProposal(unit_id=k, reason="big", driver=d.ComplexityDriver.TECHNOLOGY,
+                               children=[proposed("x", 0.6), proposed("y", 0.6)])
+    await orch.append(e.SplitProposed(ts=orch.now(), project_id="p-test", unit_id=k, proposal=proposal))
+    await orch.idle()
+    [sig] = orch.state.signals.values()
+    assert sig.trigger == e.AlgedonicTrigger.LIMIT_EXCEEDED and "budget" in sig.detail
+
+
+async def test_guard_refuses_units_past_the_depth_cap(make_engine, new_project):
+    engine = make_engine(settings=Settings(max_depth=1))
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    await spawn_children(orch, 1, parent=k, prefix="u-deep")
+    s = orch.state
+    assert "u-deep0" not in s.units and "u-deep0" not in s.budgets
+    [sig] = s.signals.values()
+    assert sig.trigger == e.AlgedonicTrigger.LIMIT_EXCEEDED
+    assert any("depth cap" in err for err in orch.errors)
+
+
+async def test_guard_refuses_carving_more_than_available(make_engine, new_project):
+    engine = make_engine()
+    orch = await new_project(engine)
+    await spawn_children(orch, 1, budget=9.0)  # the root has 8.5 outside its 15% reserve
+    s = orch.state
+    assert list(s.children["u-root"]) == []
+    assert [x.trigger for x in s.signals.values()] == [e.AlgedonicTrigger.LIMIT_EXCEEDED]
+
+
+async def test_guard_sets_the_reserve_and_refuses_widening_policy(make_engine, new_project):
+    from sutra.orchestrator.context import unit_view
+
+    engine = make_engine()
+    orch = await new_project(engine)
+    view = unit_view(orch.state, "u-root", orch.settings)
+    wide = d.Policy(kind=d.PolicyLayerKind.CHILD_IDENTITY, allowed_connectors=["claude.ai Gmail"])
+    events = create_children(view, [("u-ok", proposed("ok")), ("u-wide", proposed("wide"))])
+    events = [x.model_copy(update={"policy": wide}) if x.type == "unit_created" and x.unit_id == "u-wide" else x
+              for x in events]
+    await orch.submit(events)
+    await orch.idle()
+    s = orch.state
+    assert "u-ok" in s.units and "u-wide" not in s.units and "u-wide" not in s.contracts
+    assert s.budgets["u-ok"].reserve == BudgetBundle(cost_usd=2.0, turns=100, seconds=1200).scaled(0.15)
+    assert [x.trigger for x in s.signals.values()] == [e.AlgedonicTrigger.POLICY_VIOLATION]
+
+
+async def test_guard_refuses_engine_only_events(make_engine, new_project):
+    engine = make_engine()
+    orch = await new_project(engine)
+    base = dict(ts=orch.now(), project_id="p-test")
+    await orch.submit([e.ProjectStatusChanged(**base, status=ProjectStatus.READY),
+                       e.ReserveDrawn(**base, unit_id="u-root", from_unit_id="u-root",
+                                      amount=BudgetBundle.zero(), reason="x"),
+                       e.ProjectStatusChanged(**base, status=ProjectStatus.FAILED, reason="S3 gave up")])
+    await orch.idle()
+    assert orch.state.project.status == ProjectStatus.FAILED
+    assert len([x for x in orch.errors if x.startswith("refused")]) == 2
+
+
+async def test_repeated_audit_failures_signal(make_engine, new_project):
+    engine = make_engine()
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    for i in range(4):
+        await orch.append(e.AuditCompleted(ts=orch.now(), project_id="p-test", unit_id=k, result=d.AuditResult(
+            unit_id=k, level="unit", passed=False, results=[], summary=f"fail {i}")))
+    await orch.idle()
+    sigs = [x for x in orch.state.signals.values() if x.trigger == e.AlgedonicTrigger.REPEATED_AUDIT_FAILURE]
+    assert len(sigs) == 1 and "3 times" in sigs[0].detail
+
+
+async def test_policy_violation_signal_and_stop(make_engine, new_project, runner):
+    engine = make_engine()
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    await orch.append(e.PolicyViolationBlocked(ts=orch.now(), project_id="p-test", unit_id=k, tool_name="Write",
+                                               detail="C:/Windows/x outside the workspace"))
+    await orch.idle()
+    [ap] = orch.state.pending_approvals(k)
+    assert ap.request.options == ["continue", "stop"]
+    await orch.resolve_approval(ap.id, approved=False, choice="stop")
+    await orch.idle()
+    assert orch.state.project.status == ProjectStatus.FAILED and orch.state.cancelled
+
+
+async def test_agent_raised_signal_gets_an_approval_and_parks_the_unit(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1)
+    await orch.append(e.AlgedonicSignalRaised(ts=orch.now(), project_id="p-test", unit_id=k, signal_id="s-agent",
+                                              trigger=e.AlgedonicTrigger.S3_S4_DEADLOCK, detail="stuck"))
+    await poke(orch, k)
+    await orch.idle()
+    assert runner.calls == []
+    [ap] = orch.state.pending_approvals(k)
+    assert ap.id == "ap-s-agent"
+    await orch.resolve_approval(ap.id, approved=True, choice="continue")
+    await orch.idle()
+    assert len(runner.calls) == 1
+
+
+# ------------------------------------------------------------------ approvals and permissions (Q33)
+async def test_permission_scopes(make_engine, new_project):
+    engine = make_engine()
+    orch = await new_project(engine)
+    a, b = await spawn_children(orch, 2)
+
+    async def answer(scope):
+        while not orch.state.pending_approvals():
+            await asyncio.sleep(0)
+        [ap] = orch.state.pending_approvals()
+        await orch.resolve_approval(ap.id, approved=True, scope=scope)
+
+    # once: asked again next time
+    res, _ = await asyncio.gather(orch.request_permission(a, "Bash", {"command": "npm i"}),
+                                  answer(e.ApprovalScope.ONCE))
+    assert res.approved and res.scope == e.ApprovalScope.ONCE
+    assert not orch.state.has_grant("Bash", a)
+    # unit: covers this unit only
+    await asyncio.gather(orch.request_permission(a, "Bash", {"command": "npm i"}), answer(e.ApprovalScope.UNIT))
+    again = await orch.request_permission(a, "Bash", {"command": "npm test"})
+    assert again.approval_id == "standing-grant"
+    assert not orch.state.has_grant("Bash", b)
+    # run: covers every unit
+    await asyncio.gather(orch.request_permission(b, "WebFetch", {"url": "x"}), answer(e.ApprovalScope.RUN))
+    assert (await orch.request_permission(a, "WebFetch", {"url": "y"})).approved
+    assert [ap.request.detail for ap in orch.state.approvals.values()][0] == "npm i"
+
+
+async def test_resolving_unknown_or_resolved_approval_is_refused(make_engine, new_project):
+    engine = make_engine()
+    orch = await new_project(engine)
+    with pytest.raises(EngineError):
+        await orch.resolve_approval("nope", approved=True)
+    await orch.append(e.ApprovalRequested(ts=orch.now(), project_id="p-test", unit_id="u-root", approval_id="ap1",
+                                          kind=e.ApprovalKind.ESCALATION, title="t", detail="d"))
+    await orch.idle()
+    await orch.resolve_approval("ap1", approved=True)
+    await orch.idle()
+    with pytest.raises(EngineError):
+        await orch.resolve_approval("ap1", approved=True)
+
+
+# ------------------------------------------------------------------ follow-up queue (Q62)
+async def test_change_requests_wait_for_ready_and_run_in_order(make_engine, new_project):
+    classify = FnDriver(Role.S5, ["follow_up_received"], _classify)
+    engine = make_engine([classify])
+    orch = await new_project(engine)
+    s = orch.state
+    await orch.append(e.ProjectStatusChanged(ts=orch.now(), project_id="p-test", status=ProjectStatus.RUNNING))
+    f1 = await orch.follow_up("Add dark mode")
+    f2 = await orch.follow_up("Add CSV export")
+    await orch.idle()
+    assert [c.follow_up_id for c in s.queued_change_requests()] == [f1, f2]
+    assert not [a for a in s.pending_approvals() if a.request.kind == e.ApprovalKind.CHANGE_REQUEST]
+
+    # the root reaches Final: Ready, then the head of the queue asks for approval
+    await orch.append(e.UnitStateChanged(ts=orch.now(), project_id="p-test", unit_id="u-root",
+                                         state=UnitState.FINAL))
+    await orch.idle()
+    assert s.project.status == ProjectStatus.READY
+    [ap] = [a for a in s.pending_approvals() if a.request.kind == e.ApprovalKind.CHANGE_REQUEST]
+    assert ap.request.detail == "Add dark mode"
+    await orch.resolve_approval(ap.id, approved=True)
+    await orch.idle()
+    assert s.project.status == ProjectStatus.RUNNING
+    assert s.running_change_request().follow_up_id == f1
+    assert not [a for a in s.pending_approvals() if a.request.kind == e.ApprovalKind.CHANGE_REQUEST]
+
+    await orch.append(e.UnitStateChanged(ts=orch.now(), project_id="p-test", unit_id="u-root",
+                                         state=UnitState.FINAL))
+    await orch.idle()
+    assert s.change_requests[f"cr-{f1}"].status.value == "completed"
+    [ap2] = [a for a in s.pending_approvals() if a.request.kind == e.ApprovalKind.CHANGE_REQUEST]
+    assert ap2.request.detail == "Add CSV export"
+    await orch.resolve_approval(ap2.id, approved=False)
+    await orch.idle()
+    assert s.change_requests[f"cr-{f2}"].status.value == "declined"
+    assert s.project.status == ProjectStatus.READY
+
+
+async def test_questions_are_answered_even_while_paused(make_engine, new_project):
+    async def answer(event, view, runner):
+        if event.type == "follow_up_received":
+            return await _classify(event, view, runner)
+        await call(view, runner, Role.S5, "answer")
+        return [ev(e.QuestionAnswered, view, None, follow_up_id=event.follow_up_id, answer="42")]
+
+    engine = make_engine([FnDriver(Role.S5, ["follow_up_received", "follow_up_classified"], answer)])
+    orch = await new_project(engine)
+    await orch.control("pause")
+    fid = await orch.follow_up("What is it?")
+    await orch.idle()
+    assert orch.state.follow_ups[fid].answer == "42"
+
+
+async def _classify(event, view, runner):
+    kind = d.FollowUpKind.QUESTION if event.text.endswith("?") else d.FollowUpKind.CHANGE_REQUEST
+    return [ev(e.FollowUpClassified, view, None, follow_up_id=event.follow_up_id,
+               classification=d.FollowUpClassification(kind=kind, reason="scripted"))]
+
+
+async def test_reclassify_by_user(make_engine, new_project):
+    engine = make_engine([FnDriver(Role.S5, ["follow_up_received"], _classify)])
+    orch = await new_project(engine)
+    fid = await orch.follow_up("Tell me about it?")
+    await orch.idle()
+    await orch.reclassify(fid, d.FollowUpKind.CHANGE_REQUEST)
+    await orch.idle()
+    f = orch.state.follow_ups[fid]
+    assert f.kind == d.FollowUpKind.CHANGE_REQUEST and f.overridden_by_user
+    assert [c.follow_up_id for c in orch.state.queued_change_requests()] == [fid]
+
+
+# ------------------------------------------------------------------ crash recovery (Q39)
+async def test_restart_closes_open_calls_and_reruns_unfinished_jobs(tmp_path, clock, workspace, new_project):
+    runner1 = ScriptedRunner()
+    drv = leaf_driver()
+    engine1 = Engine(runner=runner1, drivers=[drv], clock=clock, workspace_factory=lambda p: workspace)
+    orch = await new_project(engine1)
+    [k] = await spawn_children(orch, 1)
+    runner1.hold()
+    await poke(orch, k)
+    await asyncio.wait_for(runner1.started.wait(), 1)
+    seq_before = orch.state.last_seq
+    await engine1.close()  # "crash": the call never finishes and the job is never marked done
+
+    runner2 = ScriptedRunner()
+    drv2 = leaf_driver()
+    engine2 = Engine(runner=runner2, drivers=[drv2], clock=clock, workspace_factory=lambda p: workspace)
+    try:
+        orch2 = await engine2.open_project(str(tmp_path / "p-test"), "p-test")
+        await orch2.idle()
+        s = orch2.state
+        assert s.last_seq > seq_before
+        interrupted = [x for x in s.recent_events(k) if x.type == "agent_call_finished"]
+        assert interrupted and interrupted[0].error.startswith("interrupted")
+        assert s.calls_in_flight == {}
+        # the unfinished job ran again, resuming the session the first call created
+        assert len(runner2.calls) == 1 and runner2.calls[0][2] is True
+        assert k in s.submissions
+        assert await orch2.store.pending_jobs("p-test") == []
+    finally:
+        await engine2.close()
+
+
+async def test_open_unknown_project_is_refused(tmp_path, runner, clock):
+    engine = Engine(runner=runner, clock=clock)
+    with pytest.raises(EngineError):
+        await engine.open_project(str(tmp_path / "nothing"), "p-x")
+    await engine.close()

@@ -31,6 +31,22 @@ CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events
 BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events
 BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;
+
+-- Orchestrator bookkeeping, not part of the event log: which events have been reacted to, and
+-- which role-driver jobs they started, so a restart re-runs only unfinished work (Q39).
+CREATE TABLE IF NOT EXISTS dispatch_cursor (
+    project_id TEXT PRIMARY KEY,
+    seq        INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    project_id TEXT    NOT NULL,
+    seq        INTEGER NOT NULL,
+    role       TEXT    NOT NULL,
+    unit_id    TEXT    NOT NULL,
+    status     TEXT    NOT NULL DEFAULT 'pending',
+    error      TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (project_id, seq, role, unit_id)
+);
 """
 
 _CLOSED = object()
@@ -123,7 +139,13 @@ class SqliteEventStore:
         return (await self.append_many([event]))[0]
 
     async def append_many(self, events: list[Event]) -> list[Event]:
-        """Append several events in one transaction (all or nothing), in order."""
+        """Append several events in one transaction (all or nothing), in order.
+
+        Shielded: if the caller is cancelled, the transaction still finishes and the events are published.
+        """
+        return await asyncio.shield(asyncio.ensure_future(self._append_many(events)))
+
+    async def _append_many(self, events: list[Event]) -> list[Event]:
         stored: list[Event] = []
         async with self._lock:
             # BEGIN IMMEDIATE takes the write lock first, so seq stays correct even if
@@ -173,6 +195,49 @@ class SqliteEventStore:
         async with self._db.execute("SELECT COALESCE(MAX(seq), 0) FROM events WHERE project_id = ?", (project_id,)) as cur:
             return (await cur.fetchone())[0]
 
+    # ------------------------------------------------------------ dispatch bookkeeping
+    async def dispatch_cursor(self, project_id: str) -> int:
+        async with self._db.execute("SELECT seq FROM dispatch_cursor WHERE project_id = ?", (project_id,)) as cur:
+            row = await cur.fetchone()
+        return row[0] if row else 0
+
+    async def record_dispatch(self, project_id: str, seq: int, jobs: list[tuple[str, str]]) -> None:
+        """Atomically mark `seq` as reacted to and record the (driver, unit_id) jobs it started."""
+        await asyncio.shield(asyncio.ensure_future(self._record_dispatch(project_id, seq, jobs)))
+
+    async def _record_dispatch(self, project_id: str, seq: int, jobs: list[tuple[str, str]]) -> None:
+        async with self._lock:
+            await self._db.execute("BEGIN IMMEDIATE")
+            try:
+                await self._db.executemany(
+                    "INSERT OR IGNORE INTO jobs (project_id, seq, role, unit_id) VALUES (?, ?, ?, ?)",
+                    [(project_id, seq, role, unit_id) for role, unit_id in jobs],
+                )
+                await self._db.execute(
+                    "INSERT INTO dispatch_cursor (project_id, seq) VALUES (?, ?) "
+                    "ON CONFLICT(project_id) DO UPDATE SET seq = MAX(seq, excluded.seq)",
+                    (project_id, seq),
+                )
+                await self._db.execute("COMMIT")
+            except BaseException:
+                await self._db.execute("ROLLBACK")
+                raise
+
+    async def finish_job(self, project_id: str, seq: int, role: str, unit_id: str, *, error: str = "") -> None:
+        async with self._lock:
+            await self._db.execute(
+                "UPDATE jobs SET status = ?, error = ? WHERE project_id = ? AND seq = ? AND role = ? AND unit_id = ?",
+                ("failed" if error else "done", error, project_id, seq, role, unit_id),
+            )
+
+    async def pending_jobs(self, project_id: str) -> list[tuple[int, str, str]]:
+        """(seq, role, unit_id) of jobs recorded but not finished, oldest first."""
+        async with self._db.execute(
+            "SELECT seq, role, unit_id FROM jobs WHERE project_id = ? AND status = 'pending' ORDER BY seq, role",
+            (project_id,),
+        ) as cur:
+            return [tuple(row) async for row in cur]
+
     def _attach(self, fanout: _Fanout) -> None:
         self._fanouts.append(fanout)
 
@@ -182,7 +247,11 @@ class SqliteEventStore:
 
 
 class StoreHub:
-    """Several stores (one per workspace) behind one live stream, for the API."""
+    """Several stores (one per workspace) behind one `EventStore`, routed by project id.
+
+    The engine hands this to the runner (`ClaudeCodeRunner(engine.hub)`), so tool calls relayed from
+    the MCP server and hook processes are written by the engine's own store for that project.
+    """
 
     def __init__(self) -> None:
         self._fanout = _Fanout()
@@ -202,6 +271,23 @@ class StoreHub:
 
     def subscribe(self, project_id: str | None = None) -> Subscription:
         return self._fanout.add(project_id)
+
+    async def append(self, event: Event) -> Event:
+        return await self._route(event.project_id).append(event)
+
+    async def append_many(self, events: list[Event]) -> list[Event]:
+        if len({ev.project_id for ev in events}) > 1:
+            raise ValueError("append_many takes events of one project")
+        return await self._route(events[0].project_id).append_many(events) if events else []
+
+    async def read(self, project_id: str, *, after_seq: int = 0) -> list[Event]:
+        return await self._route(project_id).read(project_id, after_seq=after_seq)
+
+    def _route(self, project_id: str) -> SqliteEventStore:
+        store = self.stores.get(project_id)
+        if store is None:
+            raise KeyError(f"project {project_id} is not open")
+        return store
 
 
 async def stream_from(store: SqliteEventStore | StoreHub, project_id: str, after_seq: int = 0) -> AsyncIterator[Event]:

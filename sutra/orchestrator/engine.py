@@ -1,0 +1,781 @@
+"""The event-driven orchestrator (Q38): no timers, only reactions to appended events.
+
+For every event, in seq order, a project's orchestrator:
+1. applies it to the projection;
+2. runs the engine's own mechanical reactions (signals, approvals, ledger moves, project
+   status, the change-request queue, workspace snapshots);
+3. wakes every role driver whose `triggers()` include the event type, as a job for one unit.
+
+Jobs for the same (unit, role) run one at a time, since a CLI session takes one turn at a
+time. Each job waits at a gate while its unit is paused, cancelled, rate-limited or waiting
+for a signal decision. Drivers return events; the engine guards them (depth cap, budget,
+policy narrowing) and appends what passes. Every agent call goes through `MeteredRunner`.
+
+Crash recovery (Q39): the projection is rebuilt by replay, calls left open are closed,
+events after the dispatch cursor are reacted to again, and unfinished jobs re-run (drivers
+resume their sessions).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from collections.abc import Callable, Iterable, Sequence
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+from sutra.core import events as e
+from sutra.core.documents import FollowUpClassification, FollowUpKind, Policy, PolicyLayerKind, Verdict
+from sutra.core.domain import BudgetBundle, ProjectStatus, UnitKind, UnitState
+from sutra.core.protocols import AgentRunner, RoleDriver, WorkspaceManager
+from sutra.core.settings import BUDGET_PRESETS, Settings
+from sutra.orchestrator import guards, ledger, signals, splits
+from sutra.orchestrator.clock import Clock, SystemClock
+from sutra.orchestrator.context import unit_view
+from sutra.orchestrator.metered import EngineUnitRunner
+from sutra.store.projection import (
+    ChangeRequestStatus,
+    ProjectState,
+    change_request_approval_id,
+    signal_approval_id,
+)
+from sutra.store.sqlite import SqliteEventStore, StoreHub, Subscription
+
+log = logging.getLogger("sutra.orchestrator")
+
+ROOT_UNIT_ID = "u-root"
+ROOT_PATH = "units/root"
+# Events whose jobs run whatever the unit's state: follow-ups are answered at any time (Q62),
+# and the failure analysis must run after a stop.
+ANY_TIME_EVENTS = frozenset({"follow_up_received", "follow_up_classified", "project_status_changed"})
+PERMISSION_OPTIONS = ["once", "unit", "run", "deny"]
+
+
+class EngineError(Exception):
+    """A request the engine refuses (unknown id, wrong state). The API maps it to 4xx."""
+
+
+class Limiter:
+    """Global cap on concurrent CLI calls (Q18); the limit can change while running."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.running = 0
+        self.peak = 0
+        self._cond = asyncio.Condition()
+
+    async def __aenter__(self) -> None:
+        async with self._cond:
+            await self._cond.wait_for(lambda: self.running < self.limit)
+            self.running += 1
+            self.peak = max(self.peak, self.running)
+
+    async def __aexit__(self, *exc: object) -> None:
+        async with self._cond:
+            self.running -= 1
+            self._cond.notify_all()
+
+    async def set_limit(self, limit: int) -> None:
+        async with self._cond:
+            self.limit = limit
+            self._cond.notify_all()
+
+
+def root_policy(org: Policy, brief: Policy) -> Policy:
+    """The root unit's policy: the goal brief inside the organisation policy (only narrows both)."""
+    connectors = [c for c in org.allowed_connectors if not brief.allowed_connectors or c in brief.allowed_connectors]
+    forbidden = list(dict.fromkeys([*org.forbidden, *brief.forbidden]))
+    return Policy(kind=PolicyLayerKind.CHILD_IDENTITY, rules=list(dict.fromkeys([*org.rules, *brief.rules])),
+                  forbidden=forbidden, allowed_connectors=connectors,
+                  outbound_requires_approval=org.outbound_requires_approval or brief.outbound_requires_approval,
+                  scope=brief.scope)
+
+
+class Engine:
+    """Owns every open project, the shared runner, the concurrency cap and the rate-limit pause."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings | None = None,
+        runner: AgentRunner,
+        drivers: Iterable[RoleDriver] = (),
+        clock: Clock | None = None,
+        workspace_factory: Callable[[str], WorkspaceManager | None] | None = None,
+    ) -> None:
+        self.settings = settings or Settings()
+        self.runner = runner
+        self.drivers: list[RoleDriver] = list(drivers)
+        self.clock: Clock = clock or SystemClock()
+        self.workspace_factory = workspace_factory
+        self.limiter = Limiter(self.settings.max_concurrent_calls)
+        self.hub = StoreHub()
+        self.projects: dict[str, ProjectOrchestrator] = {}
+        self.rate_limited = False
+        self._rate_limit_done: asyncio.Event | None = None
+        self._connectors: list[str] | None = None
+
+    async def connectors(self) -> list[str]:
+        """Connectors the user's CLI can see, discovered once (free, from the init message; F1)."""
+        if self._connectors is None:
+            try:
+                self._connectors = list(await self.runner.discover_connectors())
+            except Exception as exc:
+                log.warning("connector discovery failed: %s", exc)
+                return []
+        return self._connectors
+
+    # ------------------------------------------------------------ projects
+    async def create_project(self, *, name: str, goal: str, workspace: str, budget: BudgetBundle,
+                             goal_brief: Policy, project_id: str | None = None) -> ProjectOrchestrator:
+        project_id = project_id or f"p-{uuid.uuid4().hex[:8]}"
+        if project_id in self.projects:
+            raise EngineError(f"project {project_id} is already open")
+        Path(workspace).mkdir(parents=True, exist_ok=True)
+        store = await SqliteEventStore.open(Path(workspace) / ".sutra" / "sutra.db")
+        if await store.last_seq(project_id):
+            await store.close()
+            raise EngineError(f"project {project_id} already exists in {workspace}")
+        orch = await self._open(store, project_id)
+        now = self.clock.now()
+        org = self.settings.organisation_policy
+        await orch.append(
+            e.ProjectCreated(ts=now, project_id=project_id, name=name, goal=goal, workspace=str(workspace),
+                             budget=budget, goal_brief=goal_brief, organisation_policy=org),
+            e.UnitCreated(ts=now, project_id=project_id, unit_id=ROOT_UNIT_ID, parent_id=None, depth=0,
+                          title="Root", path=ROOT_PATH, policy=root_policy(org, goal_brief)),
+            ledger.root_allocation(project_id, ROOT_UNIT_ID, budget, self.settings.reserve_fraction, now),
+        )
+        await orch.wait_applied(3)
+        return orch
+
+    async def open_project(self, workspace: str, project_id: str) -> ProjectOrchestrator:
+        """Reopen a project from its workspace: replay, then resume unfinished work (Q39)."""
+        if project_id in self.projects:
+            return self.projects[project_id]
+        store = await SqliteEventStore.open(Path(workspace) / ".sutra" / "sutra.db")
+        if not await store.last_seq(project_id):
+            await store.close()
+            raise EngineError(f"no project {project_id} in {workspace}")
+        return await self._open(store, project_id)
+
+    async def _open(self, store: SqliteEventStore, project_id: str) -> ProjectOrchestrator:
+        orch = ProjectOrchestrator(self, store, project_id)
+        self.projects[project_id] = orch
+        self.hub.add(project_id, store)
+        await orch.start()
+        return orch
+
+    def project(self, project_id: str) -> ProjectOrchestrator:
+        try:
+            return self.projects[project_id]
+        except KeyError:
+            raise EngineError(f"unknown project {project_id}") from None
+
+    async def close(self) -> None:
+        for orch in list(self.projects.values()):
+            await orch.close()
+        self.projects.clear()
+
+    async def update_settings(self, settings: Settings) -> None:
+        self.settings = settings
+        await self.limiter.set_limit(settings.max_concurrent_calls)
+
+    # ------------------------------------------------------------ rate limits (Q54)
+    async def rate_limit_pause(self, seconds: float, detail: str) -> None:
+        """Pause every project's queue until the resume time, then resume. Concurrent callers share one pause."""
+        if self._rate_limit_done is not None:
+            await self._rate_limit_done.wait()
+            return
+        done = self._rate_limit_done = asyncio.Event()
+        try:
+            resume_at = self.clock.now() + timedelta(seconds=seconds)
+            self.rate_limited = True
+            active = [o for o in self.projects.values() if not o.closed]
+            for o in active:
+                await o.append(e.RateLimitPaused(ts=self.clock.now(), project_id=o.project_id,
+                                                 resume_at=resume_at, detail=detail))
+            await self.clock.sleep(seconds)
+            self.rate_limited = False
+            for o in active:
+                if not o.closed:
+                    await o.append(e.RateLimitResumed(ts=self.clock.now(), project_id=o.project_id))
+        finally:
+            self.rate_limited = False
+            self._rate_limit_done = None
+            done.set()
+            for o in self.projects.values():
+                await o.notify()
+
+
+class Job:
+    def __init__(self, driver: RoleDriver, event: e.EventBase, unit_id: str) -> None:
+        self.driver = driver
+        self.event = event
+        self.unit_id = unit_id
+        self.parked = False
+
+    @property
+    def key(self) -> tuple[str, str]:
+        """Session lock: one turn at a time per (unit, role)."""
+        return (self.unit_id, str(self.driver.role))
+
+
+def driver_keys(drivers: Sequence[RoleDriver]) -> dict[str, RoleDriver]:
+    """Stable names for drivers ('s3', 's3#2' for a second S3 driver), stored with each job."""
+    out: dict[str, RoleDriver] = {}
+    for d in drivers:
+        base = getattr(d, "name", None) or str(d.role)
+        key, n = base, 1
+        while key in out:
+            n += 1
+            key = f"{base}#{n}"
+        out[key] = d
+    return out
+
+
+class ProjectOrchestrator:
+    def __init__(self, engine: Engine, store: SqliteEventStore, project_id: str) -> None:
+        self.engine = engine
+        self.store = store
+        self.project_id = project_id
+        self.state = ProjectState()
+        self.closed = False
+        self._sub: Subscription | None = None
+        self._consumer: asyncio.Task | None = None
+        self._cond = asyncio.Condition()
+        self._jobs: dict[asyncio.Task, Job] = {}
+        self._locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._processing = False
+        self._side_tasks: set[asyncio.Task] = set()
+        self._paired_signals: set[str] = set()  # signals appended together with their approval
+        self._top_ups: dict[str, BudgetBundle] = {}  # follow_up_id -> change-request budget (see Q-E5)
+        self.errors: list[str] = []
+
+    @property
+    def settings(self) -> Settings:
+        return self.engine.settings
+
+    def now(self):
+        return self.engine.clock.now()
+
+    # ------------------------------------------------------------ lifecycle
+    async def start(self) -> None:
+        self._sub = self.store.subscribe(self.project_id)  # before reading: no gap
+        events = await self.store.read(self.project_id)
+        self.state = ProjectState.from_events(events)
+        if events:
+            await self._recover(events)
+        self._consumer = asyncio.create_task(self._consume(), name=f"orchestrator {self.project_id}")
+
+    async def _recover(self, events: list[e.EventBase]) -> None:
+        now = self.now()
+        closing: list[e.EventBase] = [
+            e.AgentCallFinished(ts=now, project_id=self.project_id, unit_id=c.unit_id, call_id=c.call_id, role=c.role,
+                                ok=False, cost_usd=0.0, turns=0, duration_ms=0, error="interrupted: Sutra restarted")
+            for c in self.state.calls_in_flight.values()
+        ]
+        if self.state.rate_limited:
+            closing.append(e.RateLimitResumed(ts=now, project_id=self.project_id))
+        for ev in await self.append(*closing):  # apply now, so re-run jobs see the closed calls
+            self.state.apply(ev)
+            await self._process(ev)
+        by_seq = {ev.seq: ev for ev in events}
+        keys = driver_keys(self.engine.drivers)
+        for seq, key, unit_id in await self.store.pending_jobs(self.project_id):
+            driver = keys.get(key)
+            if driver is not None and seq in by_seq and unit_id in self.state.units:
+                self._spawn(Job(driver, by_seq[seq], unit_id))
+        cursor = await self.store.dispatch_cursor(self.project_id)
+        for ev in events:
+            if ev.seq > cursor:
+                await self._process(ev)
+
+    async def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        for task in [*self._jobs, *self._side_tasks]:
+            task.cancel()
+        if self._consumer:
+            self._consumer.cancel()
+        await asyncio.gather(*self._jobs, *self._side_tasks, *(t for t in [self._consumer] if t),
+                             return_exceptions=True)
+        if self._sub:
+            self._sub.close()
+        self.engine.projects.pop(self.project_id, None)
+        self.engine.hub.remove(self.project_id)
+        await self.store.close()
+
+    # ------------------------------------------------------------ appending and waiting
+    async def append(self, *events: e.EventBase) -> list[e.EventBase]:
+        if not events:
+            return []
+        return await self.store.append_many(list(events))
+
+    async def notify(self) -> None:
+        async with self._cond:
+            self._cond.notify_all()
+
+    async def wait_applied(self, seq: int) -> None:
+        """Wait until the projection has applied `seq` (never call from the consumer itself)."""
+        async with self._cond:
+            await self._cond.wait_for(lambda: self.state.last_seq >= seq or self.closed)
+
+    async def settled(self) -> None:
+        """Wait until the consumer has applied and reacted to everything appended so far."""
+        async with self._cond:
+            await self._cond.wait_for(lambda: self.closed or (
+                not self._processing and (self._sub is None or self._sub.queue.empty())))
+
+    async def idle(self, timeout: float = 5.0) -> None:
+        """Wait until every appended event is processed and every job is finished or parked (tests, shutdown)."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            busy_jobs = [t for t, j in self._jobs.items() if not j.parked]
+            behind = self.state.last_seq < await self.store.last_seq(self.project_id)
+            if not busy_jobs and not behind and not self._processing and not self._side_tasks:
+                await asyncio.sleep(0)
+                if (not [t for t, j in self._jobs.items() if not j.parked] and not self._processing
+                        and self.state.last_seq >= await self.store.last_seq(self.project_id)):
+                    return
+            if loop.time() > deadline:
+                raise TimeoutError(f"project {self.project_id} not idle: jobs={len(busy_jobs)} behind={behind}")
+            await asyncio.sleep(0.001)
+
+    # ------------------------------------------------------------ the loop
+    async def _consume(self) -> None:
+        assert self._sub is not None
+        async for ev in self._sub:
+            try:
+                self._processing = True
+                if ev.seq <= self.state.last_seq:
+                    continue
+                if ev.seq != self.state.last_seq + 1:  # appended by another connection: catch up in order
+                    for missed in await self.store.read(self.project_id, after_seq=self.state.last_seq):
+                        if missed.seq >= ev.seq:
+                            break
+                        self.state.apply(missed)
+                        await self._process(missed)
+                self.state.apply(ev)
+                await self.notify()
+                await self._process(ev)
+            except Exception as exc:  # keep the loop alive; record what went wrong
+                log.exception("orchestrator failed on event %s", ev.seq)
+                self.errors.append(f"seq {ev.seq}: {type(exc).__name__}: {exc}")
+            finally:
+                self._processing = False
+                await self.notify()
+
+    async def _process(self, ev: e.EventBase) -> None:
+        reactions, veto = await self._react(ev)
+        if reactions:
+            await self.append(*reactions)
+        jobs = [] if veto else self._jobs_for(ev)
+        await self.store.record_dispatch(self.project_id, ev.seq, [(self._key_of(j.driver), j.unit_id) for j in jobs])
+        for job in jobs:
+            self._spawn(job)
+
+    def _key_of(self, driver: RoleDriver) -> str:
+        return next(k for k, d in driver_keys(self.engine.drivers).items() if d is driver)
+
+    def _jobs_for(self, ev: e.EventBase) -> list[Job]:
+        jobs = []
+        for driver in self.engine.drivers:
+            if ev.type not in driver.triggers():
+                continue
+            target = getattr(driver, "target_unit", None)
+            if callable(target):
+                unit_id = target(ev, self.state)
+            else:
+                unit_id = ev.unit_id or self.state.project.root_unit_id
+            if unit_id is not None and unit_id in self.state.units:
+                jobs.append(Job(driver, ev, unit_id))
+        return jobs
+
+    def _spawn(self, job: Job) -> None:
+        task = asyncio.create_task(self._run_job(job), name=f"{job.driver.role}@{job.unit_id}#{job.event.seq}")
+        self._jobs[task] = job
+        task.add_done_callback(lambda t: self._jobs.pop(t, None))
+
+    async def _run_job(self, job: Job) -> None:
+        lock = self._locks.setdefault(job.key, asyncio.Lock())
+        error = ""
+        any_time = job.event.type in ANY_TIME_EVENTS
+        try:
+            job.parked = True  # waiting for the session lock counts as parked
+            async with lock:
+                job.parked = False
+                if not await self.wait_gate(job.unit_id, any_time=any_time, job=job):
+                    return
+                view = unit_view(self.state, job.unit_id, self.settings)
+                runner = EngineUnitRunner(self, job.unit_id, any_time=any_time, job=job)
+                produced = await job.driver.handle(job.event, view, runner)
+                await self.submit(produced or [])
+        except asyncio.CancelledError:
+            error = "cancelled"
+            raise
+        except Exception as exc:
+            log.exception("driver %s failed on %s", job.driver.role, job.event.type)
+            error = f"{type(exc).__name__}: {exc}"
+            self.errors.append(f"{job.driver.role}@{job.unit_id} on {job.event.type}: {error}")
+        finally:
+            if not self.closed:
+                try:
+                    await self.store.finish_job(self.project_id, job.event.seq, self._key_of(job.driver),
+                                                job.unit_id, error=error)
+                except Exception:  # store closed during shutdown
+                    pass
+
+    async def submit(self, events: Sequence[e.EventBase]) -> list[e.EventBase]:
+        """Guard events proposed by a driver (or tool handler) and append what passes."""
+        if not events:
+            return []
+        now = self.now()  # the engine's clock stamps every event it appends
+        result = guards.check(self.state, [ev.model_copy(update={"ts": now}) for ev in events], self.settings)
+        for ev, why in result.refused:
+            log.warning("refused %s for %s: %s", ev.type, ev.unit_id, why)
+            self.errors.append(f"refused {ev.type} for {ev.unit_id}: {why}")
+        stored = await self.append(*result.accepted)
+        if result.signals:
+            await self.raise_signals(result.signals, seq_hint=self.state.last_seq)
+        return stored
+
+    # ------------------------------------------------------------ gate
+    def blocked_reason(self, unit_id: str, *, any_time: bool = False) -> str | None:
+        s = self.state
+        if self.closed:
+            return "closed"
+        if self.engine.rate_limited:
+            return "rate limit"
+        if any_time:
+            return None
+        if s.is_cancelled(unit_id):
+            return "cancelled"
+        if s.is_paused(unit_id):
+            return "paused"
+        for ap in s.pending_signal_approvals(unit_id):
+            sig = s.signals.get(ap.id.removeprefix("ap-"))
+            if (sig is not None and sig.trigger == e.AlgedonicTrigger.LOW_BUDGET and sig.unit_id in s.units
+                    and ledger.exhausted(s, sig.unit_id, self.now()) is None):
+                continue  # low but not empty: keep working while the human decides
+            return "waiting for a signal decision"
+        return None
+
+    async def wait_gate(self, unit_id: str, *, any_time: bool = False, job: Job | None = None) -> bool:
+        """Wait while the unit can't work. False if it was cancelled (or the project closed)."""
+        async with self._cond:
+            while True:
+                why = self.blocked_reason(unit_id, any_time=any_time)
+                if why is None:
+                    if job:
+                        job.parked = False
+                    return True
+                if why in ("cancelled", "closed"):
+                    return False
+                if job:
+                    job.parked = True
+                await self._cond.wait()
+
+    # ------------------------------------------------------------ reactions
+    async def _react(self, ev: e.EventBase) -> tuple[list[e.EventBase], bool]:
+        s, now, out = self.state, self.now(), []
+        specs = signals.detect(s, ev, self.settings)
+        veto = any(sp.veto_dispatch for sp in specs)
+        out += self._signal_events(specs, seq_hint=ev.seq)
+
+        match ev:
+            case e.AlgedonicSignalRaised(signal_id=sid, unit_id=uid, trigger=trigger, detail=detail):
+                if sid not in self._paired_signals and signal_approval_id(sid) not in s.approvals:
+                    # raised by an agent (raise_signal tool) or a driver: open its approval
+                    out.append(self._signal_approval(sid, uid, trigger, detail, title=_title(trigger),
+                                                     options=[signals.CONTINUE, signals.STOP]))
+            case e.DesignProposed(unit_id=uid):
+                if not any(a.pending and a.request.kind == e.ApprovalKind.DESIGN for a in s.approvals.values()):
+                    n = len(ev.structure.children)
+                    titles = ", ".join(c.title for c in ev.structure.children)
+                    out.append(e.ApprovalRequested(
+                        ts=now, project_id=self.project_id, unit_id=uid, approval_id=f"ap-design-{ev.seq}",
+                        kind=e.ApprovalKind.DESIGN, title="Approve identity and first structure",
+                        detail=f"{n} units: {titles}", options=["approve", "edit", "cancel"]))
+            case e.DesignDecided(approved=True) if s.project.status == ProjectStatus.INTAKE:
+                out += await self._snapshot("intake approved")
+                out.append(self._status(ProjectStatus.RUNNING))
+                if s.design is not None:
+                    out += self._guarded(splits.split_events(s, s.design.structure, now))
+            case e.SplitDecided(unit_id=uid, verdict=verdict) if uid in s.units:
+                proposal = None
+                if verdict.verdict == Verdict.APPROVE:
+                    proposal = next((x.proposal for x in reversed(s.history[:-1])
+                                     if x.type == "split_proposed" and x.unit_id == uid), None)
+                elif verdict.verdict == Verdict.COUNTER and verdict.counter is not None:
+                    proposal = verdict.counter.model_copy(update={"unit_id": uid})
+                if proposal is not None:
+                    out += self._guarded(splits.split_events(s, proposal, now))
+            case e.ChangeRouted(route=route) if route.new_child is not None and route.at_unit_id in s.units:
+                created, _ = splits.child_events(s, route.at_unit_id, [route.new_child], now, set(s.units))
+                if s.units[route.at_unit_id].kind != UnitKind.VIABLE:
+                    created.insert(0, e.UnitKindChanged(ts=now, project_id=self.project_id,
+                                                        unit_id=route.at_unit_id, kind=UnitKind.VIABLE))
+                out += self._guarded(created)
+            case e.ApprovalResolved():
+                out += await self._on_approval_resolved(ev)
+            case e.ReworkRouted(to_unit_id=to, reason=reason) if to in s.units:
+                if (draw := ledger.rework_draw(s, to, self.settings.reserve_fraction, now, "rework")) is not None:
+                    out.append(draw)
+            case e.UnitStateChanged(unit_id=uid, state=state) if uid in s.units:
+                if state == UnitState.ACCEPTED and (ret := ledger.return_leftover(s, uid, now)) is not None:
+                    out.append(ret)
+                if (state == UnitState.FINAL and uid == s.project.root_unit_id
+                        and s.project.status != ProjectStatus.READY):
+                    cr = s.running_change_request()
+                    if cr is not None:
+                        out += await self._snapshot(f"change request {cr.id} end")
+                        out.append(e.ChangeRequestCompleted(ts=now, project_id=self.project_id,
+                                                            change_request_id=cr.id))
+                    else:
+                        out += await self._snapshot("final")
+                    out.append(self._status(ProjectStatus.READY))
+            case e.ProjectStatusChanged(status=ProjectStatus.READY):
+                out += self._next_change_request()
+            case e.FollowUpClassified(follow_up_id=fid, classification=FollowUpClassification(kind=kind)):
+                if kind == FollowUpKind.CHANGE_REQUEST and not any(
+                        c.follow_up_id == fid for c in s.change_requests.values()):
+                    f = s.follow_ups[fid]
+                    cid = f"cr-{fid}"
+                    out.append(e.ChangeRequestQueued(ts=now, project_id=self.project_id, change_request_id=cid,
+                                                     follow_up_id=fid, text=f.text,
+                                                     position=len(s.change_requests) + 1))
+            case e.ChangeRequestQueued():
+                if s.project.status == ProjectStatus.READY:
+                    out += self._next_change_request()
+            case e.ProjectCancelled(unit_id=uid):
+                self._side(self.engine.runner.cancel(self.project_id, uid))
+                await self.notify()
+            case e.ProjectResumed() | e.RateLimitResumed():
+                await self.notify()
+        return out, veto
+
+    def _guarded(self, events: list[e.EventBase]) -> list[e.EventBase]:
+        """Engine-built organisation changes pass the same guards as drivers' (limits become signals)."""
+        result = guards.check(self.state, events, self.settings)
+        for ev, why in result.refused:
+            self.errors.append(f"refused {ev.type} for {ev.unit_id}: {why}")
+        return result.accepted + self._signal_events(result.signals, seq_hint=self.state.last_seq)
+
+    async def _on_approval_resolved(self, ev: e.ApprovalResolved) -> list[e.EventBase]:
+        s, now, out = self.state, self.now(), []
+        view = s.approvals.get(ev.approval_id)
+        if view is None:
+            return out
+        req = view.request
+        if req.kind == e.ApprovalKind.SIGNAL:
+            choice = ev.choice or (signals.GRANT if ev.approved and signals.GRANT in req.options else "")
+            if choice == signals.GRANT and req.unit_id in s.units:
+                if (draw := ledger.grant_from_reserve(s, req.unit_id, now, "signal approved")) is not None:
+                    out.append(draw)
+            elif choice == signals.STOP or (not ev.approved and signals.STOP in req.options and not ev.choice):
+                out.append(e.ProjectCancelled(ts=now, project_id=self.project_id))
+                out.append(self._status(ProjectStatus.FAILED, reason=f"Stopped by the user: {req.title}"))
+        elif req.kind == e.ApprovalKind.CHANGE_REQUEST:
+            cr = next((c for c in s.change_requests.values() if change_request_approval_id(c.id) == ev.approval_id),
+                      None)
+            if cr is not None and ev.approved and cr.status == ChangeRequestStatus.QUEUED:
+                top_up = self._top_ups.pop(cr.follow_up_id, None) or BUDGET_PRESETS["small"]
+                out.append(e.BudgetToppedUp(ts=now, project_id=self.project_id, unit_id=s.project.root_unit_id,
+                                            amount=top_up, change_request_id=cr.id))
+                out += await self._snapshot(f"change request {cr.id} start")
+                out.append(e.ChangeRequestStarted(ts=now, project_id=self.project_id, change_request_id=cr.id))
+                out.append(self._status(ProjectStatus.RUNNING))
+            elif cr is not None and not ev.approved:
+                out += self._next_change_request(skip=cr.id)
+        await self.notify()
+        return out
+
+    def _next_change_request(self, skip: str | None = None) -> list[e.EventBase]:
+        """Ask to approve the head of the queue, once the project is Ready and nothing else is pending (Q62)."""
+        s = self.state
+        if s.running_change_request() is not None:
+            return []
+        if any(a.pending and a.request.kind == e.ApprovalKind.CHANGE_REQUEST for a in s.approvals.values()):
+            return []
+        queue = [c for c in s.queued_change_requests() if c.id != skip]
+        if not queue:
+            return []
+        cr = queue[0]
+        aid = change_request_approval_id(cr.id)
+        if aid in s.approvals:
+            return []
+        return [e.ApprovalRequested(ts=self.now(), project_id=self.project_id, unit_id=s.project.root_unit_id,
+                                    approval_id=aid, kind=e.ApprovalKind.CHANGE_REQUEST,
+                                    title="Approve change request", detail=cr.text, options=["approve", "deny"])]
+
+    async def _snapshot(self, label: str) -> list[e.EventBase]:
+        factory = self.engine.workspace_factory
+        ws = factory(self.state.project.workspace) if factory else None
+        if ws is None:
+            return []
+        try:
+            commit = await ws.snapshot(label)
+        except Exception as exc:
+            log.warning("snapshot %r failed: %s", label, exc)
+            self.errors.append(f"snapshot {label!r} failed: {exc}")
+            return []
+        return [e.WorkspaceSnapshotted(ts=self.now(), project_id=self.project_id, commit=commit, label=label)]
+
+    def _status(self, status: ProjectStatus, reason: str = "") -> e.ProjectStatusChanged:
+        return e.ProjectStatusChanged(ts=self.now(), project_id=self.project_id, status=status, reason=reason)
+
+    # ------------------------------------------------------------ signals
+    def _signal_events(self, specs: list[signals.SignalSpec], *, seq_hint: int) -> list[e.EventBase]:
+        out: list[e.EventBase] = []
+        for i, sp in enumerate(specs):
+            sid = f"sig-{seq_hint}-{i}"
+            if sid in self.state.signals:
+                continue
+            self._paired_signals.add(sid)
+            out.append(e.AlgedonicSignalRaised(ts=self.now(), project_id=self.project_id, unit_id=sp.unit_id,
+                                               signal_id=sid, trigger=sp.trigger, detail=sp.detail))
+            out.append(self._signal_approval(sid, sp.unit_id, sp.trigger, sp.detail, sp.title, sp.options))
+        return out
+
+    def _signal_approval(self, sid: str, unit_id: str | None, trigger: e.AlgedonicTrigger, detail: str, title: str,
+                         options: list[str]) -> e.ApprovalRequested:
+        return e.ApprovalRequested(ts=self.now(), project_id=self.project_id, unit_id=unit_id,
+                                   approval_id=signal_approval_id(sid), kind=e.ApprovalKind.SIGNAL, title=title,
+                                   detail=detail, options=options)
+
+    async def raise_signals(self, specs: list[signals.SignalSpec], *, seq_hint: int) -> None:
+        # Signals raised outside the consumer get a unique suffix so ids never collide.
+        suffix = uuid.uuid4().hex[:6]
+        events = self._signal_events(specs, seq_hint=seq_hint)
+        renamed: list[e.EventBase] = []
+        for ev in events:
+            if isinstance(ev, e.AlgedonicSignalRaised):
+                ev = ev.model_copy(update={"signal_id": f"{ev.signal_id}-{suffix}"})
+                self._paired_signals.add(ev.signal_id)
+            elif isinstance(ev, e.ApprovalRequested):
+                ev = ev.model_copy(update={"approval_id": f"{ev.approval_id}-{suffix}"})
+            renamed.append(ev)
+        await self.append(*renamed)
+
+    def _side(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._side_tasks.add(task)
+        task.add_done_callback(self._side_tasks.discard)
+
+    # ------------------------------------------------------------ requests from the user (API)
+    async def answer_intake(self, answers: list[str]) -> None:
+        if self.state.project.status != ProjectStatus.INTAKE:
+            raise EngineError("intake is over")
+        await self.append(e.IntakeAnswered(ts=self.now(), project_id=self.project_id,
+                                           unit_id=self.state.project.root_unit_id, answers=answers))
+
+    async def decide_design(self, approved: bool, edit_notes: str = "") -> None:
+        s = self.state
+        if s.project.status != ProjectStatus.INTAKE or s.design is None:
+            raise EngineError("there is no design waiting for a decision")
+        now, out = self.now(), []
+        pending = [a for a in s.approvals.values() if a.pending and a.request.kind == e.ApprovalKind.DESIGN]
+        for a in pending:
+            out.append(e.ApprovalResolved(ts=now, project_id=self.project_id, unit_id=a.request.unit_id,
+                                          approval_id=a.id, approved=approved,
+                                          choice="approve" if approved else ("edit" if edit_notes else "cancel"),
+                                          note=edit_notes))
+        out.append(e.DesignDecided(ts=now, project_id=self.project_id, unit_id=s.project.root_unit_id,
+                                   approved=approved, edit_notes=edit_notes))
+        if not approved and not edit_notes:  # "Cancel" at intake
+            out.append(e.ProjectCancelled(ts=now, project_id=self.project_id))
+            out.append(self._status(ProjectStatus.FAILED, reason="Cancelled at intake"))
+        await self.append(*out)
+
+    async def follow_up(self, text: str, budget: BudgetBundle | None = None) -> str:
+        fid = f"f-{uuid.uuid4().hex[:8]}"
+        if budget is not None:
+            self._top_ups[fid] = budget
+        await self.append(e.FollowUpReceived(ts=self.now(), project_id=self.project_id, follow_up_id=fid, text=text))
+        return fid
+
+    async def reclassify(self, follow_up_id: str, kind: FollowUpKind) -> None:
+        f = self.state.follow_ups.get(follow_up_id)
+        if f is None:
+            raise EngineError(f"unknown follow-up {follow_up_id}")
+        await self.append(e.FollowUpClassified(
+            ts=self.now(), project_id=self.project_id, follow_up_id=follow_up_id, overridden_by_user=True,
+            classification=FollowUpClassification(kind=kind, reason="Changed by the user")))
+
+    async def control(self, action: str, unit_id: str | None = None) -> None:
+        s = self.state
+        if unit_id is not None and unit_id not in s.units:
+            raise EngineError(f"unknown unit {unit_id}")
+        now = self.now()
+        if action == "pause":
+            await self.append(e.ProjectPaused(ts=now, project_id=self.project_id, unit_id=unit_id))
+        elif action == "resume":
+            await self.append(e.ProjectResumed(ts=now, project_id=self.project_id, unit_id=unit_id))
+        elif action == "cancel":
+            out: list[e.EventBase] = [e.ProjectCancelled(ts=now, project_id=self.project_id, unit_id=unit_id)]
+            if unit_id is None and s.project.status in (ProjectStatus.RUNNING, ProjectStatus.INTAKE):
+                out.append(self._status(ProjectStatus.FAILED, reason="Cancelled by the user"))
+            await self.append(*out)
+        else:
+            raise EngineError(f"unknown action {action}")
+
+    async def resolve_approval(self, approval_id: str, *, approved: bool, scope: e.ApprovalScope | None = None,
+                               choice: str = "", note: str = "") -> None:
+        view = self.state.approvals.get(approval_id)
+        if view is None:
+            raise EngineError(f"unknown approval {approval_id}")
+        if not view.pending:
+            raise EngineError(f"approval {approval_id} is already resolved")
+        if view.request.kind == e.ApprovalKind.DESIGN:
+            await self.decide_design(approved, note)
+            return
+        if view.request.kind == e.ApprovalKind.PERMISSION and approved and scope is None:
+            scope = e.ApprovalScope.ONCE
+        await self.append(e.ApprovalResolved(ts=self.now(), project_id=self.project_id, unit_id=view.request.unit_id,
+                                             approval_id=approval_id, approved=approved, scope=scope, choice=choice,
+                                             note=note))
+
+    # ------------------------------------------------------------ permission bridge support (Q33)
+    async def request_permission(self, unit_id: str, tool_name: str, tool_input: dict,
+                                 detail: str = "") -> e.ApprovalResolved:
+        """Allow at once if a unit or run grant covers the tool; otherwise ask and wait. Only this unit waits."""
+        if self.state.has_grant(tool_name, unit_id):
+            return e.ApprovalResolved(ts=self.now(), project_id=self.project_id, unit_id=unit_id,
+                                      approval_id="standing-grant", approved=True, choice="granted earlier")
+        aid = f"ap-perm-{uuid.uuid4().hex[:8]}"
+        stored = await self.append(e.ApprovalRequested(
+            ts=self.now(), project_id=self.project_id, unit_id=unit_id, approval_id=aid,
+            kind=e.ApprovalKind.PERMISSION, title=f"Allow {tool_name}?", detail=detail or _brief(tool_input),
+            tool_name=tool_name, tool_input=tool_input, options=PERMISSION_OPTIONS))
+        await self.wait_applied(stored[-1].seq)
+        return await self.wait_for_approval(aid)
+
+    async def wait_for_approval(self, approval_id: str) -> e.ApprovalResolved:
+        async with self._cond:
+            await self._cond.wait_for(lambda: self.closed or (
+                approval_id in self.state.approvals and not self.state.approvals[approval_id].pending))
+        if self.closed:
+            raise EngineError("project closed")
+        return self.state.approvals[approval_id].resolution
+
+
+def _title(trigger: e.AlgedonicTrigger) -> str:
+    return {
+        e.AlgedonicTrigger.LOW_BUDGET: "A unit is low on budget",
+        e.AlgedonicTrigger.POLICY_VIOLATION: "An action would break the policy",
+        e.AlgedonicTrigger.REPEATED_AUDIT_FAILURE: "A deliverable keeps failing its audit",
+        e.AlgedonicTrigger.S3_S4_DEADLOCK: "Control and intelligence are deadlocked",
+        e.AlgedonicTrigger.LIMIT_EXCEEDED: "A limit would be exceeded",
+    }[trigger]
+
+
+def _brief(tool_input: dict) -> str:
+    for key in ("command", "file_path", "url", "path"):
+        if key in tool_input:
+            return str(tool_input[key])[:200]
+    return str(tool_input)[:200]

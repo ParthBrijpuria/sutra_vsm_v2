@@ -103,6 +103,18 @@ class ChangeRequestStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
     COMPLETED = "completed"
+    DECLINED = "declined"  # its approval was denied
+    WITHDRAWN = "withdrawn"  # removed by the user while queued
+
+
+def signal_approval_id(signal_id: str) -> str:
+    """The approval the engine opens for an algedonic signal."""
+    return f"ap-{signal_id}"
+
+
+def change_request_approval_id(change_request_id: str) -> str:
+    """The approval the engine opens before a queued change request starts."""
+    return f"ap-{change_request_id}"
 
 
 class ChangeRequestView(View):
@@ -157,6 +169,8 @@ class ProjectState:
 
         # budget
         self.budgets: dict[str, UnitBudget] = {}
+        self.allocated_at: dict[str, datetime] = {}  # first allocation: start of the wall-clock deadline
+        self.low_budget_signalled: set[str] = set()  # cleared when the unit receives more budget
 
         # signals, approvals, runner
         self.signals: dict[str, e.AlgedonicSignalRaised] = {}
@@ -164,6 +178,7 @@ class ProjectState:
         self.grants: list[PermissionGrant] = []
         self.policy_violations: list[e.PolicyViolationBlocked] = []
         self.calls_in_flight: dict[str, e.AgentCallStarted] = {}
+        self.sessions: set[tuple[str, str]] = set()  # (unit_id, role) whose CLI session exists: resume it
         self.rate_limited_until: datetime | None = None
         self.rate_limited = False
 
@@ -178,6 +193,7 @@ class ProjectState:
         self.run_report_path: str | None = None
 
         self.recent: dict[str | None, deque[e.EventBase]] = {}
+        self.history: list[e.EventBase] = []  # every event in order (drivers' views, S2 rebuilds, answers)
 
     # ------------------------------------------------------------ building
     @classmethod
@@ -197,6 +213,7 @@ class ProjectState:
         if handler is not None:
             handler(ev)
         self.recent.setdefault(ev.unit_id, deque(maxlen=RECENT_EVENTS_PER_UNIT)).append(ev)
+        self.history.append(ev)
 
     # ------------------------------------------------------------ queries
     @property
@@ -259,6 +276,15 @@ class ProjectState:
 
     def recent_events(self, unit_id: str | None) -> list[e.EventBase]:
         return list(self.recent.get(unit_id, ()))
+
+    def running_change_request(self) -> ChangeRequestView | None:
+        return next((c for c in self.change_requests.values() if c.status == ChangeRequestStatus.RUNNING), None)
+
+    def pending_signal_approvals(self, unit_id: str) -> list[ApprovalView]:
+        """Pending signal approvals on the unit or an ancestor: its work waits for the human."""
+        chain = {unit_id, *self.ancestors(unit_id)}
+        return [a for a in self.approvals.values()
+                if a.pending and a.request.kind == e.ApprovalKind.SIGNAL and a.request.unit_id in chain]
 
     def queued_change_requests(self) -> list[ChangeRequestView]:
         q = [c for c in self.change_requests.values() if c.status == ChangeRequestStatus.QUEUED]
@@ -408,7 +434,9 @@ class ProjectState:
         uid = self._unit_id(ev)
         b = self._budget(uid)
         b.allocated = b.allocated + ev.amount
-        b.reserve = ev.reserve
+        b.reserve = b.reserve + ev.reserve
+        self.allocated_at.setdefault(uid, ev.ts)
+        self.low_budget_signalled.discard(uid)
         if ev.from_unit_id is not None:
             p = self._budget(ev.from_unit_id)
             p.delegated = p.delegated + ev.amount
@@ -429,6 +457,7 @@ class ProjectState:
         p.delegated = p.delegated + ev.amount
         b = self._budget(self._unit_id(ev))
         b.allocated = b.allocated + ev.amount
+        self.low_budget_signalled.discard(self._unit_id(ev))
 
     def _on_budget_topped_up(self, ev: e.BudgetToppedUp) -> None:
         uid = ev.unit_id or (self.project.root_unit_id if self.project else None)
@@ -436,6 +465,7 @@ class ProjectState:
             raise ValueError("budget top-up with no unit and no root")
         b = self._budget(uid)
         b.allocated = b.allocated + ev.amount
+        self.low_budget_signalled.discard(uid)
         cr = self.change_requests.get(ev.change_request_id)
         if cr is not None:
             cr.top_up = ev.amount
@@ -443,6 +473,8 @@ class ProjectState:
     # ------------------------------------------------------------ signals and approvals
     def _on_algedonic_signal_raised(self, ev: e.AlgedonicSignalRaised) -> None:
         self.signals[ev.signal_id] = ev
+        if ev.trigger == e.AlgedonicTrigger.LOW_BUDGET and ev.unit_id is not None:
+            self.low_budget_signalled.add(ev.unit_id)
 
     def _on_approval_requested(self, ev: e.ApprovalRequested) -> None:
         self.approvals[ev.approval_id] = ApprovalView(request=ev)
@@ -453,6 +485,10 @@ class ProjectState:
             raise ValueError(f"approval {ev.approval_id} resolved before it was requested")
         view.resolution = ev
         req = view.request
+        if req.kind == e.ApprovalKind.CHANGE_REQUEST and not ev.approved:
+            for cr in self.change_requests.values():
+                if change_request_approval_id(cr.id) == ev.approval_id and cr.status == ChangeRequestStatus.QUEUED:
+                    cr.status = ChangeRequestStatus.DECLINED
         if (req.kind == e.ApprovalKind.PERMISSION and ev.approved and req.tool_name
                 and ev.scope in (e.ApprovalScope.UNIT, e.ApprovalScope.RUN)):
             self.grants.append(PermissionGrant(
@@ -466,7 +502,10 @@ class ProjectState:
         self.calls_in_flight[ev.call_id] = ev
 
     def _on_agent_call_finished(self, ev: e.AgentCallFinished) -> None:
-        self.calls_in_flight.pop(ev.call_id, None)
+        started = self.calls_in_flight.pop(ev.call_id, None)
+        # The CLI creates the session as soon as a turn runs; a call cut off by a restart may have created it too.
+        if ev.unit_id and (ev.ok or ev.turns > 0 or (started and ev.error.startswith("interrupted"))):
+            self.sessions.add((ev.unit_id, str(ev.role)))
 
     def _on_rate_limit_paused(self, ev: e.RateLimitPaused) -> None:
         self.rate_limited = True
@@ -493,8 +532,17 @@ class ProjectState:
         self.change_requests[ev.change_request_id] = ChangeRequestView(
             id=ev.change_request_id, follow_up_id=ev.follow_up_id, text=ev.text, position=ev.position)
 
+    def _on_change_request_edited(self, ev: e.ChangeRequestEdited) -> None:
+        self.change_requests[ev.change_request_id].text = ev.text
+
+    def _on_change_request_withdrawn(self, ev: e.ChangeRequestWithdrawn) -> None:
+        self.change_requests[ev.change_request_id].status = ChangeRequestStatus.WITHDRAWN
+
     def _on_change_request_started(self, ev: e.ChangeRequestStarted) -> None:
         self.change_requests[ev.change_request_id].status = ChangeRequestStatus.RUNNING
+        # A change request reopens a cancelled project or branch (Q63: only that work resumes).
+        self.cancelled = False
+        self.cancelled_units.clear()
 
     def _on_change_routed(self, ev: e.ChangeRouted) -> None:
         self.change_requests[ev.change_request_id].routes.append(ev.route)
