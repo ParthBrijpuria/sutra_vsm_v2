@@ -43,6 +43,7 @@ class ConflictResolution(Model):
 
 class ReworkAssignment(Model):
     unit_id: str
+    title: str = Field(default="", description="One short line a person reads first, at most 12 words")
     reason: str = Field(description="Specific enough to act on; never mentions other units")
 
 

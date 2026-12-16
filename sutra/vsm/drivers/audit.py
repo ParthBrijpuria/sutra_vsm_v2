@@ -101,7 +101,8 @@ class AuditDriver(BaseDriver):
         if not passed:
             summary += f"\n{SEEN} {key}"
         result = result.model_copy(update={"unit_id": me, "level": level, "results": results, "passed": passed,
-                                           "summary": summary, "rework_for": [] if passed else result.rework_for})
+                                           "summary": summary, "rework_for": [] if passed else result.rework_for,
+                                           "headline": headline(view.contract, results, passed, code)})
         out: list = [ev.AuditCompleted(**self.base(view, me), result=result)]
         if not passed:
             return out
@@ -129,6 +130,19 @@ class AuditDriver(BaseDriver):
             return None
         core = last.summary[:m.start()].rstrip().removeprefix(UNCHANGED)
         return last.model_copy(update={"summary": f"{UNCHANGED}{core}\n{SEEN} {key}"})
+
+def headline(contract, results, passed: bool, code: list[str]) -> str:
+    """What a person reads first (decision 12): "✓ 6/6" or "✗ failed: <criterion title>"."""
+    titles = {c.id: c.title or render.first_sentence(c.description, 12) for c in contract.acceptance}
+    failed = [r.criterion_id for r in results if not r.passed]
+    if passed:
+        return f"✓ {len(results)}/{len(results)}"
+    if failed:
+        names = [titles.get(f, f) for f in failed]
+        more = f" (+{len(names) - 2} more)" if len(names) > 2 else ""
+        return "✗ failed: " + "; ".join(names[:2]) + more
+    return "✗ failed: " + render.first_sentence(code[0], 12) if code else "✗ failed"
+
 
 CODE_FAILED = "Sutra's code checks failed"
 _MANIFEST_NOTE = (

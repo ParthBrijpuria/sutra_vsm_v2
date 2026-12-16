@@ -164,7 +164,9 @@ class ReworkDriver(BaseDriver):
                         return request_review(self, view, f"Its audit failed criterion [{stuck}] twice in a row. "
                                                           f"Latest audit: {text}", "repeated_failure",
                                               criterion_id=stuck)
-                    return rework_events(tree, me, me, text + _keep_parent_request(view.history, me), base)
+                    head = result.headline or "Fix the failed criteria"
+                    return rework_events(tree, me, me, f"{head}\n\n{text}" + _keep_parent_request(view.history, me),
+                                         base)
                 return await self.route(view, runner, tree, text, hint=result.rework_for)
             case ev.ReworkRouted() if event.to_unit_id == me and event.from_unit_id != me and view.children:
                 return await self.route(view, runner, tree, event.reason, hint=[])
@@ -204,8 +206,9 @@ class ReworkDriver(BaseDriver):
         # self-contained (audit, children, advice are in the prompt): a one-off session, not the growing S3 one
         plan = await self.decide(runner, view, "route_rework", ReworkPlan, purpose="route rework", check=check,
                                  ephemeral=True, audit=problem + hint_text, children=children, advice=advice)
-        for a in plan.assignments:
-            out += rework_events(tree, me, a.unit_id, a.reason, base)
+        for a in plan.assignments:  # one short line first (decision 12), then the instruction
+            reason = f"{a.title.strip()}\n\n{a.reason}" if a.title.strip() else a.reason
+            out += rework_events(tree, me, a.unit_id, reason, base)
         if not plan.assignments and plan.fix_here:
             out += await integrate(self, view, runner, notes="Fix this problem found by the audit:\n"
                                    + (plan.fix_here_reason or problem))

@@ -136,3 +136,15 @@ async def test_the_parent_approves_the_users_own_sub_split_without_a_model_call(
     view = make_view(root, history=h.events, children=[engine])
     (out,) = await SplitJudgeDriver(now=lambda: FIXED_TS).handle(asked, view, ScriptedRunner())
     assert out.verdict.verdict == Verdict.APPROVE and "The user asked for this split" in out.verdict.reason
+
+
+def test_an_audit_reads_short_first():
+    from sutra.core.documents import Contract, CriterionResult
+    from sutra.vsm.drivers.audit import headline
+    k = Contract(id="k", unit_id="u", goal="g", budget=BudgetBundle(cost_usd=1, turns=1, seconds=1), acceptance=[
+        AcceptanceCriterion(id="m1", title="Six priced dishes", description="..."),
+        AcceptanceCriterion(id="m2", description="The page links to about.html. It uses a nav bar.")])
+    ok = [CriterionResult(criterion_id=i, passed=True, evidence="e") for i in ("m1", "m2")]
+    assert headline(k, ok, True, []) == "✓ 2/2"
+    bad = [ok[0], CriterionResult(criterion_id="m2", passed=False, evidence="no link")]
+    assert headline(k, bad, False, []) == "✗ failed: The page links to about.html."
