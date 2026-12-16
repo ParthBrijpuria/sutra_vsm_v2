@@ -6,7 +6,11 @@ Wraps the real runner (Claude Code or fake) so drivers get, for free:
 - the global concurrency cap on CLI processes (Q18);
 - `AgentCallStarted`, `AgentCallFinished` and `BudgetConsumed` for every call (Q24);
 - retries with backoff for failed calls, then the failure goes back to the driver (Q54);
-- a whole-queue pause on rate limits, resuming automatically (Q54).
+- a whole-queue pause on rate limits, resuming automatically (Q54);
+- out of budget: the low-budget signal asks the human first; once it is decided and the unit
+  still has nothing left, the project fails (Q63) so the user can fix it with a change request.
+  Calls for events that run at any time (follow-up answers, failure analysis) skip the budget
+  check: they get at least `ANY_TIME_FLOOR_USD` as their ceiling, still charged to the unit.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ if TYPE_CHECKING:
 
 BACKOFF_SECONDS = (2.0, 8.0, 30.0)
 DEFAULT_RATE_LIMIT_WAIT = 60
+ANY_TIME_FLOOR_USD = 0.25
 
 
 def backoff(attempt: int) -> float:
@@ -51,7 +56,7 @@ class MeteredRunner:
             if not await o.wait_gate(uid, any_time=self.any_time, job=self.job):
                 return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
                                    error="cancelled by the user")
-            why = ledger.exhausted(o.state, uid, engine.clock.now())
+            why = None if self.any_time else ledger.exhausted(o.state, uid, engine.clock.now())
             if why is not None:
                 await o.settled()  # a just-granted reserve draw may still be on its way
                 why = ledger.exhausted(o.state, uid, engine.clock.now())
@@ -62,9 +67,14 @@ class MeteredRunner:
                         await o.raise_signals([spec_], seq_hint=o.state.last_seq)
                         await o.wait_applied(await o.store.last_seq(o.project_id))
                         continue  # the gate now waits for the human's decision
+                if o.blocked_reason(uid, any_time=self.any_time) is not None:
+                    continue  # a signal decision is pending: the gate waits for it
+                await o.fail_out_of_budget(uid, why)
                 return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.BUDGET, error=why)
 
             left = ledger.own_remaining(o.state, uid).cost_usd
+            if self.any_time:
+                left = max(left, ANY_TIME_FLOOR_USD)
             ceiling = left if turn.max_cost_usd is None else min(turn.max_cost_usd, left)
             capped = turn.model_copy(update={"max_cost_usd": ceiling})
             call_id = f"c-{uuid.uuid4().hex[:10]}"
@@ -85,7 +95,7 @@ class MeteredRunner:
                     result = AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
                                          error=f"{type(exc).__name__}: {exc}")
                 duration = result.duration_ms or int((engine.clock.monotonic() - t0) * 1000)
-            await o.append(
+            charged = await o.append(
                 self._finished(spec, call_id, result, duration),
                 ledger.charge(o.project_id, uid, spec.role, cost_usd=result.cost_usd, turns=result.turns,
                               duration_ms=duration, ts=engine.clock.now()),
@@ -96,6 +106,14 @@ class MeteredRunner:
                 await engine.rate_limit_pause(result.retry_after_seconds or DEFAULT_RATE_LIMIT_WAIT,
                                               result.error or "Rate limited")
                 continue  # rate limits don't use up retries
+            if result.error_kind == RunErrorKind.BUDGET and not self.any_time:
+                await o.wait_applied(charged[-1].seq)
+                await o.settled()  # the check below must see this call's charge and any signal it raised
+            if result.error_kind == RunErrorKind.BUDGET and not self.any_time and ledger.exhausted(
+                    o.state, uid, engine.clock.now()) is not None:
+                if result.turns > 0:
+                    resume = True
+                continue  # the call used up the unit's budget: ask the human, or fail the project
             if result.error_kind in (RunErrorKind.AUTH, RunErrorKind.BUDGET):
                 return result
             attempts += 1

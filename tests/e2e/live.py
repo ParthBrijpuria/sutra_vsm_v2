@@ -250,7 +250,7 @@ class Project:
         return self.state.project.status
 
     def spent(self) -> float:
-        return sum(ev.cost_usd for ev in self.events if isinstance(ev, e.BudgetConsumed))
+        return sum(ev.amount.cost_usd for ev in self.events if isinstance(ev, e.BudgetConsumed))
 
     def refresh(self) -> None:
         after = self.events[-1].seq if self.events else 0

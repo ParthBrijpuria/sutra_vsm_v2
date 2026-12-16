@@ -1,0 +1,107 @@
+"""Scenario 6: budget exhaustion -> failure view -> a fixing change request -> resume (Q21, Q59, Q63).
+
+The project's budget runs out while the root works (it is one leaf unit). The low-budget signal
+asks the human, who chooses to continue; with nothing left the engine fails the project
+("Out of budget: ..."). Root S4 writes the failure analysis and the run report. The user then
+sends one of its suggested fixes as a change request with a top-up; once approved the project
+runs again from where it stopped and reaches Ready.
+
+Fake mode scripts that path; real mode gives the real CLI a budget too small for the goal.
+"""
+
+from __future__ import annotations
+
+from sutra.core import events as e
+from sutra.core.domain import ProjectStatus, UnitState
+
+from .live import Approver, live, manifest, step, write_files  # noqa: F401  (live is the fixture)
+
+ROOT = "u-root"
+ROOT_CRITERIA = ("a1", "root-manifest", "root-usage")
+BUDGET = {"cost_usd": 1.0, "turns": 100, "seconds": 3600}
+TOP_UP = {"cost_usd": 0.5, "turns": 50, "seconds": 1800}
+REAL_BUDGET = {"cost_usd": 0.35, "turns": 40, "seconds": 1800}
+REAL_TOP_UP = {"cost_usd": 0.6, "turns": 60, "seconds": 1800}
+
+GOAL = "Write a short guide to brewing green tea in guide.md"
+REAL_GOAL = ("Write guide.md: a thorough, 3,000-word guide to brewing green tea, with ten sections (history, "
+             "varieties, water, temperature, timing, vessels, re-steeping, storage, food pairing, mistakes), "
+             "each with a worked example. Also write output/deliverable.json listing guide.md as a document.")
+FIX = "Make guide.md a short 150-word guide instead, and finish it."
+
+AUDIT_PASS = {"unit_id": ROOT, "level": "root", "passed": True, "summary": "guide checked",
+              "results": [{"criterion_id": c, "passed": True, "evidence": "read it"} for c in ROOT_CRITERIA],
+              "rework_for": []}
+
+
+def fake_script() -> list[dict]:
+    return [
+        step("s5", ROOT, "intake questions",
+             structured={"questions": [{"question": "Who is it for?", "why": "tone"}]}),
+        step("s5", ROOT, "identity", structured={
+            "tascoi": {"transformation": "Curiosity into a brewed cup", "actors": ["Sutra"], "suppliers": ["User"],
+                       "customers": ["Tea beginners"], "owners": ["User"], "interveners": ["Policy"]},
+            "statement": "Turns a beginner's curiosity into a well-brewed cup of green tea."}),
+        step("s4", ROOT, "activities", structured={
+            "activities": [{"name": "Write", "description": "Write the guide"}], "drivers": [], "notes": ""}),
+        step("s3", ROOT, "first structure", structured={
+            "root_goal": "A short green tea guide", "split": False,
+            "root_acceptance": [{"id": "a1", "description": "guide.md explains brewing", "check": ""}]}),
+        # the leaf's first turn uses up everything that is left (the CLI stops at the cost ceiling)
+        step("leaf", ROOT, "start work", ok=False, error_kind="budget", cost=0.96, turns=12),
+        step("s4", ROOT, "failure analysis", structured={
+            "failed_unit_ids": [ROOT], "completed_unit_ids": [], "cause": "The guide was too long for the budget",
+            "suggestions": [{"title": "Shorten it", "change_request": FIX}]}),
+        step("s5", ROOT, "classify follow-up", structured={"kind": "change_request", "reason": "asks for a change"}),
+        step("leaf", ROOT, "change request", tools=[
+            ("submit_deliverable", {"summary": "Short guide written", "paths": ["guide.md"]})]),
+        step("s3*", ROOT, "audit", structured=AUDIT_PASS),
+    ]
+
+
+def test_scenario_6_budget_exhaustion_then_fix(live):
+    srv = live.server(fake_script=fake_script())
+    ws = live.workspace()
+    if not live.real:  # what the scripted leaf "wrote"
+        write_files(ws, {"guide.md": "# Green tea\nUse water at 80 C for 2 minutes.\n",
+                         "output/deliverable.json": manifest("guide.md")})
+    srv.start()
+    # the human continues when told the budget is low; with nothing left the project fails
+    approver = Approver(intake_answers=["Beginners"], signals={"low_budget": "continue"})
+    p = live.create_project(srv, goal=REAL_GOAL if live.real else GOAL,
+                            budget=REAL_BUDGET if live.real else BUDGET, approver=approver)
+
+    p.wait_status(ProjectStatus.FAILED, timeout=live.timeout(30, 1200))
+    s = p.state
+    reason = p.of_type(e.ProjectStatusChanged)[-1].reason
+    assert reason.startswith("Out of budget: "), reason
+    if not live.real:
+        assert reason == "Out of budget: Root (no cost budget left)"
+    signals = [x for x in s.signals.values() if x.trigger == e.AlgedonicTrigger.LOW_BUDGET]
+    assert signals, "the human was asked before the project failed"
+    assert all(not a.pending for a in s.approvals.values() if a.request.kind == e.ApprovalKind.SIGNAL)
+
+    # the failure view: what failed, why, and fixes the user can send as change requests
+    p.wait_for(lambda q: q.state.failure is not None and q.state.run_report_path,
+               "the failure analysis and run report", timeout=live.timeout(20, 300))
+    analysis = p.of_type(e.FailureAnalysed)[-1].analysis
+    assert analysis.suggestions and analysis.cause
+    spent_at_failure = p.spent()
+
+    fix = analysis.suggestions[0].change_request if live.real else FIX
+    fid = p.follow_up(fix, budget=REAL_TOP_UP if live.real else TOP_UP)
+    p.wait_for(lambda q: any(isinstance(x, e.ChangeRequestStarted) for x in q.events),
+               "the change request to start", timeout=live.timeout(20, 300))
+    topped = p.of_type(e.BudgetToppedUp)[-1]
+    assert topped.unit_id == ROOT and topped.amount.cost_usd == (REAL_TOP_UP if live.real else TOP_UP)["cost_usd"]
+
+    p.wait_status(ProjectStatus.READY, timeout=live.timeout(30, 1500))
+    s = p.state
+    assert s.root.state == UnitState.FINAL
+    cr = next(c for c in s.change_requests.values() if c.follow_up_id == fid)
+    assert cr.status.value == "completed"
+    assert s.manifest is not None
+    assert p.spent() > spent_at_failure  # the work resumed on the top-up
+    if not live.real:
+        # intake 4 x 0.01 + 0.96 (exhausted) + failure analysis, classification, change, audit
+        assert abs(p.spent() - 1.04) < 1e-6

@@ -250,6 +250,7 @@ class ProjectOrchestrator:
         self._sub: Subscription | None = None
         self._consumer: asyncio.Task | None = None
         self._cond = asyncio.Condition()
+        self._fail_lock = asyncio.Lock()
         self._jobs: dict[asyncio.Task, Job] = {}
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._processing = False
@@ -427,9 +428,12 @@ class ProjectOrchestrator:
             error = "cancelled"
             raise
         except Exception as exc:
-            log.exception("driver %s failed on %s", job.driver.role, job.event.type)
             error = f"{type(exc).__name__}: {exc}"
-            self.errors.append(f"{job.driver.role}@{job.unit_id} on {job.event.type}: {error}")
+            if self.state.is_cancelled(job.unit_id):  # its calls were refused or stopped: not a fault
+                log.info("driver %s stopped on %s: %s", job.driver.role, job.event.type, error)
+            else:
+                log.exception("driver %s failed on %s", job.driver.role, job.event.type)
+                self.errors.append(f"{job.driver.role}@{job.unit_id} on {job.event.type}: {error}")
         finally:
             if not self.closed:
                 try:
@@ -567,7 +571,7 @@ class ProjectOrchestrator:
                     else:
                         out += await self._snapshot("final")
                     out.append(self._status(ProjectStatus.READY))
-            case e.ProjectStatusChanged(status=ProjectStatus.READY):
+            case e.ProjectStatusChanged(status=ProjectStatus.READY | ProjectStatus.FAILED):
                 out += self._next_change_request()
             case e.FollowUpClassified(follow_up_id=fid, classification=FollowUpClassification(kind=kind)):
                 if kind == FollowUpKind.CHANGE_REQUEST and not any(
@@ -578,7 +582,7 @@ class ProjectOrchestrator:
                                                      follow_up_id=fid, text=f.text,
                                                      position=len(s.change_requests) + 1))
             case e.ChangeRequestQueued() | e.ChangeRequestWithdrawn():
-                if s.project.status == ProjectStatus.READY:
+                if s.project.status in (ProjectStatus.READY, ProjectStatus.FAILED):
                     out += self._next_change_request()
             case e.ProjectCancelled(unit_id=uid):
                 self._side(self.engine.runner.cancel(self.project_id, uid))
@@ -628,6 +632,8 @@ class ProjectOrchestrator:
         s = self.state
         if s.running_change_request() is not None:
             return []
+        if s.project.status == ProjectStatus.FAILED and s.project.root_unit_id not in s.contracts:
+            return []  # failed at intake: there is no design for a change to fix
         if any(a.pending and a.request.kind == e.ApprovalKind.CHANGE_REQUEST for a in s.approvals.values()):
             return []
         queue = [c for c in s.queued_change_requests() if c.id != skip]
@@ -781,6 +787,18 @@ class ProjectOrchestrator:
             await self.append(*out)
         else:
             raise EngineError(f"unknown action {action}")
+
+    async def fail_out_of_budget(self, unit_id: str, why: str) -> None:
+        """A unit has nothing left after its low-budget signal was decided: the project fails (Q63).
+        Work stops; the failure analysis runs, and a change request with a top-up can reopen it."""
+        async with self._fail_lock:
+            s = self.state
+            if s.project.status not in (ProjectStatus.RUNNING, ProjectStatus.INTAKE) or s.is_cancelled(unit_id):
+                return
+            title = s.units[unit_id].title if unit_id in s.units else unit_id
+            stored = await self.append(e.ProjectCancelled(ts=self.now(), project_id=self.project_id),
+                                       self._status(ProjectStatus.FAILED, reason=f"Out of budget: {title} ({why})"))
+            await self.wait_applied(stored[-1].seq)
 
     async def resolve_approval(self, approval_id: str, *, approved: bool, scope: e.ApprovalScope | None = None,
                                choice: str = "", note: str = "") -> None:

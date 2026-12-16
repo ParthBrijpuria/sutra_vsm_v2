@@ -10,7 +10,7 @@ import pytest
 from sutra.core import documents as d
 from sutra.core import events as e
 from sutra.core.domain import BudgetBundle, ProjectStatus, Role, UnitState
-from sutra.core.protocols import RunErrorKind
+from sutra.core.protocols import AgentResult, RunErrorKind
 from sutra.core.settings import Settings
 from sutra.orchestrator import Engine, EngineError
 
@@ -314,9 +314,21 @@ async def test_exhausted_unit_waits_for_the_signal_decision(make_engine, new_pro
     assert len(runner.calls) == 2 and orch.errors == []
 
 
-async def test_exhausted_unit_gets_a_budget_error_after_deny(make_engine, new_project, runner):
-    engine = make_engine([leaf_driver()])
+async def running(orch) -> None:
+    await orch.append(e.ProjectStatusChanged(ts=orch.now(), project_id=orch.project_id, status=ProjectStatus.RUNNING))
+    await orch.idle()
+
+
+async def test_exhausted_unit_fails_the_project_after_deny(make_engine, new_project, runner):
+    async def analyse(event, view, runner_):
+        if event.status == ProjectStatus.FAILED:
+            r = await call(view, runner_, Role.S4, "failure analysis")
+            return [ev(e.ProgressReported, view, text=f"analysed ok={r.ok}")]
+
+    engine = make_engine([leaf_driver(), FnDriver(Role.S4, ["project_status_changed"], analyse,
+                                                  target=lambda event, state: "u-k0")])
     orch = await new_project(engine)
+    await running(orch)
     [k] = await spawn_children(orch, 1, budget=1.0)
     runner.script(k, Role.LEAF, ok(cost=1.0))
     await poke(orch, k)
@@ -325,8 +337,101 @@ async def test_exhausted_unit_gets_a_budget_error_after_deny(make_engine, new_pr
     await orch.resolve_approval(ap.id, approved=False, choice="deny")
     await poke(orch, k)
     await orch.idle()
-    assert len(runner.calls) == 1
+    s = orch.state
+    assert s.project.status == ProjectStatus.FAILED and s.is_cancelled()
+    status = [x for x in s.history if x.type == "project_status_changed"][-1]
+    assert status.reason == "Out of budget: K0 (no cost budget left)"
     assert list(submissions(orch).values())[-1] == "ok=False budget"
+    assert orch.errors == []
+    # the failure analysis runs at any time, even on the exhausted unit, with a small ceiling
+    assert [c[1].purpose for c in runner.calls] == ["work", "failure analysis"]
+    assert runner.calls[-1][1].max_cost_usd == pytest.approx(0.25)
+    assert any(x.type == "progress_reported" and x.text == "analysed ok=True" for x in s.history)
+
+
+async def test_call_that_uses_up_the_budget_asks_then_resumes_after_grant(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    await running(orch)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    hit_ceiling = AgentResult(ok=False, session_id="", error_kind=RunErrorKind.BUDGET, error="max budget",
+                              cost_usd=1.0, turns=3, duration_ms=1000)
+    runner.script(k, Role.LEAF, hit_ceiling, ok())
+    await poke(orch, k)
+    await orch.idle()
+    assert len(runner.calls) == 1  # waits for the decision instead of failing the driver
+    [ap] = orch.state.pending_approvals(k)
+    await orch.resolve_approval(ap.id, approved=True, choice="grant")
+    await orch.idle()
+    assert len(runner.calls) == 2 and runner.calls[1][2] is True  # resumed the session it started
+    assert list(submissions(orch).values())[-1] == "ok=True None"
+    assert orch.state.project.status == ProjectStatus.RUNNING and orch.errors == []
+
+
+async def test_per_call_ceiling_alone_is_not_exhaustion(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    await running(orch)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    runner.script(k, Role.LEAF, AgentResult(ok=False, session_id="", error_kind=RunErrorKind.BUDGET,
+                                            error="max budget", cost_usd=0.2, turns=1, duration_ms=1000))
+    await poke(orch, k)
+    await orch.idle()
+    assert len(runner.calls) == 1 and list(submissions(orch).values())[-1] == "ok=False budget"
+    assert orch.state.project.status == ProjectStatus.RUNNING and not orch.state.signals
+
+
+async def test_change_request_reopens_a_failed_project(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver(), FnDriver(Role.S5, ["follow_up_received"], _classify)])
+    orch = await new_project(engine)
+    s = orch.state
+    await orch.append(e.ContractSigned(ts=orch.now(), project_id="p-test", unit_id="u-root", contract=d.Contract(
+        id="k-root", unit_id="u-root", goal="g", acceptance=[d.AcceptanceCriterion(id="a", description="a")],
+        budget=BudgetBundle(cost_usd=10, turns=600, seconds=7200))))
+    await running(orch)
+    await orch.control("cancel")
+    await orch.idle()
+    assert s.project.status == ProjectStatus.FAILED
+    fid = await orch.follow_up("Redo it smaller", budget=BudgetBundle(cost_usd=2, turns=100, seconds=1200))
+    await orch.idle()
+    [ap] = [a for a in s.pending_approvals() if a.request.kind == e.ApprovalKind.CHANGE_REQUEST]
+    await orch.resolve_approval(ap.id, approved=True)
+    await orch.idle()
+    assert s.project.status == ProjectStatus.RUNNING and not s.is_cancelled()
+    assert s.running_change_request().follow_up_id == fid
+    topped = [x for x in s.history if x.type == "budget_topped_up"]
+    assert topped[-1].amount.cost_usd == 2
+    await poke(orch, "u-root")  # work runs again
+    await orch.idle()
+    assert list(submissions(orch).values())[-1] == "ok=True None"
+    await orch.append(e.UnitStateChanged(ts=orch.now(), project_id="p-test", unit_id="u-root",
+                                         state=UnitState.FINAL))
+    await orch.idle()
+    assert s.project.status == ProjectStatus.READY
+    assert s.change_requests[f"cr-{fid}"].status.value == "completed"
+
+
+async def test_no_change_request_for_a_project_failed_at_intake(make_engine, new_project):
+    engine = make_engine([FnDriver(Role.S5, ["follow_up_received"], _classify)])
+    orch = await new_project(engine)
+    await orch.control("cancel")
+    await orch.follow_up("Try again")
+    await orch.idle()
+    assert orch.state.project.status == ProjectStatus.FAILED
+    assert not [a for a in orch.state.pending_approvals() if a.request.kind == e.ApprovalKind.CHANGE_REQUEST]
+
+
+async def test_driver_failing_after_cancel_is_not_an_engine_error(make_engine, new_project, runner):
+    async def boom(event, view, runner_):
+        await orch.control("cancel")
+        await until(lambda: orch.state.is_cancelled())
+        raise RuntimeError("the session was killed")
+
+    engine = make_engine([FnDriver(Role.LEAF, ["progress_reported"], boom)])
+    orch = await new_project(engine)
+    await poke(orch, "u-root")
+    await orch.idle()
+    assert orch.errors == []
 
 
 async def test_deadline_counts_as_exhausted(make_engine, new_project, runner, clock):

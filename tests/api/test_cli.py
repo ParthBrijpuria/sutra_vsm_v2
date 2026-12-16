@@ -61,3 +61,36 @@ def test_build_services_wires_the_real_pieces(tmp_path):
     assert services.engine.runner.store is services.engine.hub
     ws = services.engine.workspace_factory(str(tmp_path / "w"), "p-1")
     assert type(ws).__name__ == "GitWorkspaceManager"
+
+
+def test_build_services_fake_mode_uses_the_scripted_runner(tmp_path):
+    from sutra.runner.fake import FakeRunner
+
+    services = cli.build_services(tmp_path, fake_script="small")
+    runner = services.engine.runner
+    assert isinstance(runner, FakeRunner) and not runner.check_sessions
+    assert runner.tool_handlers.store is services.engine.hub  # fake tool calls land in the engine's stores
+    assert len(services.engine.drivers) > 0
+
+
+def test_fake_mode_skips_the_cli_check(monkeypatch):
+    async def never():
+        raise AssertionError("the CLI check must not run in fake mode")
+
+    started = {}
+
+    class FakeServices:
+        ui_dir = None
+
+    def build(fake_script=None):
+        started["fake"] = fake_script
+        return FakeServices()
+
+    monkeypatch.setattr(cli, "check_claude_cli", never)
+    monkeypatch.setattr(cli, "build_services", build)
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+    monkeypatch.setattr("sutra.api.app.create_app", lambda services: None)
+    assert cli.main(["--no-browser", "--fake"]) == 0
+    assert started["fake"] == "small"

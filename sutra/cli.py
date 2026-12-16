@@ -1,8 +1,11 @@
 """The `sutra` command (Q46): check the Claude CLI, start the server, open the browser.
 
-    sutra [--host 127.0.0.1] [--port 8321] [--no-browser] [--skip-check]
+    sutra [--host 127.0.0.1] [--port 8321] [--no-browser] [--skip-check] [--fake [SCRIPT]]
 
 Everything runs in one local process: the engine, the API, the Sutra MCP relay and the UI.
+`--fake` replaces the Claude CLI with Runtime's scripted `FakeRunner` (a JSON script path, or a
+name under fixtures/fake_cli/scripts/; default "small"), for UI development and the e2e tests.
+Fake tool calls go through the same Sutra tool handlers as real ones.
 """
 
 from __future__ import annotations
@@ -41,24 +44,42 @@ def load_drivers() -> list:
     return list(default_drivers())
 
 
-def build_services(home: Path | None = None):
-    """Wire the real pieces: SQLite stores, ClaudeCodeRunner, VSM drivers, git workspaces, deliverables."""
+def build_runner(hub, fake_script: str | None):
+    """The agent runner: the real Claude Code CLI, or the scripted fake. Returns (runner, close)."""
+    if fake_script is None:
+        from sutra.runner.claude import ClaudeCodeRunner
+
+        runner = ClaudeCodeRunner(hub)  # tool calls relayed from MCP/hook processes land in the engine's stores
+        return runner, runner.aclose
+    from sutra.mcp.handlers import SutraToolHandlers
+    from sutra.runner.fake import FakeRunner
+
+    # Sessions aren't checked: after a restart the fake has forgotten the sessions the engine resumes.
+    runner = FakeRunner(fake_script, tool_handlers=SutraToolHandlers(hub), check_sessions=False)
+
+    async def close() -> None:
+        return None
+
+    return runner, close
+
+
+def build_services(home: Path | None = None, fake_script: str | None = None):
+    """Wire the real pieces: SQLite stores, the runner, VSM drivers, git workspaces, deliverables."""
     from sutra.api.app import Services
     from sutra.orchestrator import Engine
-    from sutra.runner.claude import ClaudeCodeRunner
     from sutra.store import StoreHub
     from sutra.workspace.deliverables import DeliverableHosting, DeliverableRunner, show_in_folder
     from sutra.workspace.manager import GitWorkspaceManager
 
     home = home or sutra_home()
     hub = StoreHub()
-    runner = ClaudeCodeRunner(hub)  # tool calls relayed from MCP/hook processes land in the engine's stores
+    runner, close_runner = build_runner(hub, fake_script)
     engine = Engine(settings=load_settings(home), runner=runner, drivers=load_drivers(), hub=hub,
                     workspace_factory=lambda folder, project_id: GitWorkspaceManager(folder, project_id))
     hosting, deliverable_runner = DeliverableHosting(), DeliverableRunner()
     services = Services(engine=engine, registry=ProjectRegistry(home), home=home, ui_dir=find_ui_dir(),
                         hosting=hosting, deliverable_runner=deliverable_runner, show_in_folder=show_in_folder)
-    services.on_shutdown += [hosting.stop_all, deliverable_runner.cancel_all, runner.aclose]
+    services.on_shutdown += [hosting.stop_all, deliverable_runner.cancel_all, close_runner]
     return services
 
 
@@ -68,22 +89,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-browser", action="store_true", help="don't open the browser")
     parser.add_argument("--skip-check", action="store_true", help="start even if the Claude CLI check fails")
+    parser.add_argument("--fake", nargs="?", const="small", default=None, metavar="SCRIPT",
+                        help="use the scripted FakeRunner instead of the Claude CLI (default script: small)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
-    health = asyncio.run(check_claude_cli())
-    if health.claude_cli_found:
-        print(f"Claude Code CLI {health.claude_cli_version or '(version unknown)'}")
-    if not (health.claude_cli_found and health.logged_in):
-        print(f"Sutra can't start: {health.detail}", file=sys.stderr)
-        if not args.skip_check:
-            return 1
+    if args.fake is not None:
+        print(f"Fake mode: agent turns come from the script {args.fake!r}; the Claude CLI isn't used.")
+    else:
+        health = asyncio.run(check_claude_cli())
+        if health.claude_cli_found:
+            print(f"Claude Code CLI {health.claude_cli_version or '(version unknown)'}")
+        if not (health.claude_cli_found and health.logged_in):
+            print(f"Sutra can't start: {health.detail}", file=sys.stderr)
+            if not args.skip_check:
+                return 1
 
     import uvicorn
 
     from sutra.api.app import create_app
 
-    services = build_services()
+    services = build_services(fake_script=args.fake)
     if services.ui_dir is None:
         print("The UI isn't built (run `npm run build` in ui/); the API still works.", file=sys.stderr)
     url = f"http://{args.host}:{args.port}"
