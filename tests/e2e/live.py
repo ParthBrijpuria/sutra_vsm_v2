@@ -383,6 +383,18 @@ class Project:
                                       f"{self.status.value}; last events: {last}")
             time.sleep(POLL_SECONDS)
 
+    def unrecovered_failures(self) -> list[str]:
+        """Agent calls that failed and were never followed by a successful call of the same (unit, role),
+        plus driver failures. A retried rate limit or crash that then succeeded is not one."""
+        out, finished = [], self.of_type(e.AgentCallFinished)
+        for i, ev in enumerate(finished):
+            if ev.ok or ev.error.startswith("interrupted"):
+                continue
+            if not any(later.ok and later.unit_id == ev.unit_id and later.role == ev.role for later in finished[i + 1:]):
+                out.append(f"{ev.role.value}@{ev.unit_id}: {ev.error[:200]}")
+        out += [f"driver {ev.role.value}@{ev.unit_id}: {ev.error[:200]}" for ev in self.of_type(e.DriverFailed)]
+        return out
+
     def wait_status(self, status: ProjectStatus, timeout: float) -> None:
         self.wait_for(lambda p: p.status == status, f"status {status.value}", timeout)
 

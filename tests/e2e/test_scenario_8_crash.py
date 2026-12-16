@@ -24,8 +24,11 @@ ROOT_CRITERIA = ("a1", "root-manifest", "root-usage")
 BUDGET = {"cost_usd": 4.0, "turns": 200, "seconds": 3600}
 REAL_BUDGET = {"cost_usd": 1.2, "turns": 120, "seconds": 2400}
 GOAL = "Write a river poem and a page of river facts"
-REAL_GOAL = ("Write two files: poem.md, an 8-line poem about rivers, and facts.md, five short facts about rivers. "
-             "The deliverable is both files in output/, listed in output/deliverable.json. Keep it small.")
+# Long enough that a leaf turn reliably runs for more than MID_TURN_S (each file takes a real turn a while).
+REAL_GOAL = ("Write two files about rivers, one per unit: poem.md, a 40-line poem in four stanzas that names ten "
+             "real rivers, and facts.md, twenty numbered facts about rivers, each with one sentence of explanation. "
+             "The deliverable is both files in output/, listed in output/deliverable.json.")
+MID_TURN_S = 6  # the kill lands this long into a running leaf turn
 AC = [{"id": "a1", "description": "The file exists and fits the goal", "check": ""}]
 
 
@@ -91,15 +94,19 @@ def test_scenario_8_crash_restart_replay_resume(live):
         seen: dict[str, float] = {}
 
         def mid_turn(q) -> bool:
+            if q.status in (ProjectStatus.READY, ProjectStatus.FAILED):
+                raise AssertionError(f"the project reached {q.status.value} before a leaf turn ran {MID_TURN_S} s: "
+                                     "give the leaves longer work")
             now = time.monotonic()
             for call in q.state.calls_in_flight.values():
                 if call.role == Role.LEAF:
                     seen.setdefault(call.call_id, now)
-                    if now - seen[call.call_id] >= 20:
+                    if now - seen[call.call_id] >= MID_TURN_S:
                         return True
             return False
 
-        p.wait_for(mid_turn, "a leaf turn 20 s in", timeout=900)
+        p.wait_for(mid_turn, f"a leaf turn {MID_TURN_S} s in", timeout=900)
+        p.refresh()  # the last look before the kill: the turn must still be running
     else:
         p.wait_for(lambda q: q.state.units.get(POEM) is not None
                    and q.state.units[POEM].state == UnitState.DELIVERED
@@ -114,6 +121,11 @@ def test_scenario_8_crash_restart_replay_resume(live):
     p = live.reattach(p, srv)
     p.refresh()
     assert p.events[seq_at_kill - 1].seq == seq_at_kill  # nothing written before the kill was lost
+    # the kill landed mid-turn: the restart closed at least one leaf call as interrupted (a call that finished
+    # in the instant between the last look and the kill is closed normally, and is not counted)
+    cut = [x.call_id for x in p.of_type(e.AgentCallFinished) if x.error == "interrupted: Sutra restarted"]
+    interrupted = [cid for cid in interrupted if cid in cut] if live.real else interrupted
+    assert interrupted, "no leaf turn was running when Sutra was killed"
 
     p.wait_status(ProjectStatus.READY, timeout=live.timeout(30, 1500))
     s = p.state

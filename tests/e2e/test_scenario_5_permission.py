@@ -117,19 +117,30 @@ def test_scenario_5_permission_allow_for_run(live):
                                 budget=REAL_BUDGET if live.real else BUDGET, name="Report for the team")
         p.wait_status(ProjectStatus.READY, timeout=live.timeout(60, 1500))
 
-        # asked once, for the whole run
+        # asked for the outbound action, allowed for the run, and never asked again for the same tool. A "run"
+        # grant is per tool name, so a real leaf that posts with Bash and then PowerShell is asked once for each.
         asked = [ev for ev in p.of_type(e.ApprovalRequested) if ev.kind == e.ApprovalKind.PERMISSION]
-        assert len(asked) == 1, [(ev.tool_name, ev.tool_input) for ev in asked]
-        assert asked[0].tool_name in ("Bash", "PowerShell") and asked[0].unit_id == ROOT
-        resolved = [ev for ev in p.of_type(e.ApprovalResolved) if ev.approval_id == asked[0].approval_id]
-        assert resolved and resolved[0].approved and resolved[0].scope == e.ApprovalScope.RUN
-        assert [aid for aid, _ in approver.decided if aid == asked[0].approval_id], "the Approver answered it"
+        shown = [(ev.tool_name, ev.tool_input) for ev in asked]
+        assert asked, "the outbound action asked the user"
+        assert all(ev.tool_name in ("Bash", "PowerShell") and ev.unit_id == ROOT for ev in asked), shown
+        tools = [ev.tool_name for ev in asked]
+        assert len(tools) == len(set(tools)), f"asked again after 'allow for this run': {shown}"
+        if not live.real:
+            assert len(asked) == 1, shown
+        resolutions = {ev.approval_id: ev for ev in p.of_type(e.ApprovalResolved)}
+        for ev in asked:
+            r = resolutions.get(ev.approval_id)
+            assert r is not None and r.approved and r.scope == e.ApprovalScope.RUN, (ev.tool_name, r)
+            assert [aid for aid, _ in approver.decided if aid == ev.approval_id], "the Approver answered it"
+        denied = [ev for ev in resolutions.values() if not ev.approved
+                  and ev.approval_id in {a.approval_id for a in asked}]
+        assert not denied, denied
 
         # the root's output/ was published to <workspace>/output/ when it passed
         assert (ws / "output" / "deliverable.json").is_file() and (ws / "output" / "report.md").is_file()
 
-        finished = p.of_type(e.AgentCallFinished)
-        assert finished and all(ev.ok for ev in finished), [ev.error for ev in finished if not ev.ok]
+        assert p.of_type(e.AgentCallFinished)
+        assert not p.unrecovered_failures(), p.unrecovered_failures()  # a retried rate limit or crash is fine
         if live.real:
             assert len(_Inbox.posts) >= 2, f"expected two posts, got {len(_Inbox.posts)}"
         else:

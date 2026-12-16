@@ -11,17 +11,23 @@ Fake mode scripts that path; real mode gives the real CLI a budget too small for
 
 from __future__ import annotations
 
+import os
+
 from sutra.core import events as e
 from sutra.core.domain import ProjectStatus, UnitState
 
-from .live import Approver, live, manifest, step, write_files  # noqa: F401  (live is the fixture)
+from .live import COST_CAP_ENV, Approver, live, manifest, step, write_files  # noqa: F401  (live is the fixture)
 
 ROOT = "u-root"
 ROOT_CRITERIA = ("a1", "root-manifest", "root-usage")
 BUDGET = {"cost_usd": 1.0, "turns": 100, "seconds": 3600}
 TOP_UP = {"cost_usd": 0.5, "turns": 50, "seconds": 1800}
 REAL_BUDGET = {"cost_usd": 0.35, "turns": 40, "seconds": 1800}
-REAL_TOP_UP = {"cost_usd": 0.6, "turns": 60, "seconds": 1800}
+# The fix runs classification, change impact, routing, the leaf and the audit (about 6 calls, $0.02-0.10 each
+# on the configured models), and the top-up first covers whatever the last call overshot the budget by.
+REAL_TOP_UP = {"cost_usd": 1.0, "turns": 100, "seconds": 2400}
+REAL_CAP = 2.5  # the cap counts everything: the $0.35 budget, the any-time calls past it and the top-up
+REAL_BRIEF = "One unit: the root writes the guide itself. Don't split the work."
 
 GOAL = "Write a short guide to brewing green tea in output/guide.md"
 REAL_GOAL = ("Write output/guide.md: a thorough, 3,000-word guide to brewing green tea, with ten sections (history, "
@@ -60,16 +66,21 @@ def fake_script() -> list[dict]:
 
 
 def test_scenario_6_budget_exhaustion_then_fix(live):
+    if live.real and not os.environ.get(COST_CAP_ENV):
+        live.cap = max(live.cap, REAL_CAP)
     srv = live.server(fake_script=fake_script())
     ws = live.workspace()
     if not live.real:  # what the scripted leaf "wrote"
         write_files(ws / "units/root", {"output/guide.md": "# Green tea\nUse water at 80 C for 2 minutes.\n",
                                         "output/deliverable.json": manifest("output/guide.md")})
     srv.start()
-    # the human continues when told the budget is low; with nothing left the project fails
-    approver = Approver(intake_answers=["Beginners"], signals={"low_budget": "continue"})
+    # The human declines more budget when told it is low: "deny" for a unit with a parent (no grant, so it
+    # fails even if a real run splits), which becomes "continue" at the root (no grant from anywhere).
+    # Either way the project fails out of budget instead of being rescued by a grant.
+    approver = Approver(intake_answers=["Beginners"], signals={"low_budget": "deny"})
     p = live.create_project(srv, goal=REAL_GOAL if live.real else GOAL,
-                            budget=REAL_BUDGET if live.real else BUDGET, approver=approver)
+                            budget=REAL_BUDGET if live.real else BUDGET, approver=approver,
+                            brief=REAL_BRIEF if live.real else "")
 
     p.wait_status(ProjectStatus.FAILED, timeout=live.timeout(30, 1200))
     s = p.state
@@ -77,8 +88,13 @@ def test_scenario_6_budget_exhaustion_then_fix(live):
     assert reason.startswith("Out of budget: "), reason
     if not live.real:
         assert reason == "Out of budget: Root (no cost budget left)"
+    # Guaranteed in real mode too: even when one turn goes from above the threshold straight to zero, the
+    # engine raises the low-budget signal (reason "no cost budget left") and waits for the human before
+    # it fails the project (MeteredRunner: fail_out_of_budget only after the signal is decided).
     signals = [x for x in s.signals.values() if x.trigger == e.AlgedonicTrigger.LOW_BUDGET]
     assert signals, "the human was asked before the project failed"
+    failed_at = p.of_type(e.ProjectStatusChanged)[-1].seq
+    assert min(x.seq for x in signals) < failed_at
     assert all(not a.pending for a in s.approvals.values() if a.request.kind == e.ApprovalKind.SIGNAL)
 
     # the failure view: what failed, why, and fixes the user can send as change requests

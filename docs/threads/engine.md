@@ -380,6 +380,32 @@ startup check for the Claude CLI.
   - Tests: low on turns with plenty of money, then a grant adds turns; a call bigger than what is left; the cap,
     and the parent asked at once when a grant leaves it low.
   - Open (see Questions): the root has no parent to grant from, so its low signal can only continue or stop.
+- **Root grant on low turns or time (Q-E12, core 57bb4d1).**
+  - When the root is low on turns or seconds but not on cost, its signal offers grant / continue / stop. The
+    detail ends "Money is left: grant N more turns and M more minutes (cost stays as set)?".
+  - A grant appends `BudgetToppedUp(root, amount, change_request_id=None, reason=ROOT_TOP_UP_REASON)`, where amount
+    is 25% (`ROOT_TOP_UP_SHARE`) of the root's first allocation in turns and seconds, with cost 0.
+    `repeat_context` counts these top-ups too, so a repeat ask within 30 min gets context and stop first.
+  - A root that is low on money still offers only continue / stop.
+- **Real-mode hardening of scenarios 5, 6 and 8** (VSM's review, before the orchestrator's real runs):
+  - live.py gets `Project.unrecovered_failures()`: a failed call not followed by an ok call of the same
+    (unit, role), plus `DriverFailed`. Interrupted calls are ignored.
+  - **s5:**
+    - asks at least once, all on the root for Bash or PowerShell; all resolved approved with scope run;
+    - none denied, and no tool asked twice (a "run" grant is per tool name, so Bash then PowerShell is two asks);
+    - fake mode still asks exactly once;
+    - no unrecovered failure, instead of every call ok.
+  - **s6:**
+    - the approver says "deny" (continue at the root; a child really fails even if a real run splits);
+    - the real brief keeps one unit, the top-up is $1.00 / 100 turns / 2400 s, and the cap is ≥ $2.50 unless
+      `SUTRA_E2E_COST_CAP` is set;
+    - the signal comes before the failure. This holds: MeteredRunner raises low_budget (reason "no cost budget
+      left") and waits for the decision before `fail_out_of_budget`, even when one turn jumps from above the
+      threshold to zero.
+  - **s8:**
+    - the kill lands 6 s into a leaf turn (`MID_TURN_S`), with a longer goal (a 40-line poem and 20 facts);
+    - it fails clearly if the project ends first;
+    - it refreshes right before the kill, and asserts that the restart closed a leaf call as "interrupted".
 
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
@@ -395,7 +421,8 @@ startup check for the Claude CLI.
   its checks, so a reworking unit shows no stale ticks. UI: please fold the same way (or tell me if you'd rather not).
 - `UnitBudget.available` (core) excludes the reserve; `sutra.store.remaining(budget)` = allocated - delegated - spent.
 - A second `BudgetAllocated` to the same unit adds to its allocation and its reserve.
-- **UI, budget failure:** a root that runs out offers "continue / stop" (it has no parent to grant from).
+- **UI, budget failure:** a root that runs out of money offers "continue / stop" (it has no parent to grant from).
+  A root low on turns or time (money left) also offers "grant": `BudgetToppedUp` with `change_request_id=None`.
   Either way the project fails; "continue" gives the reason `Out of budget: …`. A child offers "grant / deny".
   The failure view's fixes can be sent as change requests while the project is Failed.
 
@@ -481,7 +508,7 @@ that function. Drivers may define `target_unit(event, state)` (see Notes).
 intake with `NoScriptedStep`. Please update it, or make VSM's gate script the default (for example, copy
 `tests/orchestrator/test_gate_e2e.py`'s `FULL` script there as JSON). The `--fake` default name is easy to change.
 
-### Q-E12: a root that is low on turns (or time) while money remains
+### Q-E12 (decided, core 57bb4d1; wired, see Done): a root that is low on turns (or time) while money remains
 The root has no parent's reserve to draw from, so its low_budget signal offers only continue/stop, and the
 project fails at 0 turns even with most of its money unspent. Turns and seconds are proxies; cost is what the user
 set. Proposal: when the root is low on turns or seconds but not on cost, offer "grant", which adds 25% of the
