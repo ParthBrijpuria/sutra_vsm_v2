@@ -9,6 +9,7 @@ import { VsmView } from '@/components/vsm/lazy'
 import { Crumbs, Intro, TopBar, useIntro } from '@/components/vsm/chrome'
 import { MiniMap } from '@/components/vsm/minimap'
 import { Scrubber } from '@/components/graph/scrubber'
+import { scrubberMarks, subtreeOf, type Mark } from '@/model/marks'
 import { ProjectHeader } from './project-header'
 import { RightRail } from './right-rail'
 import { Banners } from './banners'
@@ -41,6 +42,21 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
   const reduce = useReducedMotion()
   const onUnit = (id: string) => go({ unitId: id })
   const onYou = () => go({ view: 'approvals' })
+  const head = entry?.replayer.head() ?? null
+  // The event list grows in place, so its length is the key (head is rebuilt from it).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const marks = useMemo(() => scrubberMarks(events, head), [events, events.length])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const focus = useMemo(() => subtreeOf(head, at), [at, events.length])
+  // A clicked mark: the cursor has jumped there; open the diagram where it happened and select its node.
+  const onMark = (m: Mark) => {
+    const root = state?.project.rootUnitId ?? head?.project.rootUnitId
+    const t = m.target
+    const atOf = (id: string | null | undefined) => (!id || id === root ? null : id)
+    if (t.kind === 'role') navigate({ name: 'project', projectId, unitId: null, view: null, at: atOf(t.unit), role: { unit: t.unit, role: t.role } })
+    else if (t.kind === 'unit') navigate({ name: 'project', projectId, unitId: t.unit, view: null, at: atOf(head?.units[t.unit]?.parentId), role: null })
+    else navigate({ name: 'project', projectId, unitId: null, view: 'approvals', at: atOf(t.unit), role: null })
+  }
 
   if (!state || !entry) return null
 
@@ -120,6 +136,9 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
               cursor={entry.cursor}
               offline={entry.connection === 'closed'}
               onCursor={(n) => getStore().setCursor(projectId, n)}
+              marks={marks}
+              focus={focus}
+              onMark={onMark}
             />
           </div>
         </div>

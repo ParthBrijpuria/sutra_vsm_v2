@@ -5,6 +5,8 @@ import type { SutraEvent } from '@/model/events'
 import { describe, milestoneOf, type EventTone } from '@/model/labels'
 import { since } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { MarkLayer } from '@/components/vsm/scrubber-marks'
+import { clusterLabel, type Cluster, type Mark } from '@/model/marks'
 
 const TONE_BG: Record<EventTone, string> = {
   neutral: 'var(--foreground)',
@@ -23,13 +25,19 @@ interface Props {
   /** The live stream is down: the live end may be behind. */
   offline?: boolean
   className?: string
+  /** Marks by kind (work, audit, rework, split, approval, alarm); without them, milestone ticks. */
+  marks?: readonly Mark[]
+  /** Units in focus (the drilled-in unit and its descendants): their marks are bright. Null: all. */
+  focus?: ReadonlySet<string> | null
+  /** A mark was clicked: the cursor has jumped to it; select its node. */
+  onMark?: (m: Mark) => void
 }
 
 /**
  * The replay scrubber: drag through the event log to watch the organisation grow.
  * Positions are by event index, so bursts of activity get room to breathe.
  */
-export function Scrubber({ events, cursor, onCursor, offline = false, className }: Props) {
+export function Scrubber({ events, cursor, onCursor, offline = false, className, marks, focus = null, onMark }: Props) {
   const total = events.length
   const shown = cursor ?? total
   const live = cursor === null
@@ -37,6 +45,15 @@ export function Scrubber({ events, cursor, onCursor, offline = false, className 
   const [hover, setHover] = useState<number | null>(null)
   const [dragging, setDragging] = useState(false)
   const [playing, setPlaying] = useState(false)
+  const [markHover, setMarkHover] = useState<Cluster | null>(null)
+  const [width, setWidth] = useState(600)
+  useEffect(() => {
+    const el = track.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width || 600))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const markers = useMemo(
     () =>
@@ -169,7 +186,21 @@ export function Scrubber({ events, cursor, onCursor, offline = false, className 
             className={cn('absolute inset-y-0 left-0 rounded-full', dragging ? '' : 'transition-[width] duration-150')}
             style={{ width: `${frac * 100}%`, background: live ? 'var(--foreground)' : 'var(--state-working)', opacity: live ? 0.22 : 0.55 }}
           />
-          {markers.map(({ i, m }) => (
+          {marks ? (
+            <MarkLayer
+              marks={marks}
+              total={total}
+              width={width}
+              focus={focus}
+              shown={shown}
+              onHover={setMarkHover}
+              onMark={(m) => {
+                setPlaying(false)
+                set(m.i)
+                onMark?.(m)
+              }}
+            />
+          ) : markers.map(({ i, m }) => (
             <span
               key={i}
               className="absolute top-1/2 h-[9px] w-[2px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity"
@@ -185,7 +216,18 @@ export function Scrubber({ events, cursor, onCursor, offline = false, className 
           />
         </div>
 
-        {hoverEvent && hover !== null && (
+        {markHover ? (
+          <div
+            className="pointer-events-none absolute bottom-full mb-2.5 w-max max-w-[340px] -translate-x-1/2 rounded-lg border bg-popover px-2.5 py-1.5 text-[11.5px] text-popover-foreground shadow-md"
+            style={{ left: `${markHover.from * 100}%` }}
+            data-testid="scrubber-mark-tip"
+          >
+            <div className="line-clamp-2">{clusterLabel(markHover)}</div>
+            <div className="tabular text-[10.5px] text-muted-foreground">
+              #{events[markHover.lead.i - 1]?.seq} · +{since(start, events[markHover.lead.i - 1]?.ts ?? start) || '0s'} · click to jump
+            </div>
+          </div>
+        ) : hoverEvent && hover !== null && (
           <div
             className="pointer-events-none absolute bottom-full mb-2.5 w-max max-w-[320px] -translate-x-1/2 rounded-lg border bg-popover px-2.5 py-1.5 text-[11.5px] text-popover-foreground shadow-md"
             style={{ left: `${(hover / total) * 100}%` }}
