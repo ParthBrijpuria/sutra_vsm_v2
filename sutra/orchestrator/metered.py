@@ -24,6 +24,7 @@ from sutra.core import events as e
 from sutra.core.domain import Role
 from sutra.core.protocols import AgentResult, AgentRunner, AgentSessionSpec, AgentTurn, RunErrorKind
 from sutra.orchestrator import ledger, signals
+from sutra.runner.steps import call_scope
 
 if TYPE_CHECKING:
     from sutra.orchestrator.engine import ProjectOrchestrator
@@ -90,7 +91,8 @@ class MeteredRunner:
                             purpose=turn.purpose or self.purpose or _purpose(turn)))
                         t0 = engine.clock.monotonic()
                         try:
-                            result = await self.inner.run_turn(spec, capped, resume=resume)
+                            with call_scope(call_id):  # the runner names this call's live steps with it
+                                result = await self.inner.run_turn(spec, capped, resume=resume)
                         except asyncio.CancelledError:
                             if not one_off:
                                 o.started_sessions.add(key)  # it may have been created: resume it (or start if not)

@@ -13,6 +13,7 @@ import logging
 import re
 import uuid
 from collections.abc import Callable
+from datetime import datetime
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +25,7 @@ from pydantic import BaseModel
 
 from sutra.core import events as e
 from sutra.core.api import (
+    AgentStep,
     ApprovalDecisionRequest,
     ControlRequest,
     DesignDecisionRequest,
@@ -45,6 +47,9 @@ from sutra.api.health import check_claude_cli
 from sutra.api.home import ProjectEntry, ProjectRegistry, save_settings
 from sutra.orchestrator import Engine, EngineError, ProjectOrchestrator
 from sutra.orchestrator.sessions import session_id
+from sutra.runner.claude import claude_projects_dir, cwd_slug
+from sutra.runner.steps import StepRecorder
+from sutra.runner.transcript import read_transcript
 from sutra.store.calls import find_call, unit_calls
 
 log = logging.getLogger("sutra.api")
@@ -61,7 +66,8 @@ class Services:
     show_in_folder: Callable[[Path], None] | None = None
     open_file: Callable[[Path], None] | None = None  # sutra.workspace.deliverables.open_with_default_app
     health: Callable[[], Any] = check_claude_cli
-    claude_projects_dir: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")
+    claude_projects_dir: Path = field(default_factory=claude_projects_dir)  # honours CLAUDE_CONFIG_DIR
+    steps: Any = None  # sutra.runner.steps.StepRecorder: the runner's, so live steps reach the stream
     runs: dict[str, Any] = field(default_factory=dict)  # run_id -> the deliverable runner's RunHandle
     on_shutdown: list[Callable[[], Any]] = field(default_factory=list)
     run_listeners: set[Callable[[RunOutput], None]] = field(default_factory=set)
@@ -135,6 +141,11 @@ def event_json(ev: e.EventBase) -> dict:
 
 def create_app(services: Services) -> FastAPI:
     engine = services.engine
+    # the runner's step recorder (live listeners included); else one reading the same project databases
+    steps = services.steps
+    if steps is None:
+        steps = services.steps = StepRecorder.for_event_store(engine.hub)
+        services.on_shutdown.append(steps.aclose)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -430,6 +441,38 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(404, f"unknown unit {uid}")
         return {"calls": [c.model_dump(mode="json") for c in unit_calls(orch.state, uid, role)]}
 
+    @app.get("/api/projects/{pid}/calls/{call_id}/steps")
+    async def call_steps(pid: str, call_id: str):
+        call_of(pid, call_id)
+        return {"steps": [s.model_dump(mode="json") for s in await steps.for_call(pid, call_id)]}
+
+    @app.get("/api/projects/{pid}/steps")
+    async def steps_between(pid: str, since_ts: datetime | None = None, until_ts: datetime | None = None,
+                            unit_id: str | None = None, limit: int = Query(default=5000, ge=1, le=20000)):
+        project(pid)
+        found = await steps.between(pid, since_ts, until_ts, unit_id=unit_id, limit=limit)
+        return {"steps": [s.model_dump(mode="json") for s in found], "truncated": len(found) >= limit}
+
+    def transcript_file(session: str, cwd: Path) -> Path | None:
+        """The CLI's transcript of a session: under the folder of the cwd it was created in, else found by id."""
+        root = services.claude_projects_dir
+        expected = root / cwd_slug(cwd) / f"{session}.jsonl"
+        if expected.exists():
+            return expected
+        return next(iter(root.glob(f"*/{session}.jsonl")), None) if root.is_dir() else None
+
+    @app.get("/api/projects/{pid}/calls/{call_id}/transcript")
+    async def call_transcript(pid: str, call_id: str):
+        record = call_of(pid, call_id)
+        s = project(pid).state
+        cwd = Path(s.project.workspace) / s.units[record.unit_id].path
+        path = transcript_file(record.session_id, cwd)
+        # this call's part of its session: the CLI's lines stamped between its start and finish
+        items = [] if path is None else read_transcript(path, cwd=str(cwd), since=record.started_at,
+                                                         until=record.finished_at)
+        return {"call_id": call_id, "session_id": record.session_id, "scope": "call", "found": path is not None,
+                "items": items}
+
     @app.get("/api/projects/{pid}/calls/{call_id}/prompt")
     async def call_prompt(pid: str, call_id: str):
         record = call_of(pid, call_id)
@@ -441,19 +484,26 @@ def create_app(services: Services) -> FastAPI:
     # ------------------------------------------------------------ transcripts and report
     @app.get("/api/projects/{pid}/units/{uid}/transcript")
     async def transcript(pid: str, uid: str):
+        """Deprecated: use /calls/{call_id}/transcript. Every role's own session of the unit, normalised
+        (`items`, each with its `session_role`); one-off sessions aren't included. `lines` (the raw CLI lines)
+        stays until UI has moved."""
         orch = project(pid)
         if uid not in orch.state.units:
             raise HTTPException(404, f"unknown unit {uid}")
+        cwd = Path(orch.state.project.workspace) / orch.state.units[uid].path
         lines: list[dict] = []
+        items: list[dict] = []
         for role in Role:
-            sid = session_id(pid, uid, role)
-            for path in services.claude_projects_dir.glob(f"*/{sid}.jsonl"):
-                for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
-                    try:
-                        lines.append({"role": role.value, **json.loads(raw)})
-                    except json.JSONDecodeError:
-                        continue
-        return {"lines": lines}
+            path = transcript_file(session_id(pid, uid, role), cwd)
+            if path is None:
+                continue
+            for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    lines.append({"role": role.value, **json.loads(raw)})
+                except json.JSONDecodeError:
+                    continue
+            items += [{"session_role": role.value, **it} for it in read_transcript(path, cwd=str(cwd))]
+        return {"items": items, "lines": lines, "deprecated": "use /api/projects/{pid}/calls/{call_id}/transcript"}
 
     @app.get("/api/projects/{pid}/report")
     async def report(pid: str):
@@ -500,6 +550,13 @@ def create_app(services: Services) -> FastAPI:
             if project is None or (handle is not None and handle.project_id == project):
                 outbox.put_nowait(StreamMessage(kind="run_output", run_output=chunk))
 
+        live_steps: set[tuple[str, int]] = set()  # (call_id, index) already sent, so a step goes out once
+
+        def on_step(step: AgentStep) -> None:  # live steps of running calls (never events; backlog: /steps)
+            if (project is None or step.project_id == project) and (step.call_id, step.index) not in live_steps:
+                live_steps.add((step.call_id, step.index))
+                outbox.put_nowait(StreamMessage(kind="agent_step", agent_step=step))
+
         async def pump_events(last: dict[str, int]) -> None:
             async for ev in sub:
                 if ev.seq <= last.get(ev.project_id, after if project else 0):
@@ -517,6 +574,11 @@ def create_app(services: Services) -> FastAPI:
                     await ws.send_text(StreamMessage(kind="event", event=ev).model_dump_json())
             await ws.send_text(StreamMessage(kind="backlog_done").model_dump_json())
             services.run_listeners.add(on_run_output)
+            steps.add_listener(on_step)
+            if project is not None:  # the calls running now: their steps so far, then live (older: /steps)
+                for call in list(engine.projects[project].state.calls_in_flight.values()):
+                    for step in await steps.for_call(project, call.call_id):
+                        on_step(step)
             pump = asyncio.create_task(pump_events(last))
             while (msg := await outbox.get()) is not None:
                 await ws.send_text(msg.model_dump_json())
@@ -524,6 +586,7 @@ def create_app(services: Services) -> FastAPI:
             pass
         finally:
             services.run_listeners.discard(on_run_output)
+            steps.remove_listener(on_step)
             if pump is not None:
                 pump.cancel()
             sub.close()

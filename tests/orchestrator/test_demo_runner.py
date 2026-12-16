@@ -85,3 +85,26 @@ async def test_the_demo_ticker_runs_through_the_shell_and_can_be_stopped(tmp_pat
     assert not handle.done  # still ticking: a run the user can stop
     await runner.stop(handle.run_id)
     assert "[stopped]" in DeliverableRunner.read_log(tmp_path, handle.run_id)
+
+
+async def test_the_demo_emits_live_steps_named_with_the_engines_call_id(make_engine, new_project):
+    from sutra.orchestrator.metered import EngineUnitRunner
+    from sutra.core.protocols import AgentTurn
+    from sutra.core.domain import Role
+
+    engine = make_engine()
+    demo = engine.runner = DemoRunner(engine.hub, delay_s=0)
+    got = []
+
+    async def sink(step):
+        got.append(step)
+
+    demo.step_sink = sink
+    orch = await new_project(engine)
+    await EngineUnitRunner(orch, "u-root").call(Role.S4, "You are S4.", AgentTurn(prompt="Look ahead.",
+                                                                                   purpose="scan"))
+    [started] = [x for x in orch.state.history if x.type == "agent_call_started"]
+    assert [(s.index, s.kind, s.call_id) for s in got] == [(0, "text", started.call_id),
+                                                           (1, "tool", started.call_id),
+                                                           (2, "result", started.call_id)]
+    assert got[0].summary == "Demo: working on scan." and got[2].ok is True

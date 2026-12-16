@@ -87,6 +87,15 @@ def build_services(home: Path | None = None, fake_script: str | None = None):
                         hosting=hosting, deliverable_runner=deliverable_runner, show_in_folder=show_in_folder,
                         open_file=open_with_default_app)
     deliverable_runner.on_output = services.publish_run_output  # chunks go to the live streams
+    # live steps (docs/vsm-view.md): the real runner records them; the demo's go to the same recorder
+    from sutra.runner.steps import StepRecorder
+
+    recorder = getattr(runner, "steps", None)  # FakeRunner.steps is its script, not a recorder
+    services.steps = recorder if isinstance(recorder, StepRecorder) else StepRecorder.for_event_store(hub)
+    if hasattr(runner, "step_sink"):
+        runner.step_sink = services.steps
+    if not isinstance(recorder, StepRecorder):
+        services.on_shutdown.append(services.steps.aclose)
     services.on_shutdown += [hosting.stop_all, deliverable_runner.cancel_all, close_runner]
     return services
 

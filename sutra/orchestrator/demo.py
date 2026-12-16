@@ -25,15 +25,19 @@ import asyncio
 import json
 import re
 import sys
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from sutra.core import events as e
+from sutra.core.api import AgentStep
 from sutra.core.documents import RubricFactor
 from sutra.core.domain import Role
 from sutra.core.protocols import AgentResult, AgentSessionSpec, AgentTurn, EventStore
 from sutra.mcp.handlers import SutraToolHandlers, ToolContext
 from sutra.orchestrator.engine import ROOT_PATH
+from sutra.runner.steps import current_call_id
 
 INTERFACE_ID = "i-notes"
 CHILD_SHARE = 0.3  # of the root's allocation, per child (two children fit in the 85% outside the reserve)
@@ -56,10 +60,28 @@ class DemoRunner:
         self.cost_usd = cost_usd
         self.delay_s = delay_s
         self._stop: dict[str, asyncio.Event] = {}
+        self.step_sink: Callable[[AgentStep], Awaitable[None]] | None = None  # live steps, like the real runner's
+
+    async def _step(self, spec: AgentSessionSpec, index: int, kind: str, summary: str, tool: str = "",
+                    ok: bool | None = None) -> None:
+        """A made-up live step (docs/vsm-view.md), so the UI's step lines work in `sutra --fake`."""
+        call_id = current_call_id()
+        if self.step_sink is None or call_id is None:
+            return
+        try:
+            await self.step_sink(AgentStep(project_id=spec.project_id, unit_id=spec.unit_id, role=spec.role,
+                                           call_id=call_id, index=index, ts=datetime.now(timezone.utc), kind=kind,
+                                           tool=tool, tool_use_id="demo-read-contract" if tool else "", summary=summary,
+                                           ok=ok))
+        except Exception:  # noqa: BLE001  a step must never break the call
+            pass
 
     # ------------------------------------------------------------ AgentRunner
     async def run_turn(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool) -> AgentResult:
         stop = self._stop.setdefault(spec.project_id, asyncio.Event())
+        label = (turn.purpose or "the task").removesuffix(" (repair)").strip()
+        await self._step(spec, 0, "text", f"Demo: working on {label}.")
+        await self._step(spec, 1, "tool", "read the contract", tool="mcp__sutra__read_contract")
         if self.delay_s:
             try:
                 await asyncio.wait_for(stop.wait(), self.delay_s)
@@ -83,6 +105,7 @@ class DemoRunner:
             structured = self._decide(purpose, facts)
             if structured is None:
                 structured = minimal_from_schema(turn.json_schema)
+        await self._step(spec, 2, "result", "done", tool="mcp__sutra__read_contract", ok=True)
         return AgentResult(ok=True, session_id=spec.session_id, text=text, structured=structured,
                            cost_usd=self.cost_usd, turns=1, duration_ms=int(self.delay_s * 1000) or 1)
 

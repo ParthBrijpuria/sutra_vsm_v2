@@ -480,6 +480,37 @@ startup check for the Claude CLI.
   - `POST /api/projects/{pid}/deliverables/{index}/open`: hosted items still return `{"url": "http://127.0.0.1:…"}`;
     any other item now opens in the default app and returns `{"url": null, "opened": true}` (409/404 as above).
     `{"url": null, "opened": false}` only when no opener is configured.
+- **UI, the role panel and live steps (docs/vsm-view.md, step 2).** All JSON, errors `{"detail": "<reason>"}`:
+  - `GET /api/projects/{pid}/units/{uid}/calls?role=leaf|s2|s3|s3*|s4|s5` (role optional) → `{"calls": [CallRecord]}`,
+    oldest first. CallRecord: `call_id, unit_id, role, purpose, model, session_id, started_at, finished_at|null,
+    duration_ms|null, turns|null, cost_usd|null, ok|null` (null while running)`, error, started_seq,
+    finished_seq|null, events_to_seq`. The call's **Events** are this unit's events with
+    `started_seq <= seq <= events_to_seq`: what its tools appended while it ran, and what its driver submitted
+    after it, up to the unit's next call. Calls on a unit run one at a time (any-time calls aside), so that range
+    is the call's own. 404 unknown unit, 422 bad role.
+  - `GET /api/projects/{pid}/calls/{call_id}/steps` → `{"steps": [AgentStep]}` (core `AgentStep`, Runtime's store).
+    Within a call, order by `index`, not `ts` (two steps can share a ts). 404 unknown call.
+  - `GET /api/projects/{pid}/steps?since_ts=&until_ts=&unit_id=&limit=` → `{"steps": [AgentStep], "truncated": bool}`,
+    `since_ts <= ts < until_ts` (ISO 8601, either end open), oldest first, `limit` default 5000 (max 20000).
+    The scrubber's backlog.
+  - `GET /api/projects/{pid}/calls/{call_id}/transcript` → `{"call_id", "session_id", "scope": "call", "found": bool,
+    "items": [FeedItem]}`. Items are Runtime's normalised feed (`role` user|assistant|system, `kind` text|tool, `text`,
+    `ts`; tools also `tool`, `ok`, `detail`), limited to this call's part of the session: the transcript lines
+    stamped between its AgentCallStarted and AgentCallFinished (open-ended while it runs). `found: false` when
+    the CLI's transcript isn't there (`sutra --fake`, or another machine).
+  - `GET /api/projects/{pid}/calls/{call_id}/prompt` → `{"call_id", "unit_id", "role", "system_prompt",
+    "system_prompt_hash", "message", "json_schema"|null, "resume", "session_id"}`: exactly what this call was sent
+    (**Instructions** = system_prompt, **Message** = message). Recorded per call from now on; calls made before
+    this change get 404 with a reason.
+  - **Deprecated:** `GET /units/{uid}/transcript` now returns `items` (normalised, each with `session_role`; the
+    unit's own role sessions only, not one-off ones) next to the old raw `lines`, plus a `deprecated` note. Move to
+    the per-call route; I'll drop `lines` once UI says it has.
+  - **Stream:** `/api/stream` sends `{"kind": "agent_step", "agent_step": AgentStep}` frames live (never events, no
+    seq). On (re)connect, after `backlog_done`, it first sends the steps so far of the calls running now; older
+    steps come from the `/steps` range route (not the websocket backlog). Each (call_id, index) is sent once per
+    connection.
+  - `sutra --fake`: the demo runner emits three made-up steps per call (a "Demo: working on …" line, a tool, its
+    result), so live step lines can be built without the real CLI.
 
 ## In progress
 - Nothing. Phase 2 Engine items done (real runs of scenarios 6 and 8 are for the orchestrator).
