@@ -45,6 +45,11 @@ class AgentTurn(Model):
     purpose: str = Field(default="", description="Short label, e.g. 'identity', 'judge split'; recorded on AgentCallStarted")
     json_schema: dict | None = Field(default=None, description="If set, the result is in `structured`")
     max_cost_usd: float | None = None
+    ephemeral: bool = Field(
+        default=False,
+        description="Run in a one-off session (no resume, not recorded as the (unit, role) session). For self-contained "
+        "turns such as child identity, where resuming a long session only adds cache cost.",
+    )
 
 
 class RunErrorKind(StrEnum):

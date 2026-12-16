@@ -1732,6 +1732,147 @@
       "title": "Contract",
       "type": "object"
     },
+    "ContractReviewRequested": {
+      "additionalProperties": false,
+      "description": "The parent's S3 is asked to review a child's contract (unit_id = the child).",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "contract_review_requested",
+          "default": "contract_review_requested",
+          "title": "Type",
+          "type": "string"
+        },
+        "parent_unit_id": {
+          "title": "Parent Unit Id",
+          "type": "string"
+        },
+        "criterion_id": {
+          "default": "",
+          "title": "Criterion Id",
+          "type": "string"
+        },
+        "trigger": {
+          "enum": [
+            "repeated_failure",
+            "leaf_blocked",
+            "continues_exhausted",
+            "empty_note"
+          ],
+          "title": "Trigger",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "parent_unit_id",
+        "trigger",
+        "reason"
+      ],
+      "title": "ContractReviewRequested",
+      "type": "object"
+    },
+    "ContractReviewed": {
+      "additionalProperties": false,
+      "description": "The parent's S3 decision on a review (unit_id = the child). `revise` is followed by ContractSigned events.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "contract_reviewed",
+          "default": "contract_reviewed",
+          "title": "Type",
+          "type": "string"
+        },
+        "parent_unit_id": {
+          "title": "Parent Unit Id",
+          "type": "string"
+        },
+        "request_seq": {
+          "title": "Request Seq",
+          "type": "integer"
+        },
+        "decision": {
+          "enum": [
+            "revise",
+            "guide",
+            "escalate"
+          ],
+          "title": "Decision",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "parent_unit_id",
+        "request_seq",
+        "decision"
+      ],
+      "title": "ContractReviewed",
+      "type": "object"
+    },
     "ContractSigned": {
       "additionalProperties": false,
       "properties": {
@@ -4520,6 +4661,8 @@
                   "child_identity_written": "#/$defs/ChildIdentityWritten",
                   "conflict_raised": "#/$defs/ConflictRaised",
                   "conflict_resolved": "#/$defs/ConflictResolved",
+                  "contract_review_requested": "#/$defs/ContractReviewRequested",
+                  "contract_reviewed": "#/$defs/ContractReviewed",
                   "contract_signed": "#/$defs/ContractSigned",
                   "deliverable_manifest_written": "#/$defs/DeliverableManifestWritten",
                   "deliverable_run_finished": "#/$defs/DeliverableRunFinished",
@@ -4606,6 +4749,12 @@
                 },
                 {
                   "$ref": "#/$defs/ContractSigned"
+                },
+                {
+                  "$ref": "#/$defs/ContractReviewRequested"
+                },
+                {
+                  "$ref": "#/$defs/ContractReviewed"
                 },
                 {
                   "$ref": "#/$defs/AnalysisRecorded"
@@ -5289,6 +5438,8 @@
           "child_identity_written": "#/$defs/ChildIdentityWritten",
           "conflict_raised": "#/$defs/ConflictRaised",
           "conflict_resolved": "#/$defs/ConflictResolved",
+          "contract_review_requested": "#/$defs/ContractReviewRequested",
+          "contract_reviewed": "#/$defs/ContractReviewed",
           "contract_signed": "#/$defs/ContractSigned",
           "deliverable_manifest_written": "#/$defs/DeliverableManifestWritten",
           "deliverable_run_finished": "#/$defs/DeliverableRunFinished",
@@ -5375,6 +5526,12 @@
         },
         {
           "$ref": "#/$defs/ContractSigned"
+        },
+        {
+          "$ref": "#/$defs/ContractReviewRequested"
+        },
+        {
+          "$ref": "#/$defs/ContractReviewed"
         },
         {
           "$ref": "#/$defs/AnalysisRecorded"

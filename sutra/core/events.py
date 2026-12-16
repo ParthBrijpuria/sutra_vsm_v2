@@ -144,6 +144,26 @@ class ContractSigned(EventBase):
     contract: Contract
 
 
+class ContractReviewRequested(EventBase):
+    """The parent's S3 is asked to review a child's contract (unit_id = the child)."""
+
+    type: Literal["contract_review_requested"] = "contract_review_requested"
+    parent_unit_id: str
+    criterion_id: str = ""
+    trigger: Literal["repeated_failure", "leaf_blocked", "continues_exhausted", "empty_note"]
+    reason: str
+
+
+class ContractReviewed(EventBase):
+    """The parent's S3 decision on a review (unit_id = the child). `revise` is followed by ContractSigned events."""
+
+    type: Literal["contract_reviewed"] = "contract_reviewed"
+    parent_unit_id: str
+    request_seq: int
+    decision: Literal["revise", "guide", "escalate"]
+    notes: str = ""
+
+
 class AnalysisRecorded(EventBase):
     type: Literal["analysis_recorded"] = "analysis_recorded"
     analysis: S4Analysis
@@ -503,7 +523,7 @@ Event = Annotated[
     Union[
         ProjectCreated, ProjectStatusChanged, ProjectPaused, ProjectResumed, ProjectCancelled,
         IntakeQuestionsAsked, IntakeAnswered, IdentityProposed, DesignProposed, DesignDecided,
-        UnitCreated, ChildIdentityWritten, UnitKindChanged, ContractSigned, AnalysisRecorded, SplitProposed, SplitDecided,
+        UnitCreated, ChildIdentityWritten, UnitKindChanged, ContractSigned, ContractReviewRequested, ContractReviewed, AnalysisRecorded, SplitProposed, SplitDecided,
         UnitStateChanged, CheckRecorded,
         InterfaceRegistered, InterfacePublished, UnitBlocked, UnitUnblocked, BoardDecisionPosted,
         S2MessagePosted, ConflictRaised, ConflictResolved,
