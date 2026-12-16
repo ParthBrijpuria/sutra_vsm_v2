@@ -191,13 +191,11 @@ function StructureEditor({ draft, disabled }: { draft: Draft; disabled?: boolean
               aria-label={`Unit ${i + 1} name`}
               className="w-full bg-transparent pr-6 text-[13.5px] font-semibold tracking-[-0.01em] outline-none placeholder:text-faint"
             />
-            <input
+            <UnitGoal
               value={u.goal}
               disabled={disabled}
-              onChange={(e) => set(i, { goal: e.target.value })}
-              placeholder="What it does, in one line"
-              aria-label={`Unit ${i + 1} goal`}
-              className="mt-0.5 w-full bg-transparent text-[12.5px] text-muted-foreground outline-none placeholder:text-faint focus:text-foreground"
+              label={`Unit ${i + 1} goal`}
+              onChange={(goal) => set(i, { goal })}
             />
             <button
               type="button"
@@ -431,5 +429,35 @@ export function DecisionFooter({ projectId, draft, disabled }: { projectId: stri
         onConfirm={() => void src.decideDesign(projectId, false, '')}
       />
     </div>
+  )
+}
+
+/** A unit's goal: two lines with an ellipsis at rest; a growing text box while being edited. */
+function UnitGoal({ value, disabled, label, onChange }: { value: string; disabled?: boolean; label: string; onChange: (v: string) => void }) {
+  const [editing, setEditing] = useState(false)
+  const cls = 'mt-0.5 block w-full text-left text-[12.5px] leading-snug'
+  if (editing && !disabled)
+    return (
+      <textarea
+        value={value}
+        autoFocus
+        aria-label={label}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={() => setEditing(false)}
+        placeholder="What it does, in one line"
+        className={cn(cls, 'max-h-40 resize-none overflow-auto bg-transparent text-foreground outline-none [field-sizing:content] placeholder:text-faint')}
+      />
+    )
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-label={label}
+      title={value}
+      onClick={() => setEditing(true)}
+      className={cn(cls, 'line-clamp-2 cursor-text text-muted-foreground', !value && 'text-faint')}
+    >
+      {value || 'What it does, in one line'}
+    </button>
   )
 }

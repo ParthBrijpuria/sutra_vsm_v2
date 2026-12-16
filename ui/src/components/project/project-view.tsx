@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils'
 import { useEffect, useMemo, useRef } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import type { Route } from '@/hooks/use-route'
@@ -82,7 +83,7 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
             {intake ? (
               <motion.div
                 key="intake"
-                className="min-h-0 flex-1 pb-28"
+                className="min-h-0 flex-1"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0, scale: 0.98 }}
@@ -128,7 +129,12 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
               </motion.div>
             )}
           </AnimatePresence>
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center px-4 pb-3">
+          <div
+            className={cn(
+              'pointer-events-none flex flex-col items-center px-4 pb-3',
+              intake ? 'shrink-0 pt-3' : 'absolute inset-x-0 bottom-0',
+            )}
+          >
             <WaitingChip head={entry.replayer.head()} projectId={projectId} replaying={entry.cursor !== null} />
             <Scrubber
               className="pointer-events-auto w-full max-w-[760px]"
