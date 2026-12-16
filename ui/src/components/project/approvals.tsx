@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { AlertTriangle, Check, GitPullRequestArrow, KeyRound, Layers, ShieldAlert, X } from 'lucide-react'
-import type { ApprovalDecisionRequest, ApprovalScope } from '@/contracts/types'
+import type { AcceptanceCriterion, ApprovalDecisionRequest, ApprovalScope } from '@/contracts/types'
 import type { ApprovalModel, SutraState } from '@/model/state'
 import { APPROVAL_KIND_LABEL, TRIGGER_LABEL } from '@/model/labels'
 import { getStore, useProjectEntry } from '@/store/store'
@@ -88,6 +88,91 @@ const KIND_ICON = {
   design: Layers,
 }
 
+// ------------------------------------------------------------------ criteria amendments (VSM: ap-amend-<unit>-<seq>)
+
+type Criterion = Pick<AcceptanceCriterion, 'id' | 'description' | 'check'>
+
+export interface CriteriaAmendment {
+  criterionId: string
+  /** The criterion as the contract had it when the amendment was proposed. */
+  before: Criterion | null
+  /** The proposed criterion; null means it would be waived. */
+  after: Criterion | null
+  /** A joint check the amendment adds to the unit's own criteria, if any. */
+  joint: Criterion | null
+  reason: string
+  /** The card's lead text: the detail without the Now/Proposed/Why lines, which the diff shows. */
+  lead: string
+}
+
+const isCriterion = (v: unknown): v is Criterion => !!v && typeof v === 'object' && typeof (v as Criterion).description === 'string'
+
+/** A root S3's proposed criterion amendment, read from the escalation's tool_input ({amendment: CriterionReview}). */
+export function criteriaAmendment(a: ApprovalModel, state: SutraState): CriteriaAmendment | null {
+  const am = a.toolInput?.amendment as Record<string, unknown> | undefined
+  if (a.kind !== 'escalation' || !am || am.decision !== 'revise' || typeof am.criterion_id !== 'string') return null
+  const id = am.criterion_id
+  const unit = a.unitId ? state.units[a.unitId] : null
+  const contract = [...(unit?.contractVersions ?? [])].reverse().find((v) => v.seq < a.requestedSeq)?.contract ?? unit?.contract
+  let before: Criterion | null = contract?.acceptance.find((c) => c.id === id) ?? null
+  if (!before) {
+    // Not in the folded contract (shouldn't happen): fall back to the detail's "Now: [id] text" line.
+    const m = a.detail.match(/^Now: \[([^\]]+)\] (.*)$/m)
+    if (m) before = { id: m[1], description: m[2] }
+  }
+  const after = isCriterion(am.revised_criterion) ? { ...am.revised_criterion, id: am.revised_criterion.id || id } : null
+  const joint = isCriterion(am.parent_criterion) ? am.parent_criterion : null
+  const lead = a.detail.split(/\n\s*\n/)[0]?.trim() ?? ''
+  return { criterionId: id, before, after, joint, reason: typeof am.reason === 'string' ? am.reason : '', lead }
+}
+
+function CriterionText({ c }: { c: Criterion }) {
+  return (
+    <>
+      {c.description}
+      {c.check ? <code className="ml-1.5 rounded bg-subtle px-1 py-px font-mono text-[11px] no-underline">{c.check}</code> : null}
+    </>
+  )
+}
+
+function AmendmentDiff({ amendment: m }: { amendment: CriteriaAmendment }) {
+  return (
+    <div className="overflow-hidden rounded-lg border text-[12.5px]" data-testid="amendment-diff">
+      <div className="grid grid-cols-[3.25rem_1fr] gap-x-2 gap-y-1.5 px-3 py-2.5">
+        <span className="pt-px text-[11px] text-muted-foreground">Now</span>
+        <span className="text-failed/80 line-through decoration-failed/40" data-testid="amendment-before">
+          <span className="mr-1 font-mono text-[11px]">{m.criterionId}</span>
+          {m.before ? <CriterionText c={m.before} /> : <span className="italic">(not found in the contract)</span>}
+        </span>
+        <span className="pt-px text-[11px] text-muted-foreground">Proposed</span>
+        {m.after ? (
+          <span className="text-final" data-testid="amendment-after">
+            <span className="mr-1 font-mono text-[11px]">{m.after.id}</span>
+            <CriterionText c={m.after} />
+          </span>
+        ) : (
+          <span className="font-medium text-blocked" data-testid="amendment-after">Waive this criterion</span>
+        )}
+        {m.joint && (
+          <>
+            <span className="pt-px text-[11px] text-muted-foreground">Adds</span>
+            <span className="text-final">
+              <span className="mr-1 font-mono text-[11px]">{m.joint.id}</span>
+              <CriterionText c={m.joint} />
+            </span>
+          </>
+        )}
+      </div>
+      {m.reason && (
+        <p className="border-t bg-subtle/50 px-3 py-2 text-[12px]">
+          <span className="text-muted-foreground">Why: </span>
+          {m.reason}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function ApprovalCard({ approval: a, state, projectId, disabled }: { approval: ApprovalModel; state: SutraState; projectId: string; disabled?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
@@ -96,6 +181,7 @@ export function ApprovalCard({ approval: a, state, projectId, disabled }: { appr
   const cr = a.changeRequestId ? state.changeRequests[a.changeRequestId] : null
   const Icon = KIND_ICON[a.kind]
   const isSignal = a.kind === 'signal'
+  const amendment = criteriaAmendment(a, state)
 
   const decide = async (req: ApprovalDecisionRequest) => {
     setBusy(true)
@@ -130,7 +216,15 @@ export function ApprovalCard({ approval: a, state, projectId, disabled }: { appr
 
       <div className="space-y-2.5 px-3.5 pt-2 pb-3.5">
         {signal && <p className="text-[12.5px] text-failed">{signal.detail}</p>}
-        {a.detail && <p className="text-[12.5px] leading-relaxed text-muted-foreground">{a.detail}</p>}
+        {amendment ? (
+          <>
+            {amendment.lead && <p className="text-[12.5px] leading-relaxed text-muted-foreground">{amendment.lead}</p>}
+            <AmendmentDiff amendment={amendment} />
+            <p className="text-[11.5px] text-muted-foreground">Accepting re-signs the contract and audits the same work once more. Rejecting keeps the criterion, and the unit reworks with your note.</p>
+          </>
+        ) : (
+          a.detail && <p className="text-[12.5px] leading-relaxed whitespace-pre-line text-muted-foreground">{a.detail}</p>
+        )}
         {a.kind === 'permission' && (a.toolName || a.toolInput) && (
           <pre className="scrollbar-thin overflow-x-auto rounded-lg bg-subtle px-2.5 py-2 font-mono text-[11.5px] leading-relaxed">
             <span className="text-muted-foreground">{a.toolName}</span>

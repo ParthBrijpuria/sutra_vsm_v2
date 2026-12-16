@@ -124,6 +124,16 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
     - a harness TaskStop of its own background scratch server.
   - None of these could reach :8790 or the s2 run.
   - Rule from now on: never look up a PID by port or name. Start servers as tracked background tasks, or record `$!`. Kill only that PID's tree (`taskkill /PID <pid> /T /F`). Prefer Playwright's `webServer`, which tears down its own tree.
+- **Criteria amendments** (VSM 3b67deb): the root's "amend criteria" escalation (`ap-amend-<unit>-<seq>`, `tool_input = {amendment: CriterionReview}`) renders as a diff in the approval card:
+  - "Now": the criterion struck through, taken from the unit's contract version at request time, falling back to the detail's "Now:" line;
+  - "Proposed": the new criterion and its check, or "Waive this criterion";
+  - "Adds": a joint check, if any;
+  - "Why": the reason;
+  - and one line on what Accept and Reject do.
+  - The detail's duplicate Now/Proposed/Why lines are dropped. "Reject the amendment and keep the criterion" sends `approved: false`. Other escalation details now keep their line breaks.
+  - Checked in light and dark. 45 vitest tests; mock e2e 5/5, live e2e 5/5.
+  - Core 92d87d0 (entry_point is relative to the root unit's folder until publish) needs no UI change: the card shows the workspace path after publish, and Open and Show in folder resolve on the server.
+  - Process note: a TaskStop of a background `npx vite preview` left node.exe orphaned (Windows doesn't stop grandchildren). I killed it by the exact PID after checking its command line (`vite preview --port 5294`). The rule stands: only own PIDs, checked first.
 
 ## In progress
 

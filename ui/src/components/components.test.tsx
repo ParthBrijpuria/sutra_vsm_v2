@@ -74,6 +74,51 @@ describe('Approvals', () => {
     expect(spy).toHaveBeenLastCalledWith('p-split', 'ap-sig', expect.objectContaining({ approved: true, choice: 'grant' }))
     expect(screen.getByText('Decided')).toBeInTheDocument()
   })
+
+  // The shape sutra/vsm/drivers/hold.py sends: tool_input = {amendment: CriterionReview}.
+  const amend = (amendment: Record<string, unknown>) => {
+    const s = foldUntil('split')
+    const last = FIXTURES.split.at(-1)!
+    applyEvent(s, {
+      ...last, seq: last.seq + 1, unit_id: 'u-be', type: 'approval_requested', approval_id: `ap-amend-u-be-${last.seq}`, kind: 'escalation',
+      title: 'Amend criterion c1 of Backend?',
+      detail: '"Backend" keeps failing its audit on unchanged work, and its S3 proposes to amend an acceptance criterion.\n\nNow: [c1] Backend works as described\nProposed: [c1] Settlement totals match to the paisa\nWhy: Untestable as written\n\nAccept to re-sign the contract with the amendment and audit the work once more; reject to keep the criterion.',
+      tool_name: null, tool_input: { amendment }, options: ['accept the amendment', 'reject the amendment and keep the criterion'], change_request_id: null, signal_id: null,
+    } as SutraEvent)
+    return { s, a: s.approvals[`ap-amend-u-be-${last.seq}`] }
+  }
+
+  it('shows a criteria amendment as old → new with the reason, and sends the choice', async () => {
+    const { source } = quietStore()
+    const spy = vi.spyOn(source, 'decideApproval').mockResolvedValue(undefined)
+    const { s, a } = amend({ decision: 'revise', criterion_id: 'c1', revised_criterion: { id: 'c1', description: 'Settlement totals match to the paisa', check: 'pytest tests/test_settle.py' }, parent_criterion: null, guidance: '', reason: 'Untestable as written' })
+    render(<ApprovalCard approval={a} state={s} projectId="p-split" />)
+    expect(screen.getByTestId('amendment-before')).toHaveTextContent('c1Backend works as described')
+    expect(screen.getByTestId('amendment-before')).toHaveClass('line-through')
+    expect(screen.getByTestId('amendment-after')).toHaveTextContent('Settlement totals match to the paisa')
+    expect(screen.getByTestId('amendment-after')).toHaveTextContent('pytest tests/test_settle.py')
+    expect(screen.getByTestId('amendment-diff')).toHaveTextContent('Why: Untestable as written')
+    // The detail's Now/Proposed/Why lines aren't repeated under the diff.
+    expect(screen.queryByText(/^Now: \[c1\]/)).toBeNull()
+    expect(screen.getByText(/keeps failing its audit on unchanged work/)).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Reject the amendment and keep the criterion' }))
+    expect(spy).toHaveBeenLastCalledWith('p-split', a.id, expect.objectContaining({ approved: false, choice: 'reject the amendment and keep the criterion' }))
+    await user.click(screen.getByRole('button', { name: 'Accept the amendment' }))
+    expect(spy).toHaveBeenLastCalledWith('p-split', a.id, expect.objectContaining({ approved: true, choice: 'accept the amendment' }))
+  })
+
+  it('shows a waived criterion and a plain escalation without a diff', () => {
+    quietStore()
+    const { s, a } = amend({ decision: 'revise', criterion_id: 'c1', revised_criterion: null, reason: 'Covered by the root check' })
+    const { unmount } = render(<ApprovalCard approval={a} state={s} projectId="p-split" />)
+    expect(screen.getByTestId('amendment-after')).toHaveTextContent('Waive this criterion')
+    unmount()
+    const plain = { ...a, toolInput: null }
+    render(<ApprovalCard approval={plain} state={s} projectId="p-split" />)
+    expect(screen.queryByTestId('amendment-diff')).toBeNull()
+    expect(screen.getByText(/Now: \[c1\] Backend works as described/)).toBeInTheDocument()
+  })
 })
 
 describe('Scrubber', () => {
