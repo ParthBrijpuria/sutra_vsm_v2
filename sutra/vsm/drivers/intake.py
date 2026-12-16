@@ -24,7 +24,7 @@ from sutra.core.documents import (
 )
 from sutra.core.domain import ProjectStatus, Role
 from sutra.core.views import UnitRunner, UnitView
-from sutra.vsm import render
+from sutra.vsm import feasibility, render
 from sutra.vsm.decisions import FirstStructure
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import has_child_identity, intake_questions
@@ -242,5 +242,9 @@ class S3IntakeDriver(BaseDriver):
         if fixes:  # what Sutra fixed itself, shown with the design
             analysis = analysis.model_copy(update={"notes": (analysis.notes + "\n\nSutra fixed in the structure: "
                                                              + "; ".join(fixes) + ".").strip()})
+        warnings = feasibility.warnings(
+            us, available=available, total=view.budget.allocated, max_depth=view.settings.max_depth, fixes=fixes,
+            differs=user_structure_problems(us, fs.split, structure),
+            requested=feasibility.requested_budget(fs.structure if fs.split else None))
         return [ev.DesignProposed(**self.base(view, view.unit.id), analysis=analysis,
-                                  contract=root_contract(view, fs), structure=structure)]
+                                  contract=root_contract(view, fs), structure=structure, warnings=warnings)]
