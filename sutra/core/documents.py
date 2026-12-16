@@ -24,20 +24,62 @@ class Tascoi(Model):
     interveners: list[str]
 
 
+class UserUnit(Model):
+    """One unit as the user named it (intake redesign, decisions 7 and 9)."""
+
+    title: str = Field(description="The unit's name as the user gave it (or a short name for the part they described)")
+    goal: str = Field(default="", description="One line: what this unit does, if the user said")
+
+
+class UserStructure(Model):
+    """How the user said the work must be divided, extracted from the goal, the intake answers, the notes and the
+    edit notes. Binding on S3 (decision 7). Empty (stated=false) when the user said nothing about it."""
+
+    stated: bool = Field(default=False, description="True only if the user said how to divide the work")
+    split: bool = Field(default=True, description="False when the user wants one unit to do it all itself")
+    count: int = Field(default=0, description="How many units the user asked for at the top level, 0 if not said")
+    units: list[UserUnit] = Field(default_factory=list, description="The top-level units the user named, in order")
+    sub_splits: dict[str, list[UserUnit]] = Field(
+        default_factory=dict, description="Deeper levels: a top-level unit's title -> the units it must split into")
+    quote: str = Field(default="", description="The user's own words about the structure")
+
+
 class IdentityStatement(Model):
     tascoi: Tascoi
     statement: str = Field(description="One paragraph: transforms X into Y for Z within limits W")
+    summary: str = Field(default="", description="One short sentence (at most 20 words) a person reads first")
+    user_structure: UserStructure | None = Field(
+        default=None, description="How the user said to divide the work, if they did (binding on S3)")
 
 
 class IntakeQuestion(Model):
-    question: str
-    why: str = Field(description="Why the answer changes the design")
+    question: str = Field(description="One short sentence, at most 25 words")
+    why: str = Field(description="One sentence: why the answer changes the design")
+    options: list[str] = Field(default_factory=list, max_length=4,
+                               description="0-4 short choices, at most 8 words each")
+    default: str = Field(default="", description="What Sutra assumes if the user skips: one of the options, or a "
+                         "short assumption")
 
 
 class IntakeQuestions(Model):
     """Root S5's clarifying questions (0-5, Q55)."""
 
     questions: list[IntakeQuestion] = Field(max_length=5)
+
+
+# ---------------------------------------------------------------- feasibility of a user structure (decision 11)
+class QuickFix(Model):
+    label: str = Field(description="The button text, e.g. 'Raise the budget to $6'")
+    action: str = Field(description="raise_budget | use_units | let_sutra_decide")
+    cost_usd: float = Field(default=0.0, description="raise_budget: the new total budget in USD")
+    turns: int = Field(default=0, description="raise_budget: the new total turns")
+    units: int = Field(default=0, description="use_units: the number of top-level units")
+
+
+class FeasibilityWarning(Model):
+    code: str = Field(description="too_few_units | too_deep | budget_per_unit | budget_scaled")
+    message: str = Field(description="One short line a person reads")
+    fixes: list[QuickFix] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------- S4 analysis
@@ -59,6 +101,9 @@ class S4Analysis(Model):
     activities: list[Activity]
     drivers: list[ComplexityDriver]
     notes: str = ""
+    warnings: list[FeasibilityWarning] = Field(
+        default_factory=list, description="Set by Sutra's code at intake (never by S4): problems with a structure "
+        "the user stated, shown beside the structure at approval with quick fixes")
     affected_unit_ids: list[UnitId] = Field(
         default_factory=list, description="For change requests: units whose work the change touches"
     )
@@ -102,6 +147,7 @@ class Policy(Model):
 # ---------------------------------------------------------------- contracts (Q7, Q8)
 class AcceptanceCriterion(Model):
     id: str
+    title: str = Field(default="", description="What a person reads first: at most 12 words")
     description: str
     check: str = Field(
         default="",
@@ -225,6 +271,7 @@ class AuditResult(Model):
     passed: bool
     results: list[CriterionResult]
     summary: str
+    headline: str = Field(default="", description="Set by Sutra: '✓ 6/6' or '✗ failed: <criterion title>'")
     rework_for: list[UnitId] = Field(
         default_factory=list, description="On failure at a parent level: which direct children own the problem"
     )
