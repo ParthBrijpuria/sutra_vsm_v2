@@ -1,0 +1,51 @@
+[
+  {
+    "note": "c1: root S5 asks the intake questions",
+    "match": {"role": "s5", "unit_id": "u-root", "purpose": "intake questions"},
+    "result": {"ok": true, "turns": 3, "cost_usd": 0.05, "duration_ms": 7000,
+      "structured": {"questions": [{"question": "Who is the main audience?", "why": "Sets tone and depth"}]}}
+  },
+  {
+    "note": "c2: root S5 writes the identity statement",
+    "match": {"role": "s5", "unit_id": "u-root", "purpose": "identity"},
+    "result": {"ok": true, "turns": 3, "cost_usd": 0.06, "duration_ms": 7000,
+      "structured": {
+        "tascoi": {"transformation": "Goal into deliverable", "actors": ["Sutra units"], "suppliers": ["User", "Web"],
+                   "customers": ["User"], "owners": ["User"], "interveners": ["Organisation policy"]},
+        "statement": "Transforms public price data into a one-page report for the user, within two hours."}}
+  },
+  {
+    "note": "c3: root S4 lists activities and complexity drivers",
+    "match": {"role": "s4", "unit_id": "u-root", "purpose": "activities and complexity drivers"},
+    "result": {"ok": true, "turns": 3, "cost_usd": 0.07, "duration_ms": 7000,
+      "structured": {"activities": [{"name": "Research", "description": "Collect prices"},
+                                    {"name": "Write", "description": "Write the report"}],
+                     "drivers": ["technology"], "notes": "Small enough for one leaf unit", "affected_unit_ids": []}}
+  },
+  {
+    "note": "c4: the root does the work itself (first turn)",
+    "match": {"role": "leaf", "unit_id": "u-root", "purpose": "work", "resume": false},
+    "result": {"ok": true, "turns": 12, "cost_usd": 0.18, "duration_ms": 16000, "text": "Collected prices from 5 campuses."},
+    "tool_calls": [
+      {"tool": "read_contract", "input": {}},
+      {"tool": "report_progress", "input": {"text": "Collected prices from 5 campuses"}}
+    ]
+  },
+  {
+    "note": "c5: the root finishes and submits",
+    "match": {"role": "leaf", "unit_id": "u-root", "purpose": "work", "resume": true},
+    "result": {"ok": true, "turns": 8, "cost_usd": 0.12, "duration_ms": 12000, "text": "Report written to output/report.md."},
+    "tool_calls": [
+      {"tool": "submit_deliverable", "input": {"summary": "Report written", "paths": ["output/report.md"]}}
+    ]
+  },
+  {
+    "note": "c6: root S3* audits against the contract",
+    "match": {"role": "s3*", "unit_id": "u-root", "purpose": "audit"},
+    "result": {"ok": true, "turns": 3, "cost_usd": 0.04, "duration_ms": 7000,
+      "structured": {"unit_id": "u-root", "level": "unit", "passed": true,
+                     "results": [{"criterion_id": "a1", "passed": true, "evidence": "file exists"},
+                                 {"criterion_id": "a2", "passed": true, "evidence": "5 sources cited"}],
+                     "summary": "All criteria met", "rework_for": []}}
+  }
+]

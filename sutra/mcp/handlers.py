@@ -1,0 +1,204 @@
+"""Sutra MCP tool handlers, independent of the MCP transport (Q34).
+
+The real MCP server (one process per CLI session) and `FakeRunner` both call
+`SutraToolHandlers.call`, so a scripted run writes exactly the events a real run would.
+
+Every call is attributed to the (project, unit, role) the session was started with,
+never to anything the model says. Inputs are validated against `sutra.core.tools`.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+from pydantic import ValidationError
+
+from sutra.core import events as ev
+from sutra.core.documents import BoardDecision, Conflict, SplitProposal
+from sutra.core.domain import Role
+from sutra.core.events import ApprovalKind
+from sutra.core.protocols import EventStore
+from sutra.core.tools import PERMISSION_TOOL, ROLE_TOOLS, TOOL_INPUTS
+
+Clock = Callable[[], datetime]
+IdFactory = Callable[[str], str]
+# (project_id, interface_id, path) -> list of problems; empty means valid.
+InterfaceValidator = Callable[[str, str, str], Awaitable[list[str]]]
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def short_id(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:8]}"
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    """Who is calling: fixed per MCP server process (passed in its args)."""
+
+    project_id: str
+    unit_id: str
+    role: Role
+
+
+class ToolError(Exception):
+    """A tool call the agent made wrongly. The message goes back to the model so it can fix it."""
+
+
+class SutraToolHandlers:
+    def __init__(
+        self,
+        store: EventStore,
+        *,
+        clock: Clock = utc_now,
+        new_id: IdFactory = short_id,
+        interface_validator: InterfaceValidator | None = None,
+    ) -> None:
+        self.store = store
+        self.clock = clock
+        self.new_id = new_id
+        self.interface_validator = interface_validator
+
+    # ------------------------------------------------------------ public
+    @staticmethod
+    def tools_for(role: Role) -> list[str]:
+        return list(ROLE_TOOLS[role])
+
+    async def call(self, ctx: ToolContext, tool: str, args: dict[str, Any] | None) -> dict[str, Any]:
+        """Validate and run one tool call; returns the dict sent back to the agent."""
+        if tool == PERMISSION_TOOL:
+            raise ToolError("permission_prompt is handled by the permission bridge")
+        if tool not in TOOL_INPUTS:
+            raise ToolError(f"Unknown Sutra tool '{tool}'")
+        if tool not in ROLE_TOOLS[ctx.role]:
+            raise ToolError(f"Tool '{tool}' is not available to the {ctx.role.value} role")
+        try:
+            data = TOOL_INPUTS[tool].model_validate(args or {})
+        except ValidationError as exc:
+            raise ToolError(f"Invalid input for {tool}: {_short_errors(exc)}") from exc
+        handler = getattr(self, f"_t_{tool}")
+        return await handler(ctx, data)
+
+    # ------------------------------------------------------------ helpers
+    def _base(self, ctx: ToolContext) -> dict[str, Any]:
+        return {"ts": self.clock(), "project_id": ctx.project_id, "unit_id": ctx.unit_id}
+
+    async def _append(self, event: Any) -> Any:
+        return await self.store.append(event)
+
+    async def _unit_events(self, ctx: ToolContext) -> list[Any]:
+        return [e for e in await self.store.read(ctx.project_id) if e.unit_id == ctx.unit_id]
+
+    async def _parent_of(self, ctx: ToolContext) -> str | None:
+        for e in await self._unit_events(ctx):
+            if e.type == "unit_created":
+                return e.parent_id
+        return None
+
+    # ------------------------------------------------------------ tools
+    async def _t_read_contract(self, ctx: ToolContext, _data: Any) -> dict[str, Any]:
+        contract = policy = None
+        for e in await self._unit_events(ctx):
+            if e.type == "contract_signed":
+                contract = e.contract.model_dump(mode="json")
+            elif e.type == "unit_created":
+                policy = e.policy.model_dump(mode="json")
+        return {"contract": contract, "policy": policy}
+
+    async def _t_report_progress(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        await self._append(ev.ProgressReported(**self._base(ctx), text=data.text))
+        return {"ok": True}
+
+    async def _t_propose_split(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        try:
+            proposal = SplitProposal(
+                unit_id=ctx.unit_id,
+                reason=data.reason,
+                driver=data.driver,
+                children=data.children,
+                keep_completed_work=data.keep_completed_work,
+            )
+        except ValidationError as exc:
+            raise ToolError(f"Invalid split proposal: {_short_errors(exc)}") from exc
+        mid_work = any(e.type in ("progress_reported", "deliverable_submitted") for e in await self._unit_events(ctx))
+        await self._append(ev.SplitProposed(**self._base(ctx), proposal=proposal, mid_work=mid_work))
+        return {"ok": True, "status": "submitted to your parent's S3 for a decision"}
+
+    async def _t_submit_deliverable(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        await self._append(ev.DeliverableSubmitted(**self._base(ctx), summary=data.summary, paths=data.paths))
+        return {"ok": True, "status": "submitted for audit"}
+
+    async def _t_publish_interface(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        problems: list[str] = []
+        if self.interface_validator is not None:
+            problems = await self.interface_validator(ctx.project_id, data.interface_id, data.path)
+        await self._append(
+            ev.InterfacePublished(
+                **self._base(ctx), interface_id=data.interface_id, path=data.path,
+                valid=not problems, problems=problems,
+            )
+        )
+        return {"ok": not problems, "problems": problems}
+
+    async def _t_post_to_s2(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        await self._append(ev.S2MessagePosted(**self._base(ctx), topic=data.topic, text=data.text))
+        result: dict[str, Any] = {"ok": True}
+        if data.decision is not None:
+            # The board belongs to the S2 of the unit that coordinates this one: its parent.
+            board_of = await self._parent_of(ctx) or ctx.unit_id
+            decision = BoardDecision(
+                id=data.decision.id or self.new_id("d"),
+                text=data.decision.text,
+                tag=data.decision.tag,
+                posted_by=ctx.unit_id,  # never trust the model's claim of who posted
+            )
+            await self._append(ev.BoardDecisionPosted(**self._base(ctx), decision=decision, board_of=board_of))
+            result["decision_id"] = decision.id
+        return result
+
+    async def _t_raise_conflict(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        conflict = Conflict(id=self.new_id("x"), description=data.description, unit_ids=[ctx.unit_id])
+        await self._append(ev.ConflictRaised(**self._base(ctx), conflict=conflict, detected_by="agent"))
+        return {"ok": True, "conflict_id": conflict.id}
+
+    async def _t_resolve_conflict(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        await self._append(
+            ev.ConflictResolved(
+                **self._base(ctx), conflict_id=data.conflict_id, resolution=data.resolution,
+                escalated_to_s3=data.needs_contract_change,
+            )
+        )
+        return {"ok": True}
+
+    async def _t_raise_signal(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        signal_id = self.new_id("sig")
+        await self._append(
+            ev.AlgedonicSignalRaised(**self._base(ctx), signal_id=signal_id, trigger=data.trigger, detail=data.detail)
+        )
+        return {"ok": True, "signal_id": signal_id}
+
+    async def _t_request_approval(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        # Non-blocking: the engine is event driven (Q38); the user's decision reaches the
+        # role in a later turn's prompt. Holding the CLI process open would waste a slot.
+        approval_id = self.new_id("ap")
+        await self._append(
+            ev.ApprovalRequested(
+                **self._base(ctx), approval_id=approval_id, kind=ApprovalKind.ESCALATION,
+                title=data.title, detail=data.detail, options=data.options,
+            )
+        )
+        return {"ok": True, "approval_id": approval_id, "status": "pending: the decision arrives in a later turn"}
+
+
+def _short_errors(exc: ValidationError) -> str:
+    parts = []
+    for err in exc.errors()[:5]:
+        loc = ".".join(str(x) for x in err.get("loc", ())) or "(root)"
+        parts.append(f"{loc}: {err.get('msg')}")
+    return "; ".join(parts)
