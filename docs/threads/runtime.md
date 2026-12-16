@@ -18,10 +18,10 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
   - **Transcripts:** each session keeps `.sutra/sessions/<sid>/session.json` up to date. It holds the session id, project, unit, role, model and cwd, plus **`transcript_path`**, `transcript_exists`, `turns_run`, `last_ok` and `recoveries`. `ClaudeCodeRunner.transcript_path(spec)` and `sutra.runner.claude.find_transcript(session_id, cwd)` return the JSONL path; Engine's transcript route can use them. Verified on the real CLI.
   - **Cost:** the strict MCP config, `--setting-sources project` and `--disable-slash-commands` were already on every call. New: when a role has no built-in tools (S2), the runner uses `--system-prompt-file` and so replaces Claude Code's default coding prompt instead of appending to it.
   - **`FakeRunner` permission prompts:** a scripted `{"tool": "permission_prompt", "input": {tool_name, input, tool_use_id}}` goes through the real `PermissionBridge`, as the CLI's prompt does. It waits for the user, can be cancelled, and a deny lands in `permission_denials`. The bridge is built automatically from `tool_handlers.store`.
-  - **Scenario 5** (`tests/e2e/test_scenario_5_permission.py`, self-contained, built on the gate-test pattern):
-    - Fake run (passes): the real Engine, VSM drivers, bridge and `GitWorkspaceManager`. The leaf's first turn POSTs the report, which asks once; the user answers "run". The root audit fails, the leaf's `rework` turn POSTs again, and it is **not asked**.
-    - Real run (`SUTRA_REAL_CLI=1`, **not run by me**): a local HTTP inbox and a goal that POSTs twice with `curl -X POST` / `Invoke-RestMethod -Method Post`. All roles use Haiku unless `SUTRA_E2E_MODEL` says otherwise, with a $1.5 budget.
-    - The same `check()` judges both: Ready, exactly one permission request, resolved with scope run, and every call ok.
+  - **Scenario 5** (`tests/e2e/test_scenario_5_permission.py`) runs on Engine's live harness (`tests/e2e/live.py`): a `sutra` server subprocess followed over the API, with `Approver(permission_scope="run")`.
+    - `[fake]` (passes): `sutra --fake`, so tool calls and permission prompts go through the server's own `SutraToolHandlers` and `PermissionBridge`. The leaf's first turn POSTs the report, which asks once; the Approver answers "run". The root audit fails, the leaf's `rework` turn POSTs again, and it is **not asked**.
+    - `[real]` (`SUTRA_REAL_CLI=1`, **not run by me**): an HTTP inbox the test runs on 127.0.0.1, and a goal that POSTs twice with `curl -X POST` / `Invoke-RestMethod -Method Post`. Budget $1.5, under live.py's cost cap. The test also asserts the inbox got at least two posts.
+    - Both modes check: Ready, exactly one permission request, resolved with scope run, and every call ok.
   - `small.json`'s S3 step now returns VSM's `FirstStructure` (`root_goal`, `root_acceptance`, `split: false`).
   - Real-CLI smoke tests: 6/6 pass, now including a check that the transcript is recorded.
 - **Orchestrator items (2026-12-16):**
@@ -127,5 +127,5 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
 ## Questions for the orchestrator
 - **For Engine (security):** `sessions.py` pre-approves Bash/PowerShell for S3* (`CHECK_RUNNERS`). So an S3* `git push` or `curl -X POST` **never reaches the permission bridge**. The bridge already allows ordinary commands without asking and asks only for outbound or irreversible ones, so the pre-approval adds no speed and only bypasses Q23. Suggest dropping Bash/PowerShell from S3*'s `allowed_tools`.
 - **For Engine:** `Engine.request_permission` duplicates Runtime's `PermissionBridge`, which writes `approval_requested` and waits for `approval_resolved` itself. Both use the same events, so nothing conflicts, but only one should stay. I suggest the bridge, since that is what the CLI calls.
-- **For Engine (e2e):** your harness's `drive()` approves with `approved=True` and no scope, so Engine defaults that to `once`. Scenario 5 needs `scope=run`, so my test drives the run itself. If you add a scope hook to `drive()`, I'll move Scenario 5 onto it.
+- ~~For Engine (e2e): `drive()` had no scope hook.~~ Resolved: Scenario 5 now uses live.py's `Approver(permission_scope="run")`.
 - Earlier questions are answered (0e7898c).
