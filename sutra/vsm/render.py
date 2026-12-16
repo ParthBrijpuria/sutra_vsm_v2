@@ -1,0 +1,84 @@
+"""Turning documents into prompt text.
+
+Rule (ADR 0002): anything rendered for a leaf unit's prompt must come from the unit's own
+contract, policy and budget, or from S2's `ChildView`. Never pass sibling data here.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+
+from pydantic import BaseModel
+
+from sutra.core.documents import Contract, IdentityStatement, IntakeQuestions, Policy
+from sutra.core.domain import BudgetBundle, UnitBudget
+
+
+def doc(model: BaseModel | None, empty: str = "(none)") -> str:
+    """Compact, stable JSON for any document."""
+    if model is None:
+        return empty
+    return json.dumps(model.model_dump(mode="json", exclude_defaults=False), indent=1, ensure_ascii=False)
+
+
+def budget(b: BudgetBundle) -> str:
+    minutes = b.seconds // 60
+    return f"${b.cost_usd:.2f}, {b.turns} turns, {minutes} min"
+
+
+def unit_budget(b: UnitBudget) -> str:
+    return f"available {budget(b.available)} (reserve {budget(b.reserve)} held back)"
+
+
+def policy(p: Policy) -> str:
+    lines = [f"Layer: {p.kind.value}"]
+    if p.scope:
+        lines.append(f"Scope: {p.scope}")
+    lines += [f"- Rule: {r}" for r in p.rules]
+    lines += [f"- Forbidden: {f}" for f in p.forbidden]
+    lines.append("- Connectors allowed: " + (", ".join(p.allowed_connectors) or "none"))
+    lines.append("- Outbound or irreversible actions: " + ("ask the human first" if p.outbound_requires_approval
+                                                          else "allowed"))
+    return "\n".join(lines)
+
+
+def policy_chain(chain: Iterable[Policy]) -> str:
+    return "\n\n".join(policy(p) for p in chain) or "(none)"
+
+
+def identity(i: IdentityStatement | None) -> str:
+    if i is None:
+        return "(not formed yet)"
+    t = i.tascoi
+    return (
+        f"{i.statement}\n"
+        f"T: {t.transformation}\nA: {', '.join(t.actors)}\nS: {', '.join(t.suppliers)}\n"
+        f"C: {', '.join(t.customers)}\nO: {', '.join(t.owners)}\nI: {', '.join(t.interveners)}"
+    )
+
+
+def contract(c: Contract | None) -> str:
+    if c is None:
+        return "(no contract yet)"
+    lines = [f"Goal: {c.goal}", "Acceptance criteria:"]
+    for a in c.acceptance:
+        check = f" (check: {a.check})" if a.check else " (judged)"
+        lines.append(f"- [{a.id}] {a.description}{check}")
+    lines.append(f"Budget: {budget(c.budget)}")
+    if c.notes:
+        lines.append(f"Notes: {c.notes}")
+    return "\n".join(lines)
+
+
+def qa(questions: IntakeQuestions | None, answers: list[str]) -> str:
+    qs = questions.questions if questions else []
+    if not qs and not answers:
+        return "(no questions were needed)"
+    out = []
+    for i, q in enumerate(qs):
+        a = answers[i] if i < len(answers) else "(no answer)"
+        out.append(f"Q: {q.question}\nA: {a}")
+    for a in answers[len(qs):]:
+        out.append(f"A: {a}")
+    return "\n\n".join(out)
