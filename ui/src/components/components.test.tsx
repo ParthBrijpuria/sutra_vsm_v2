@@ -263,8 +263,45 @@ describe('Call failure', () => {
     const s = foldUntil('small', (e) => e.type === 'intake_questions_asked')
     const root = s.units['u-root']
     root.lastFailure = { role: 's4', purpose: 'activities', error: 'NoScriptedStep: no scripted step', seq: 7, ts: '' }
-    render(<CallFailure unit={root} />)
+    render(<CallFailure unit={root} projectId="p-small" />)
     expect(screen.getByTestId('call-failure')).toHaveTextContent("S4 Intelligence couldn't finish “activities”")
     expect(screen.getByTestId('call-failure')).toHaveTextContent('Nothing is running for this unit now.')
+  })
+})
+
+describe('Driver failure', () => {
+  it('shows the failure with Retry, sends the failure seq, and clears once retried', async () => {
+    const { source } = quietStore()
+    const spy = vi.spyOn(source, 'retryUnit').mockResolvedValue(undefined)
+    const { CallFailure } = await import('./common/bits')
+    const { waitingOn } = await import('./project/waiting-chip')
+    const { pendingForUser } = await import('@/store/store')
+    const s = foldUntil('small', (e) => e.type === 'intake_questions_asked')
+    const base = { ts: '2026-12-16T10:00:00Z', project_id: 'p-small', unit_id: 'u-root' }
+    applyEvent(s, { ...base, seq: 900, type: 'driver_failed', role: 's4', trigger_seq: 6, error: 'NoScriptedStep: no scripted step', retryable: true } as SutraEvent)
+    expect(pendingForUser(s)).toBe(1)
+    expect(waitingOn(s)).toMatchObject({ kind: 'failure', text: "S4 couldn't finish in Root" })
+
+    const { rerender } = render(<CallFailure unit={s.units['u-root']} projectId="p-small" />)
+    const card = screen.getByTestId('call-failure')
+    expect(card).toHaveTextContent("S4 Intelligence couldn't finish")
+    expect(card).toHaveTextContent('NoScriptedStep')
+    await userEvent.setup().click(within(card).getByRole('button', { name: /Retry/ }))
+    expect(spy).toHaveBeenCalledWith('p-small', 'u-root', 900)
+
+    applyEvent(s, { ...base, seq: 901, type: 'driver_retried', role: 's4', failure_seq: 900 } as SutraEvent)
+    rerender(<CallFailure unit={{ ...s.units['u-root'] }} projectId="p-small" />)
+    expect(screen.queryByTestId('call-failure')).toBeNull()
+    expect(pendingForUser(s)).toBe(0)
+  })
+
+  it('offers no Retry when the failure is not retryable', async () => {
+    quietStore()
+    const { CallFailure } = await import('./common/bits')
+    const s = foldUntil('small', (e) => e.type === 'intake_questions_asked')
+    applyEvent(s, { ts: '', project_id: 'p-small', unit_id: 'u-root', seq: 900, type: 'driver_failed', role: 's3', trigger_seq: 6, error: 'bad input', retryable: false } as SutraEvent)
+    render(<CallFailure unit={s.units['u-root']} projectId="p-small" />)
+    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull()
+    expect(screen.getByTestId('call-failure')).toHaveTextContent("can't be retried")
   })
 })

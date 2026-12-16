@@ -4,6 +4,7 @@ import { ArrowUp, Check, Pencil, X } from 'lucide-react'
 import type { SplitProposal } from '@/contracts/types'
 import type { SutraEvent } from '@/model/events'
 import { foldEvents } from '@/model/fold'
+import { stallOf } from '@/model/stall'
 import type { SutraState } from '@/model/state'
 import { ROLE_LABEL } from '@/model/labels'
 import { designReady, getStore, useProjectEntry } from '@/store/store'
@@ -78,8 +79,8 @@ export function IntakeView({ state, projectId }: { state: SutraState; projectId:
           )}
         </AnimatePresence>
 
-        {!call && !ready && !unanswered && root?.lastFailure && <CallFailure unit={root} />}
-        {!call && !ready && !unanswered && !replaying && !root?.lastFailure && <IdleNote state={state} projectId={projectId} />}
+        {!call && !ready && !unanswered && root && stallOf(root) && <CallFailure unit={root} projectId={projectId} />}
+        {!call && !ready && !unanswered && !replaying && !(root && stallOf(root)) && <IdleNote state={state} projectId={projectId} />}
 
         {redesigning && (
           <p className="rounded-lg bg-subtle px-3 py-2 text-[12.5px] text-muted-foreground">

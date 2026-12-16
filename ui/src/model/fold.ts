@@ -38,6 +38,7 @@ function newUnit(id: string, seq: number, ts: string): UnitModel {
     },
     activeCalls: {},
     lastFailure: null,
+    driverFailures: [],
     lastActive: {},
     callCount: 0,
     blockedOn: null,
@@ -469,6 +470,20 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       } else if (u.lastFailure?.role === e.role) {
         u.lastFailure = null
       }
+      markActive(s, u.id, e.role, e.seq)
+      break
+    }
+    // ------------------------------------------------------------ driver failures (stalls until retried)
+    case 'driver_failed': {
+      const u = unit(s, e.unit_id!, e)
+      u.driverFailures.push({ seq: e.seq, ts: e.ts, role: e.role, triggerSeq: e.trigger_seq, error: e.error, retryable: e.retryable ?? true })
+      markActive(s, u.id, e.role, e.seq)
+      break
+    }
+    case 'driver_retried': {
+      const u = unit(s, e.unit_id!, e)
+      u.driverFailures = u.driverFailures.filter((f) => f.seq !== e.failure_seq)
+      if (u.lastFailure?.role === e.role) u.lastFailure = null
       markActive(s, u.id, e.role, e.seq)
       break
     }

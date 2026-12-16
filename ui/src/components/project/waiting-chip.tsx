@@ -1,14 +1,28 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowRight, Hand } from 'lucide-react'
+import { ArrowRight, CircleAlert, Hand } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import type { SutraState } from '@/model/state'
 import { navigate } from '@/hooks/use-route'
 import { designReady, getStore, pendingForUser } from '@/store/store'
 import { plural } from '@/lib/format'
 
 /** What the project is waiting on from the user, if anything. */
-export function waitingOn(s: SutraState, id = s.project.id): { kind: 'answer' | 'design' | 'approvals'; text: string; action: string; go: () => void } | null {
+export function waitingOn(s: SutraState, id = s.project.id): { kind: 'failure' | 'answer' | 'design' | 'approvals'; text: string; action: string; go: () => void } | null {
   if (pendingForUser(s) === 0) return null
 
+  const failed = Object.values(s.units).find((u) => u.driverFailures.length > 0)
+  if (failed) {
+    const f = failed.driverFailures.at(-1)!
+    return {
+      kind: 'failure',
+      text: `${f.role === 'leaf' ? 'Leaf' : f.role.toUpperCase()} couldn't finish in ${failed.title}`,
+      action: 'Review',
+      go: () => {
+        if (document.querySelector('[data-testid=intake]')) focusSoon('[data-testid=call-failure] button')
+        else navigate({ name: 'project', projectId: id, unitId: failed.id, view: null })
+      },
+    }
+  }
   if (s.project.status === 'intake' && s.intake.questions.length > 0 && !s.intake.answers) {
     return { kind: 'answer', text: 'Waiting for your answer', action: 'Answer', go: () => focusSoon('[data-testid=intake-answers] textarea') }
   }
@@ -49,11 +63,15 @@ export function WaitingChip({ head, projectId, replaying }: { head: SutraState; 
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 6 }}
           transition={{ duration: 0.2 }}
-          className="pointer-events-auto mb-2 flex items-center gap-2 rounded-full border border-blocked/35 bg-panel/95 py-1 pr-1 pl-3 text-[12.5px] shadow-[0_8px_30px_-12px_rgb(0_0_0/0.3)] backdrop-blur"
+          className={cn(
+            'pointer-events-auto mb-2 flex items-center gap-2 rounded-full border bg-panel/95 py-1 pr-1 pl-3 text-[12.5px] shadow-[0_8px_30px_-12px_rgb(0_0_0/0.3)] backdrop-blur',
+            w.kind === 'failure' ? 'border-failed/40' : 'border-blocked/35',
+          )}
+          data-kind={w.kind}
           role="status"
           data-testid="waiting-chip"
         >
-          <Hand className="size-3.5 text-blocked" />
+          {w.kind === 'failure' ? <CircleAlert className="size-3.5 text-failed" /> : <Hand className="size-3.5 text-blocked" />}
           <span className="font-medium">{w.text}</span>
           {replaying && <span className="text-muted-foreground">at the live end</span>}
           <button

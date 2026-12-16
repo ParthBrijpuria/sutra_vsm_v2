@@ -55,3 +55,16 @@ describe('mock interactivity', () => {
     vi.useRealTimers()
   })
 })
+
+describe('mock retry', () => {
+  it('answers a retry with driver_retried for that failure', async () => {
+    const m = new MockSource({ autostart: false })
+    const got: SutraEvent[] = []
+    m.subscribe('p-small', 0, { onEvents: (es) => got.push(...es) })
+    const p = (m as unknown as { players: Map<string, { emit(e: object): SutraEvent }> }).players.get('p-small')!
+    const f = p.emit({ type: 'driver_failed', unit_id: 'u-root', role: 's4', trigger_seq: 1, error: 'x', retryable: true, ts: '' })
+    await m.retryUnit('p-small', 'u-root', f.seq)
+    expect(got.at(-1)).toMatchObject({ type: 'driver_retried', failure_seq: f.seq, role: 's4' })
+    await expect(m.retryUnit('p-small', 'u-root', 12345)).rejects.toThrow()
+  })
+})

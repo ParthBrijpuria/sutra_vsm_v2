@@ -2,7 +2,11 @@ import type { ReactNode } from 'react'
 import type { BudgetBundle } from '@/contracts/types'
 import { cn } from '@/lib/utils'
 import { duration, money, pct } from '@/lib/format'
-import { CircleAlert } from 'lucide-react'
+import { CircleAlert, RotateCw } from 'lucide-react'
+import { useState } from 'react'
+import { stallOf } from '@/model/stall'
+import { getStore, useProjectEntry } from '@/store/store'
+import { Button } from '@/components/ui/button'
 import type { UnitModel } from '@/model/state'
 import { ROLE_LABEL } from '@/model/labels'
 
@@ -73,22 +77,45 @@ export function Mono({ children, className }: { children: ReactNode; className?:
 }
 
 /**
- * A unit's last call failed and nothing is running for it: say so plainly instead of looking busy.
- * (Retries happen inside the engine; by the time a failure is recorded, it has given up on that call.)
+ * A unit has stopped: its role gave up (driver_failed, with Retry) or its last call failed and
+ * nothing is running. Say so plainly instead of looking busy.
  */
-export function CallFailure({ unit, className }: { unit: UnitModel; className?: string }) {
-  const f = unit.lastFailure
-  if (!f || Object.keys(unit.activeCalls).length > 0) return null
+export function CallFailure({ unit, projectId, className }: { unit: UnitModel; projectId: string; className?: string }) {
+  const stall = stallOf(unit)
+  const entry = useProjectEntry(projectId)
+  const replaying = !!entry && entry.cursor !== null
+  const [retrying, setRetrying] = useState<number | null>(null)
+  if (!stall) return null
+  const f = stall.failure
+  const canRetry = stall.kind === 'driver' && stall.failure.retryable && !replaying
+  const busy = stall.kind === 'driver' && retrying === stall.failure.seq
+  const retry = async () => {
+    if (stall.kind !== 'driver') return
+    setRetrying(stall.failure.seq)
+    try {
+      await getStore().source.retryUnit(projectId, unit.id, stall.failure.seq)
+    } catch {
+      setRetrying(null) // the toast says why
+    }
+  }
   return (
     <div className={cn('flex gap-2.5 rounded-lg border border-failed/30 bg-failed/6 px-3 py-2.5 text-[12.5px]', className)} role="status" data-testid="call-failure">
       <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-failed" />
-      <div className="min-w-0 space-y-0.5">
+      <div className="min-w-0 flex-1 space-y-0.5">
         <div className="font-medium">
-          {ROLE_LABEL[f.role]} couldn't finish{f.purpose ? ` “${f.purpose}”` : ''}
+          {ROLE_LABEL[f.role]} couldn't finish{stall.kind === 'call' && stall.failure.purpose ? ` “${stall.failure.purpose}”` : ''}
         </div>
         <div className="break-words text-muted-foreground">{f.error.length > 240 ? `${f.error.slice(0, 240)}…` : f.error}</div>
-        <div className="text-faint">Nothing is running for this unit now.</div>
+        <div className="text-faint">
+          Nothing is running for this unit now.
+          {stall.kind === 'driver' && !stall.failure.retryable && ' This one can\'t be retried; a change request can route around it.'}
+        </div>
       </div>
+      {canRetry && (
+        <Button size="sm" variant="outline" className="shrink-0 self-center" disabled={busy} onClick={() => void retry()}>
+          <RotateCw className={cn(busy && 'animate-spin')} /> {busy ? 'Retrying' : 'Retry'}
+        </Button>
+      )}
     </div>
   )
 }

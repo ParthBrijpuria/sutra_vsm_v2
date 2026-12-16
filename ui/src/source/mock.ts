@@ -584,6 +584,13 @@ export class MockSource implements SutraSource {
     return this.runs.get(runId)?.log.join('\n') ?? '(The mock source keeps logs only while a run is going.)'
   }
 
+  async retryUnit(projectId: string, unitId: string, failureSeq: number) {
+    const p = this.player(projectId)
+    const f = p.emitted.find((e) => e.seq === failureSeq && e.type === 'driver_failed') as EventOf<'driver_failed'> | undefined
+    if (!f) throw new Error(`No failure ${failureSeq} to retry`)
+    p.emit({ type: 'driver_retried', unit_id: unitId, role: f.role, failure_seq: failureSeq, ts: new Date().toISOString() } as SutraEvent)
+  }
+
   async transcript(projectId: string, unitId: string): Promise<TranscriptLine[]> {
     const p = this.player(projectId)
     const lines: TranscriptLine[] = []

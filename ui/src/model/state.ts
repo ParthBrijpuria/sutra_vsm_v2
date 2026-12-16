@@ -82,6 +82,8 @@ export interface UnitModel {
   activeCalls: Record<string, ActiveCall>
   /** The unit's most recent failed call, until a later call of the same role succeeds. */
   lastFailure: { role: Role; purpose: string; error: string; seq: number; ts: string } | null
+  /** Roles that gave up (driver_failed) and wait for the user's Retry; retried ones are dropped. */
+  driverFailures: DriverFailureModel[]
   /** Last seq each meta-system role (or the leaf) was active. Drives the S2–S5 dots. */
   lastActive: Partial<Record<Role, number>>
   callCount: number
@@ -192,6 +194,15 @@ export interface DeliverableRunModel {
   startedSeq: number
   startedTs: string
   finished: { seq: number; ts: string; exitCode: number | null; logPath: string } | null
+}
+
+export interface DriverFailureModel {
+  seq: number
+  ts: string
+  role: Role
+  triggerSeq: number
+  error: string
+  retryable: boolean
 }
 
 export interface ProjectModel {

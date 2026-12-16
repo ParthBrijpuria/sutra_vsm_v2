@@ -181,6 +181,10 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
         tone: e.ok ? 'muted' : 'bad',
         quiet: e.ok,
       }
+    case 'driver_failed':
+      return { text: `${ROLE_LABEL[e.role]} couldn't finish${s && e.unit_id ? ` in ${s.units[e.unit_id]?.title ?? e.unit_id}` : ''}: ${e.error}`, tone: 'bad' }
+    case 'driver_retried':
+      return { text: `${ROLE_LABEL[e.role]} retried`, tone: 'info' }
     case 'rate_limit_paused':
       return { text: `Rate limited: ${e.detail}`, tone: 'warn' }
     case 'rate_limit_resumed':
@@ -241,6 +245,8 @@ export function milestoneOf(e: SutraEvent): { tone: EventTone; label: string } |
       return e.result.passed ? null : { tone: 'bad', label: 'Audit rejected' }
     case 'conflict_raised':
       return { tone: 'warn', label: 'Conflict' }
+    case 'driver_failed':
+      return { tone: 'bad', label: `${e.role.toUpperCase()} couldn't finish` }
     case 'project_status_changed':
       return { tone: e.status === 'failed' ? 'bad' : e.status === 'ready' ? 'good' : 'info', label: PROJECT_STATUS_LABEL[e.status] }
     case 'change_request_started':

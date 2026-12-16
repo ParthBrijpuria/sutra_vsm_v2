@@ -55,6 +55,8 @@ export interface SutraSource {
   stopDeliverableRun(projectId: string, runId: string): Promise<void>
   deliverableRunLog(projectId: string, runId: string): Promise<string>
   transcript(projectId: string, unitId: string): Promise<TranscriptLine[]>
+  /** Re-run a role that gave up (driver_failed). */
+  retryUnit(projectId: string, unitId: string, failureSeq: number): Promise<unknown>
   report(projectId: string): Promise<string>
 
   getSettings(): Promise<Settings>

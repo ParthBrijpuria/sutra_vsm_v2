@@ -83,15 +83,23 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
     - **`npm run e2e:live`** (`e2e-live/`, builds the UI, runs `sutra --fake` with a fresh SUTRA_HOME, drives one project through the UI only): 4/4 against a scratch fake backend running the s2-webapp scenario. The UI was driven through the s7 follow-ups scenario by a manual probe, not by `e2e:live`. `SUTRA_FAKE_CMD` overrides the server command.
   - agy was not used.
 
+- **Driver failures with Retry** (contract a7b3682):
+  - The fold tracks `driver_failed` per unit (`UnitModel.driverFailures`), and `driver_retried` clears it.
+  - Wherever a unit has stopped (intake, unit detail, graph card) the card reads "S4 Intelligence couldn't finish: <error>. Nothing is running for this unit now." with a **Retry** button (`POST /units/{uid}/retry {failure_seq}`). It says so when the failure isn't retryable. The `agent_call_finished ok=false` fallback stays.
+  - An unretried failure counts as needing the user: sidebar badge, and a red waiting chip ("S4 couldn't finish in Root → Review").
+  - Timeline text and a red scrubber marker.
+  - The mock answers retries.
+  - Checked against Engine's `sutra --fake`: the failure shows, and Retry returns 200 and re-runs S4. 37 vitest tests.
+- Live e2e: when the default fake script stops at intake (`NoScriptedStep`), the project tests are skipped as **pending**, as the orchestrator asked; any other failure still fails. Against `sutra --fake` today: 2 passed, 2 pending. Against the scratch s2-webapp backend: 4/4.
+
 ## In progress
 
 Nothing.
 
-## Blocked on
+## Waiting on others (not blocking)
 
-- `sutra --fake` (Engine, uncommitted when tested): the default `small` script has no s4 "activities" step, so intake stops after the identity (`NoScriptedStep`). `npm run e2e:live` passes welcome and settings, then stops at intake with that error. It is reported to the orchestrator.
+- Pending on Engine (sent by the orchestrator): the default `sutra --fake` script has no s4 "activities" step yet, so the live e2e's project tests are pending.
 - The API doesn't yet wire `DeliverableRunner` to the store and stream: no `deliverable_run_started/finished` events from the Run route, no `run_output` frames, and no `.../runs/{id}/stop` or `.../runs/{id}/log` routes. The UI is ready for them; until then Run starts the process with no live output.
-- Driver failures aren't in the event log (only `engine.errors`). The UI shows the failed agent call, but a `driver_failed` event or signal plus a retry route would let the user act. That's a contract question for the orchestrator.
 
 ## Questions for the orchestrator
 

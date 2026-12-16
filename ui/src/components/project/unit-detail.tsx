@@ -75,7 +75,7 @@ export function UnitDetail({ state, projectId, unit, onClose }: { state: SutraSt
         </nav>
       </header>
       <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
-        {tab === 'Overview' && <Overview state={state} unit={unit} />}
+        {tab === 'Overview' && <Overview state={state} unit={unit} projectId={projectId} />}
         {tab === 'Events' && <Timeline state={state} projectId={projectId} unitSeqs={unit.eventSeqs} />}
         {tab === 'Outputs' && <Outputs unit={unit} state={state} />}
         {tab === 'Transcript' && <Transcript projectId={projectId} unit={unit} version={unit.callCount} />}
@@ -112,7 +112,7 @@ function CheckRow({ unit }: { unit: UnitModel }) {
 
 const META: Role[] = ['s5', 's4', 's3', 's3*', 's2', 'leaf']
 
-function Overview({ state, unit }: { state: SutraState; unit: UnitModel }) {
+function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitModel; projectId: string }) {
   const c = unit.contract
   const latestAudit = [...unit.audits].reverse().find((a) => a.result.unit_id === unit.id)
   const criterion = (id: string) => latestAudit?.result.results.find((r) => r.criterion_id === id)
@@ -129,7 +129,7 @@ function Overview({ state, unit }: { state: SutraState; unit: UnitModel }) {
 
   return (
     <div className="space-y-6 p-4">
-      <CallFailure unit={unit} />
+      <CallFailure unit={unit} projectId={projectId} />
       {calls.length > 0 && (
         <Section title="Working now">
           {calls.map((call) => (

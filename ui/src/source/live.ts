@@ -142,6 +142,7 @@ export class LiveSource implements SutraSource {
   stopDeliverableRun: SutraSource['stopDeliverableRun'] = (p, r) => call('POST', `/projects/${p}/deliverables/runs/${r}/stop`)
   deliverableRunLog = async (p: string, r: string) =>
     (await call<{ text: string }>('GET', `/projects/${p}/deliverables/runs/${r}/log`)).text
+  retryUnit: SutraSource['retryUnit'] = (p, u, failure_seq) => call('POST', `/projects/${p}/units/${u}/retry`, { failure_seq })
   transcript = async (p: string, u: string) =>
     (await call<{ lines: TranscriptLine[] }>('GET', `/projects/${p}/units/${u}/transcript`)).lines
   report = async (p: string) => (await call<{ markdown: string }>('GET', `/projects/${p}/report`)).markdown

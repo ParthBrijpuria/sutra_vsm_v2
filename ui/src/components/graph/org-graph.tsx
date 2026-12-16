@@ -12,6 +12,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
 import { Maximize, Minus, Plus } from 'lucide-react'
+import { stallOf } from '@/model/stall'
 import type { Role } from '@/contracts/types'
 import type { SutraEvent } from '@/model/events'
 import type { SutraState, UnitModel } from '@/model/state'
@@ -240,7 +241,10 @@ function nodeData(
     active,
     recent,
     purpose: calls[0]?.purpose ?? null,
-    callFailed: u.lastFailure && calls.length === 0 && u.state !== 'final' ? `${u.lastFailure.role.toUpperCase()}: ${u.lastFailure.error}` : null,
+    callFailed: (() => {
+      const st = stallOf(u)
+      return st ? `${st.failure.role.toUpperCase()}: ${st.failure.error}` : null
+    })(),
     activeRole: calls[0]?.role ?? null,
     budgetUsed: used,
     budgetLabel: budgetLabel(used, spent.cost_usd, total.cost, spent.turns, total.turns, total.secs),
