@@ -134,3 +134,60 @@ async def test_publish_interface_with_validator(env):
     out = await h.call(ctx(), "publish_interface", {"interface_id": "i1", "path": "api.txt"})
     e = store.all(P)[-1]
     assert not out["ok"] and not e.valid and e.problems == ["not json"]
+
+
+# ------------------------------------------------------------ check_manifest (VSM Q16)
+async def _with_workspace(store, ws) -> None:
+    from sutra.core.domain import BudgetBundle
+
+    await store.append(ev.ProjectCreated(
+        ts=T, project_id=P, unit_id=None, name="n", goal="g", workspace=str(ws),
+        budget=BudgetBundle(cost_usd=1, turns=1, seconds=1),
+        goal_brief=Policy(kind=PolicyLayerKind.GOAL_BRIEF), organisation_policy=Policy(kind=PolicyLayerKind.ORGANISATION)))
+
+
+async def test_check_manifest_valid(env, tmp_path):
+    import json
+
+    store, h = env
+    await _with_workspace(store, tmp_path)
+    (tmp_path / "output").mkdir()
+    (tmp_path / "output" / "report.md").write_text("# r\n", encoding="utf-8")
+    (tmp_path / "output" / "deliverable.json").write_text(json.dumps({"summary": "A report", "items": [
+        {"name": "Report", "type": "document", "entry_point": "output/report.md"}]}), encoding="utf-8")
+    before = len(store.all(P))
+    for role, unit in ((Role.LEAF, "u-a"), (Role.S3, "u-root")):
+        assert await h.call(ctx(role, unit), "check_manifest", {}) == {"ok": True, "problems": []}
+    assert len(store.all(P)) == before  # read-only: no event
+
+
+async def test_check_manifest_reports_problems(env, tmp_path):
+    import json
+
+    store, h = env
+    await _with_workspace(store, tmp_path)
+    missing = await h.call(ctx(), "check_manifest", {})
+    assert missing["ok"] is False and "does not exist" in missing["problems"][0]
+
+    (tmp_path / "output").mkdir()
+    man = tmp_path / "output" / "deliverable.json"
+    man.write_text("{not json", encoding="utf-8")
+    bad = await h.call(ctx(), "check_manifest", {})
+    assert bad["ok"] is False and "not valid JSON" in bad["problems"][0]
+
+    man.write_text(json.dumps({"summary": "A report", "items": [
+        {"name": "Report", "type": "document", "entry_point": "output/nowhere.md"}]}), encoding="utf-8")
+    gone = await h.call(ctx(), "check_manifest", {})
+    assert gone == {"ok": False, "problems": ["entry point of 'Report' not found: output/nowhere.md"]}
+
+    man.write_text(json.dumps({"items": "nope"}), encoding="utf-8")
+    shape = await h.call(ctx(), "check_manifest", {})
+    assert shape["ok"] is False and all("schema" in p for p in shape["problems"])
+
+
+async def test_check_manifest_role_gate_and_no_workspace(env):
+    _, h = env
+    with pytest.raises(ToolError, match="not available to the s4 role"):
+        await h.call(ctx(Role.S4, "u-root"), "check_manifest", {})
+    assert await h.call(ctx(), "check_manifest", {}) == {
+        "ok": False, "problems": ["the project has no workspace (no project_created event)"]}

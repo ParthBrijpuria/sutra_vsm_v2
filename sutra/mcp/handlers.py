@@ -9,6 +9,7 @@ never to anything the model says. Inputs are validated against `sutra.core.tools
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -135,6 +136,19 @@ class SutraToolHandlers:
         mid_work = any(e.type in ("progress_reported", "deliverable_submitted") for e in await self._unit_events(ctx))
         await self._append(ev.SplitProposed(**self._base(ctx), proposal=proposal, mid_work=mid_work))
         return {"ok": True, "status": "submitted to your parent's S3 for a decision"}
+
+    async def _t_check_manifest(self, ctx: ToolContext, _data: Any) -> dict[str, Any]:
+        """Read-only (VSM Q16): the same checks and messages the root audit uses. No event."""
+        try:
+            from sutra.vsm.manifest import read_manifest
+        except ImportError as exc:  # VSM not available: never report an unchecked manifest as fine
+            return {"ok": False, "problems": [f"manifest check unavailable: {exc}"]}
+        events = await self.store.read(ctx.project_id)
+        workspace = next((e.workspace for e in events if e.type == "project_created"), None)
+        if workspace is None:
+            return {"ok": False, "problems": ["the project has no workspace (no project_created event)"]}
+        _manifest, problems = await asyncio.to_thread(read_manifest, workspace)
+        return {"ok": not problems, "problems": list(problems)}
 
     async def _t_submit_deliverable(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
         await self._append(ev.DeliverableSubmitted(**self._base(ctx), summary=data.summary, paths=data.paths))

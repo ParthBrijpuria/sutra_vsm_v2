@@ -97,5 +97,6 @@ Q1–Q14 answered: Q12 handed to Engine; Q13 and Q14 deferred to FUTURE_FEATURES
     - Roles: `leaf` and `s3`. Add it to `ROLE_TOOLS` in `sutra/core/tools.py`; S3 writes the manifest in the root's integrate turn.
     - Input: `{}`. The path is always `output/deliverable.json` in the project workspace.
     - Behaviour: call `sutra.vsm.manifest.read_manifest(workspace)` and return `{"ok": bool, "problems": [str, ...]}`, the same checks and messages the root audit uses (schema errors with field paths, missing entry points). Read-only, so no event and no permission prompt.
+    - **Runtime: landed.** `check_manifest` is in `ROLE_TOOLS` for leaf and s3 and returns `{"ok", "problems"}` from `read_manifest`. If VSM can't be imported, or the project has no workspace, it returns `ok: false` with the reason. You can add the `manifest_help()` line now.
     - Once it exists, VSM adds one line to `manifest_help()`: "Call check_manifest and fix every problem before submit_deliverable."
 

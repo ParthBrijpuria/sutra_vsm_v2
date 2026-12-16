@@ -47,6 +47,12 @@ Fields Sutra uses:
 - `--strict-mcp-config --mcp-config <file with only Sutra's server>` + `--setting-sources project` + `--disable-slash-commands` → **~4k tokens, $0.0003–0.0009** per trivial call.
 - **`--disallowedTools mcp__<server_name>` removes a whole connector from the context.** Keeping only Gmail and Slack connected: ~52k tokens, **$0.005**.
   - Server tool prefix = `mcp__` + the server name with every character outside `[A-Za-z0-9_-]` replaced by `_` (for example `claude.ai Gmail` → `mcp__claude_ai_Gmail`).
+- **The built-in tool set is most of what is left (measured 2026-12-16, CLI 2.1.346, Haiku, fresh session, the flags above; tokens are `cache_creation_input_tokens`):**
+  - `--tools` omitted (the default set), `--append-system-prompt-file`: **~46.8k tokens**, $0.0095.
+  - default set, `--system-prompt-file`: ~43.6k, $0.0088.
+  - `--tools "Read,Write,Edit,Glob,Grep,Bash,WebFetch"`, append: **~9.9k**, $0.0021. With a replaced prompt: ~6.7k, $0.0015.
+  - `--tools ""`, replaced prompt: ~1.1k, $0.0003.
+  - So the default set costs ~37k tokens over an explicit 7-tool list, on every fresh session (later turns read it from the cache at a lower rate, but every new session pays it again).
 - **Consequence for Q16:** leaf units can't inherit *all* the user's connectors by default without paying about $0.5 per call. Sutra must pass an explicit connector allowlist (see "Design changes" below).
 
 ## Passing prompts (verified by the Runtime thread)

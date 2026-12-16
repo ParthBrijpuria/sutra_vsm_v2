@@ -119,6 +119,15 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
 - `fixtures/fake_cli/scripts/small.json`: replays the 6 agent calls of `fixtures/events/small.jsonl`. A test checks that the costs and turns match its `agent_call_finished` events, that the structured outputs validate against the documents, and that the tool-made events (`progress_reported`, `deliverable_submitted`) are the same.
 
 ## In progress
+- **`check_manifest` (VSM Q16, orchestrator request 2026-12-16):**
+  - A new MCP tool for the `leaf` and `s3` roles. Input `{}`, read-only (no event, no permission prompt).
+  - It calls `sutra.vsm.manifest.read_manifest(<project workspace>)` (imported lazily, like `check_interface`) and returns `{ok, problems}`. If VSM can't be imported, or the project has no workspace, it returns `ok: false` with the reason rather than passing an unchecked manifest.
+  - **Edit to an orchestrator-owned file, with permission:** `sutra/core/tools.py` gains `CheckManifestIn`, a `TOOL_INPUTS` entry, and `check_manifest` in `ROLE_TOOLS` for LEAF and S3. Nothing else there changed.
+  - Tests cover a valid manifest (both roles, no event written), a missing file, bad JSON, the wrong shape, a missing entry point, the role gate and no workspace. VSM has been told in vsm.md.
+- **Per-call cost measurements** (real CLI, Haiku, recorded in cli-facts "Context size and cost"):
+  - The leaf's `ROLE_BUILTIN_TOOLS = "default"` is the largest overhead left: ~47k tokens per fresh session, against ~10k with an explicit list `Read, Write, Edit, Glob, Grep, Bash, WebFetch` (add `PowerShell` on Windows). That is a ~4–5x cut on a leaf's first turn, and on every S3/S3*/S4/S5 call that starts a session.
+  - Replacing Claude Code's coding prompt (`--system-prompt-file`) saves only another ~3k, so the tool list is what matters.
+
 - All three milestones are done. Waiting for Phase 1 review and integration requests.
 
 ## Blocked on
@@ -128,4 +137,5 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
 - **For Engine (security):** `sessions.py` pre-approves Bash/PowerShell for S3* (`CHECK_RUNNERS`). So an S3* `git push` or `curl -X POST` **never reaches the permission bridge**. The bridge already allows ordinary commands without asking and asks only for outbound or irreversible ones, so the pre-approval adds no speed and only bypasses Q23. Suggest dropping Bash/PowerShell from S3*'s `allowed_tools`.
 - **For Engine:** `Engine.request_permission` duplicates Runtime's `PermissionBridge`, which writes `approval_requested` and waits for `approval_resolved` itself. Both use the same events, so nothing conflicts, but only one should stay. I suggest the bridge, since that is what the CLI calls.
 - ~~For Engine (e2e): `drive()` had no scope hook.~~ Resolved: Scenario 5 now uses live.py's `Approver(permission_scope="run")`.
+- **For the orchestrator (cost, cheap win):** change `ROLE_BUILTIN_TOOLS[Role.LEAF]` in `sutra/core/tools.py` from `"default"` to an explicit list, e.g. `["Read", "Write", "Edit", "Glob", "Grep", "Bash", "PowerShell", "WebFetch", "WebSearch"]`. Measured: ~47k → ~10k tokens per fresh session. The runner already passes a list through `--tools`, so no Runtime change is needed. What we lose is the default set's extras (subagents, todo list, notebook editing and the rest), which Sutra's units don't use. I haven't made this change because it is your file.
 - Earlier questions are answered (0e7898c).

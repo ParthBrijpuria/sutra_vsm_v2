@@ -22,6 +22,10 @@ class ReadContractIn(Model):
     pass
 
 
+class CheckManifestIn(Model):
+    """Read-only: validate output/deliverable.json in the project workspace (VSM Q16)."""
+
+
 class ReportProgressIn(Model):
     text: str
 
@@ -86,6 +90,7 @@ class PermissionPromptIn(Model):
 TOOL_INPUTS: dict[str, type[Model]] = {
     "read_contract": ReadContractIn,
     "report_progress": ReportProgressIn,
+    "check_manifest": CheckManifestIn,
     "propose_split": ProposeSplitIn,
     "submit_deliverable": SubmitDeliverableIn,
     "publish_interface": PublishInterfaceIn,
@@ -101,11 +106,11 @@ PERMISSION_TOOL = "permission_prompt"
 
 ROLE_TOOLS: dict[Role, list[str]] = {
     Role.LEAF: [
-        "read_contract", "report_progress", "propose_split", "submit_deliverable",
+        "read_contract", "report_progress", "propose_split", "check_manifest", "submit_deliverable",
         "publish_interface", "post_to_s2", "raise_conflict", "raise_signal",
     ],
     Role.S2: ["read_contract", "resolve_conflict", "raise_signal"],
-    Role.S3: ["read_contract", "submit_deliverable", "raise_signal", "request_approval"],
+    Role.S3: ["read_contract", "check_manifest", "submit_deliverable", "raise_signal", "request_approval"],
     Role.S3_STAR: ["read_contract", "raise_signal"],
     Role.S4: ["read_contract", "raise_signal"],
     Role.S5: ["read_contract", "raise_signal", "request_approval"],

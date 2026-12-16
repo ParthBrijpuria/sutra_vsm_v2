@@ -26,6 +26,7 @@ from sutra.core.tools import PERMISSION_TOOL, TOOL_INPUTS
 from sutra.mcp.relay import RelayClient
 
 TOOL_DESCRIPTIONS: dict[str, str] = {
+    "check_manifest": "Check output/deliverable.json (schema and entry points) before you submit. Returns ok and a list of problems to fix.",
     "read_contract": "Read your unit's contract (goal, acceptance criteria, budget, interfaces) and policy.",
     "report_progress": "Report progress on your work in one or two sentences.",
     "propose_split": "Propose splitting your task into child units when it is too complex for one unit. Your parent's S3 decides.",
