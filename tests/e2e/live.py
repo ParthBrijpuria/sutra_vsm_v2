@@ -360,11 +360,22 @@ class Project:
             self.approver.decided.append((f"held-{hold.seq}", {"note": note}))
             self.api.post(f"/api/projects/{self.id}/units/{uid}/note", {"note": note})
 
+    def report_pending(self) -> bool:
+        """Ready, but the run report hasn't been rewritten since: VSM's ReportDriver rewrites the file when
+        the project becomes Ready, and a read before its `run_report_written` can see it half-written."""
+        if self.status != ProjectStatus.READY:
+            return False
+        ready = max((ev.seq for ev in self.events if isinstance(ev, e.ProjectStatusChanged)
+                     and ev.status == ProjectStatus.READY), default=0)
+        return not any(isinstance(ev, e.RunReportWritten) and ev.seq > ready for ev in self.events)
+
     def wait_for(self, pred: Callable[[Project], bool], what: str, timeout: float) -> None:
+        """Poll until `pred` holds. When it holds at Ready, also wait for the report written after Ready
+        (an event, not a delay), so checks never read a file that is being rewritten."""
         end = time.monotonic() + timeout
         while True:
             self.tick()
-            if pred(self):
+            if pred(self) and not (self.report_pending() and time.monotonic() <= end):
                 return
             if time.monotonic() > end:
                 last = [f"{ev.seq} {ev.type}" for ev in self.events[-8:]]

@@ -1269,3 +1269,67 @@ async def test_many_events_spread_over_time_are_not_a_runaway(make_engine, new_p
         await orch2.append(e.ProgressReported(ts=orch2.now(), project_id="p-test", unit_id="u-root", text=str(i)))
     await orch2.idle()
     assert not orch2.state.signals
+
+
+# ------------------------------------------------------------------ turns behave like cost (real s3 run 2)
+async def test_low_on_turns_signals_before_zero_and_a_grant_adds_turns(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1, budget=1.0)  # 50 turns, $1
+    runner.script(k, Role.LEAF, ok(cost=0.01, turns=46))  # plenty of money, 4 turns left
+    await poke(orch, k)
+    await orch.idle()
+    s = orch.state
+    [ap] = s.pending_approvals(k)
+    assert ap.request.options == ["grant", "deny"]
+    assert ap.request.detail.startswith("K0 has 4 of its 50 turns left (8%)"), ap.request.detail
+    turns_before = s.budgets[k].allocated.turns
+    await orch.resolve_approval(ap.id, approved=True, choice="grant")
+    await orch.idle()
+    assert s.budgets[k].allocated.turns == turns_before + 12  # 25% of the contract's 50 turns
+
+
+async def test_a_call_bigger_than_what_is_left_is_low_even_above_the_share(make_engine, new_project, runner):
+    from sutra.orchestrator import ledger
+
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    runner.script(k, Role.LEAF, ok(cost=0.01, turns=2), ok(cost=0.01, turns=30))  # 18 of 50 left (36%)
+    await poke(orch, k)
+    await orch.idle()
+    assert not orch.state.pending_approvals(k)
+    await poke(orch, k)
+    await orch.idle()
+    low = ledger.low_budget(orch.state, k, 0.10)
+    assert (low.dimension, low.left, low.peak) == ("turns", 18, 30)
+    [ap] = orch.state.pending_approvals(k)
+    assert "its biggest call took 30 turns" in ap.request.detail
+
+
+async def test_a_grant_leaves_the_parent_half_its_reserve_and_the_parent_is_checked(make_engine, new_project,
+                                                                                   runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    s = orch.state
+    from sutra.core.protocols import AgentTurn
+    from sutra.orchestrator.metered import EngineUnitRunner
+
+    [k] = await spawn_children(orch, 1, budget=8.0)  # most of the root's money goes to the child: $2 left
+    root_reserve = s.budgets["u-root"].reserve
+    runner.script("u-root", Role.S3, ok(cost=0.55), ok(cost=0.55))  # the root's own work: $0.90 left
+    for _ in range(2):
+        await EngineUnitRunner(orch, "u-root").call(Role.S3, "S3", AgentTurn(prompt="work"))
+    await orch.idle()
+    assert not s.pending_approvals("u-root")
+    runner.script(k, Role.LEAF, ok(cost=7.9, turns=10))
+    await poke(orch, k)
+    await orch.idle()
+    [ap] = s.pending_approvals(k)
+    await orch.resolve_approval(ap.id, approved=True, choice="grant")
+    await orch.idle()
+    [draw] = [x for x in s.history if x.type == "reserve_drawn"]
+    assert draw.amount.cost_usd == pytest.approx(root_reserve.cost_usd / 2)  # capped: the root keeps half
+    # the grant left the root itself low (its pool counts the reserve it gave away): it is asked at once
+    [root_ask] = s.pending_approvals("u-root")
+    assert root_ask.request.detail.startswith("Root has"), root_ask.request.detail

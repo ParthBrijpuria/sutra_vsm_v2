@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sutra.core import events as e
@@ -60,6 +61,45 @@ def exhausted(state: ProjectState, unit_id: str, now: datetime) -> str | None:
 def remaining_fraction(state: ProjectState, unit_id: str) -> float:
     b = state.budgets[unit_id]
     return remaining(b).lowest_fraction_of(b.allocated)
+
+
+@dataclass
+class Low:
+    """Why a unit is low on budget: the dimension ("cost" or "turns"), what is left of its own pool."""
+
+    dimension: str
+    left: float
+    pool: float
+    peak: float  # its biggest single call in this dimension so far
+
+    @property
+    def fraction(self) -> float:
+        return self.left / self.pool if self.pool > 0 else 0.0
+
+
+def low_budget(state: ProjectState, unit_id: str, threshold: float) -> Low | None:
+    """The unit's first dimension (cost, then turns) that is low, or None. Turns behave like cost:
+
+    - shares are of the unit's own pool (what it has spent, what is left, and what of its reserve it
+      granted to children), so a parent isn't measured against the budget it carved out for its children;
+    - low when under `threshold` of that pool, or when what is left is less than its biggest single call
+      so far (the next call could use it all up), or (turns) under TURNS_FLOOR, before it reaches zero.
+    """
+    b = state.budgets[unit_id]
+    r = remaining(b)
+    peaks = [ev.amount for ev in state.history if isinstance(ev, e.BudgetConsumed) and ev.unit_id == unit_id]
+    drawn = sum((ev.amount for ev in state.history if isinstance(ev, e.ReserveDrawn) and ev.from_unit_id == unit_id),
+                BudgetBundle.zero())  # its reserve, given to children, was budget for its own work
+    for dim in ("cost_usd", "turns"):
+        left = float(getattr(r, dim))
+        pool = left + float(getattr(b.spent, dim)) + float(getattr(drawn, dim))
+        if pool <= 0:
+            continue
+        peak = max((float(getattr(p, dim)) for p in peaks), default=0.0)
+        floor = TURNS_FLOOR if dim == "turns" else 0
+        if left / pool < threshold or (peak > 0 and left < peak) or left < min(floor, pool / 4):
+            return Low("cost" if dim == "cost_usd" else "turns", left, pool, peak)
+    return None
 
 
 def carve(state: ProjectState, *, parent_id: str, child_id: str, amount: BudgetBundle, reserve_fraction: float,
@@ -117,6 +157,10 @@ def rework_draw(state: ProjectState, unit_id: str, reserve_fraction: float, ts: 
                           amount=amount, reason=reason)
 
 
+GRANT_RESERVE_SHARE = 0.5  # a grant takes at most this share of what is left of the parent's reserve
+TURNS_FLOOR = 8  # fewer turns left than this is low, whatever the share (one integrate turn can take 13)
+
+
 def grant_from_reserve(state: ProjectState, unit_id: str, ts: datetime, reason: str,
                        share: float = 0.25) -> e.ReserveDrawn | None:
     """After the human grants a low-budget signal: up to `share` of the unit's contract budget (its
@@ -128,7 +172,9 @@ def grant_from_reserve(state: ProjectState, unit_id: str, ts: datetime, reason: 
         return None
     contract = state.contracts.get(unit_id)
     base = contract.budget if contract else state.budgets[unit_id].allocated
-    amount = _min(base.scaled(share), state.budgets[unit.parent_id].reserve)
+    # at most half of what the parent's reserve still holds: the reserve also pays for the parent's own
+    # integration, audits and rework (real s3 run 2: a 35-turn grant left the root 5 turns, and it failed)
+    amount = _min(base.scaled(share), state.budgets[unit.parent_id].reserve.scaled(GRANT_RESERVE_SHARE))
     if is_zero(amount):
         return None
     return e.ReserveDrawn(ts=ts, project_id=state.project.id, unit_id=unit_id, from_unit_id=unit.parent_id,

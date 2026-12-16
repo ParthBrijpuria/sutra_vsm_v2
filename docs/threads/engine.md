@@ -355,6 +355,32 @@ startup check for the Claude CLI.
   - **DemoRunner:** no change. Its turns never get stuck, so it never causes a hold.
   - Tests: the API (409, 422, note, stop, needs_approval); the harness (fail fast, a note sent once, a repeated hold).
 
+- **Flaky s4 [fake] (live harness):** the saved failure had reached Ready correctly. The cause is a race on
+  the run report: the root's passing audit writes it, then VSM's ReportDriver rewrites the same file when the
+  project becomes Ready (`write_text` truncates first). The scenario's check read the file between the Ready event
+  and the rewrite's `run_report_written`, so it could see it half-written. `Project.wait_for` now keeps polling,
+  when its predicate holds at Ready, until a `run_report_written` newer than the Ready event has arrived. That is an
+  event, not a delay, bounded by the wait's own timeout. Test: `test_waiting_for_ready_also_waits_for_the_report_
+  written_after_it`. Full suite 3 times: 701, 705, 705 passed (others were adding tests). VSM: writing the report
+  atomically (temp file + replace) would also protect the `/report` route.
+- **Turns behave like cost (real s3 run 2: "Root (no turns left)" with $3.18 unspent):**
+  - **What happened:** a grant of 35 turns to the practice unit came from the root's 39-turn reserve and left
+    the root 5 turns. Low-budget detection only ran on `budget_consumed`, and measured against the whole
+    allocation (260 turns, mostly carved out for children). Then one integrate call took 13 turns.
+  - **`ledger.low_budget(state, unit, threshold) -> Low | None`**, for cost, then turns:
+    - it measures against the unit's own pool: spent + left + the reserve it granted to children;
+    - low when under the threshold share (10%), when what is left is less than its biggest call so far, or,
+      for turns, under `TURNS_FLOOR` (8, or a quarter of a small pool).
+    The signal names the dimension: "K0 has 4 of its 50 turns left (8%)", "...; its biggest call took 30 turns".
+    A grant draws 25% of the contract on every dimension, turns included, as for cost.
+  - **Parents are checked after giving budget away** (`reserve_drawn`, `budget_allocated` from them), not only
+    when they spend.
+  - **Grants are capped at half of what is left of the parent's reserve** (`GRANT_RESERVE_SHARE`). The reserve
+    also pays for the parent's integration, audits and rework.
+  - Tests: low on turns with plenty of money, then a grant adds turns; a call bigger than what is left; the cap,
+    and the parent asked at once when a grant leaves it low.
+  - Open (see Questions): the root has no parent to grant from, so its low signal can only continue or stop.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =
@@ -454,6 +480,14 @@ that function. Drivers may define `target_unit(event, state)` (see Notes).
 "activities and complexity drivers", but the driver now sends "activities", so a bare `sutra --fake` stops at
 intake with `NoScriptedStep`. Please update it, or make VSM's gate script the default (for example, copy
 `tests/orchestrator/test_gate_e2e.py`'s `FULL` script there as JSON). The `--fake` default name is easy to change.
+
+### Q-E12: a root that is low on turns (or time) while money remains
+The root has no parent's reserve to draw from, so its low_budget signal offers only continue/stop, and the
+project fails at 0 turns even with most of its money unspent. Turns and seconds are proxies; cost is what the user
+set. Proposal: when the root is low on turns or seconds but not on cost, offer "grant", which adds 25% of the
+root's original turns (and seconds) without touching cost. It needs an event for a top-up that isn't a change
+request: `BudgetToppedUp.change_request_id` is required today. Core is yours: either make `change_request_id`
+optional or add `BudgetExtended(unit_id, amount, reason)`, and I'll wire the grant.
 
 ### Q-E11 (decided: keep 25%, give the human context and put stop first): repeated low-budget asks after small grants
 In the real s2-webapp run, the frontend was granted 25% of its contract budget 3 times in about 90 s, and

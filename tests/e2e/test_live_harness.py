@@ -156,3 +156,32 @@ def test_a_unit_held_again_and_again_is_a_loop():
         for _ in range(20):
             p.tick()
     assert len([x for x, _ in api.posts if x.endswith("/note")]) == 5
+
+
+def test_waiting_for_ready_also_waits_for_the_report_written_after_it():
+    """The race behind the flaky s4 [fake]: the run report is rewritten after Ready; a check that reads it
+    between the Ready event and that rewrite can see a half-written file."""
+    api = LoopingApi()
+    e, ts = api.e, api.ts
+    from sutra.core.domain import ProjectStatus as PS
+
+    api.events = api.events[:1] + [e.RunReportWritten(ts=ts, project_id="p-loop", path="output/run-report.md"),
+                                   e.ProjectStatusChanged(ts=ts, project_id="p-loop", status=PS.READY)]
+    p = looping_project(Approver(), api)
+    polls = []
+
+    def ready(proj) -> bool:
+        polls.append(len(proj.events))
+        if len(polls) == 3:  # the rewrite lands two polls after Ready
+            api.events.append(e.RunReportWritten(ts=ts, project_id="p-loop", path="output/run-report.md"))
+        return proj.status == PS.READY
+
+    import tests.e2e.live as live_mod
+
+    old, live_mod.POLL_SECONDS = live_mod.POLL_SECONDS, 0
+    try:
+        p.wait_for(ready, "ready", timeout=10)
+    finally:
+        live_mod.POLL_SECONDS = old
+    assert not p.report_pending() and p.events[-1].type == "run_report_written"
+    assert len(polls) >= 4  # it kept polling past Ready until the report event arrived

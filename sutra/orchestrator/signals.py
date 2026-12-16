@@ -53,14 +53,14 @@ class SignalSpec:
 
 
 def low_budget(state: ProjectState, unit_id: str, settings: Settings, reason: str = "") -> SignalSpec | None:
-    if unit_id in state.low_budget_signalled or unit_id not in state.budgets:
+    if unit_id in state.low_budget_signalled or unit_id not in state.budgets or unit_id not in state.units:
         return None
-    frac = ledger.remaining_fraction(state, unit_id)
-    if not reason and frac >= settings.thresholds.low_budget_fraction:
+    low = ledger.low_budget(state, unit_id, settings.thresholds.low_budget_fraction)
+    if not reason and low is None:
         return None
     unit = state.units[unit_id]
     can_grant = unit.parent_id is not None and not ledger.is_zero(state.budgets[unit.parent_id].reserve)
-    detail = reason or f"{unit.title} has {frac:.0%} of its budget left"
+    detail = reason or _low_text(unit.title, low)
     if can_grant:
         detail += f". Grant more from {state.units[unit.parent_id].title}'s reserve?"
     options = [GRANT, DENY] if can_grant else [CONTINUE, STOP]
@@ -70,6 +70,16 @@ def low_budget(state: ProjectState, unit_id: str, settings: Settings, reason: st
         options = [STOP, *(o for o in options if o != STOP)]
     return SignalSpec(unit_id=unit_id, trigger=e.AlgedonicTrigger.LOW_BUDGET, detail=detail,
                       title=f"{unit.title} is low on budget", options=options)
+
+
+def _low_text(title: str, low: ledger.Low | None) -> str:
+    if low is None:
+        return f"{title} is low on budget"
+    if low.dimension == "cost":
+        text = f"{title} has {low.fraction:.0%} of its cost budget left (${low.left:.2f} of ${low.pool:.2f})"
+        return text + (f"; its biggest call cost ${low.peak:.2f}" if low.left < low.peak else "")
+    text = f"{title} has {int(low.left)} of its {int(low.pool)} turns left ({low.fraction:.0%})"
+    return text + (f"; its biggest call took {int(low.peak)} turns" if low.left < low.peak else "")
 
 
 def _money(b: BudgetBundle) -> str:
@@ -160,6 +170,10 @@ def detect(state: ProjectState, ev: e.EventBase, settings: Settings) -> list[Sig
     match ev:
         case e.BudgetConsumed(unit_id=uid) if uid:
             if (s := low_budget(state, uid, settings)) is not None:
+                out.append(s)
+        case e.ReserveDrawn(from_unit_id=parent) | e.BudgetAllocated(from_unit_id=parent) if parent:
+            # giving budget to a child (a grant from the reserve, a carve) leaves the parent with less
+            if (s := low_budget(state, parent, settings)) is not None:
                 out.append(s)
         case e.PolicyViolationBlocked(unit_id=uid, tool_name=tool, detail=detail):
             if (s := policy_violation(state, ev)) is not None:
