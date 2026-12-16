@@ -30,8 +30,8 @@ from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import has_child_identity, intake_questions
 from sutra.vsm.manifest import MANIFEST_RULE
 from sutra.vsm.rubric import (
-    check_proposal, enforce_narrowing, joint_criteria_in, manifest_field_problems, normalise_proposal,
-    own_share_problems, process_criteria, process_criteria_in,
+    check_proposal, cross_reference_conflicts, enforce_narrowing, joint_criteria_in, manifest_field_problems,
+    normalise_proposal, own_share_problems, process_criteria, process_criteria_in,
 )
 
 # ---------------------------------------------------------------- root contract requirements (Q45, Q50)
@@ -183,7 +183,8 @@ class S3IntakeDriver(BaseDriver):
             if not (fs.split and fs.structure):
                 return []
             proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path, available=available)
-            return joint_criteria_in(proposal) + own_share_problems(proposal, available)
+            return (joint_criteria_in(proposal) + cross_reference_conflicts(fs.root_acceptance, proposal)
+                    + own_share_problems(proposal, available))
 
         fs = await self.decide(runner, view, "first_structure", FirstStructure, purpose="first structure",
                                check=check, advise=advise, identity=render.identity(view.identity), analysis=render.doc(event.analysis),

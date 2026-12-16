@@ -24,11 +24,11 @@ from sutra.vsm.decisions import IntegrationReport, ReworkPlan, Ruling
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.drivers.audit import UNCHANGED
 from sutra.vsm.drivers.hold import amend_or_hold
-from sutra.vsm.drivers.review import repeated_criterion, request_review
+from sutra.vsm.drivers.review import REWORK_CONFLICT, repeated_criterion, request_review, rework_conflict
 from sutra.vsm.drivers.s2 import RESOLUTION_TAG
 from sutra.vsm.history import Tree
 from sutra.vsm.lifecycle import basefn, ready_to_integrate, rework_events
-from sutra.vsm.manifest import manifest_help
+from sutra.vsm.manifest import manifest_help, read_manifest
 
 S4_ADVICE_AFTER = 2  # Q38: S4 wakes after two audit failures
 ADVICE = "audit failures advice"
@@ -52,6 +52,19 @@ def earlier_advice(history, me: str) -> str | None:
 def _parent(event, state) -> str | None:
     unit = state.units.get(event.unit_id) if event.unit_id else None
     return unit.parent_id if unit else None
+
+
+def _keep_parent_request(history, me: str) -> str:
+    """For a unit reworking its own audit failure: the parent's rework it is still answering, so the fix doesn't
+    undo it (real s4 rerun s34d: the menu leaf removed the link the root had asked for)."""
+    passed = max((e.seq for e in history if isinstance(e, ev.AuditCompleted) and e.result.unit_id == me
+                  and e.result.passed), default=0)
+    asked = next((e for e in reversed(history) if isinstance(e, ev.ReworkRouted) and e.to_unit_id == me
+                  and e.from_unit_id != me and e.seq > passed), None)
+    if asked is None:
+        return ""
+    return ("\n\nYou are still answering your parent's rework; keep what it asked for while fixing this: "
+            f"{asked.reason}")
 
 
 def _failure_text(result) -> str:
@@ -83,7 +96,22 @@ async def integrate(driver: BaseDriver, view: UnitView, runner: UnitRunner, note
         + (f"{view.child_deliveries[c.id].summary} ({', '.join(view.child_deliveries[c.id].paths)})"
            if c.id in view.child_deliveries else "(nothing submitted)")
         for c in view.children)
+    workspace = Path(view.project.workspace)
+
+    def advise(r: IntegrationReport) -> list[str]:
+        """Nothing assembled (real s4 rerun s34d: the root's integrate held back output/ and the manifest three times
+        "because r2 is blocked", so every root audit failed on the missing manifest instead of on r2)."""
+        if view.parent_id is not None or not (workspace / view.unit.path).is_dir():
+            return []
+        missing = read_manifest(workspace, view.unit.path)[1]
+        if not missing:
+            return []
+        return [f"deliverable manifest: {p}" for p in missing] + [
+            "assemble output/ and write the manifest from what the operational units delivered, even with a criterion "
+            "still unmet (say which in your summary): the audit judges the criteria and routes the rework"]
+
     report = await driver.decide(runner, view, "integrate", IntegrationReport, role=Role.S3, purpose="integrate",
+                                 advise=advise,
                                  contract=render.contract(view.contract), deliveries=deliveries or "(none)",
                                  unit_path=view.unit.path,
                                  notes=(notes or "") + ("\n\n" + manifest_help(Path(view.project.workspace) / view.unit.path)
@@ -113,6 +141,15 @@ class ReworkDriver(BaseDriver):
         match event:
             case ev.AuditCompleted(result=result) if not result.passed and result.unit_id == me:
                 text = _failure_text(result)
+                conflict = (rework_conflict(view.history, event)
+                            if view.parent_id is not None and not result.summary.startswith(UNCHANGED) else None)
+                if conflict is not None:  # its own criterion fails its parent's request: the parent decides, now
+                    cid, asked = conflict
+                    return request_review(self, view, f"{REWORK_CONFLICT}: its audit failed [{cid}] because of the "
+                                                      f"change your rework asked for (event {asked.seq}: "
+                                                      f"{asked.reason}). The criterion predates that request; the "
+                                                      f"unit's last submission has the change. Latest audit: {text}",
+                                          "repeated_failure", criterion_id=cid)
                 if result.summary.startswith(UNCHANGED):  # failed again on identical work: never loop
                     if view.parent_id is None:  # no parent to renegotiate with: amend (human-approved) or hold
                         return await amend_or_hold(self, view, runner, result)
@@ -127,7 +164,7 @@ class ReworkDriver(BaseDriver):
                         return request_review(self, view, f"Its audit failed criterion [{stuck}] twice in a row. "
                                                           f"Latest audit: {text}", "repeated_failure",
                                               criterion_id=stuck)
-                    return rework_events(tree, me, me, text, base)
+                    return rework_events(tree, me, me, text + _keep_parent_request(view.history, me), base)
                 return await self.route(view, runner, tree, text, hint=result.rework_for)
             case ev.ReworkRouted() if event.to_unit_id == me and event.from_unit_id != me and view.children:
                 return await self.route(view, runner, tree, event.reason, hint=[])

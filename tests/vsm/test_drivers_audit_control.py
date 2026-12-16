@@ -71,7 +71,7 @@ async def test_a_failed_code_check_is_told_to_s3_star_and_fails_the_audit_whatev
     prompt = r.calls[0].turn.prompt
     assert "FAILED. These are facts from Sutra's code checks" in prompt and "nope.txt" in prompt
     assert not done.result.passed
-    assert done.result.summary.startswith("Sutra's code checks failed: ") and "nope.txt" in done.result.summary
+    assert "Sutra's code checks failed: " in done.result.summary and "nope.txt" in done.result.summary
 
 
 async def test_identical_files_after_a_failed_code_check_reuse_the_audit(tmp_path):

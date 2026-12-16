@@ -48,6 +48,57 @@ _UNVERIFIABLE = re.compile(
     re.I)
 
 
+_FILE = re.compile(r"(?<![\w/.-])(?:[\w.-]+/)*([\w-]+(?:\.[\w-]+)*\.[a-z][a-z0-9]{0,4})\b", re.I)
+_CODE = re.compile(r"`([^`\s]{4,})`")
+# The reason of a review requested because the unit's own audit failed what its parent's rework asked for.
+REWORK_CONFLICT = "Its own audit failed what its parent's rework asked for"
+
+
+def _tokens(text: str) -> set[str]:
+    """Distinctive things a rework asks for: file names and `code`."""
+    return {m.group(1).lower() for m in _FILE.finditer(text)} | {m.group(1).lower() for m in _CODE.finditer(text)}
+
+
+def rework_conflict(history, audit: ev.AuditCompleted) -> tuple[str, ev.ReworkRouted] | None:
+    """The criterion of a unit's failed `audit` that fails only because of the change its parent's latest
+    rework asked for, and that rework; None otherwise (real s4 rerun s34d: the root asked for a link to about.html,
+    the menu unit's own m3 forbade "links to external files", and the leaf removed the link twice).
+
+    A conflict, on the first audit after the parent's rework: the criterion passed in the unit's last audit before
+    that rework, fails now, and its evidence names something the rework asked for (a file or `code`) that neither
+    the criterion nor the unit's own files mention. Sending it back to the leaf would only undo the parent's request,
+    so the parent's S3 reviews the criterion at once."""
+    result, unit_id = audit.result, audit.result.unit_id
+    if result.passed:
+        return None
+    asked = next((e for e in reversed(history) if isinstance(e, ev.ReworkRouted) and e.to_unit_id == unit_id
+                  and e.from_unit_id != unit_id), None)
+    if asked is None:
+        return None
+    audits = [e for e in history if isinstance(e, ev.AuditCompleted) and e.result.unit_id == unit_id]
+    if asked.seq > audit.seq or any(asked.seq < e.seq < audit.seq for e in audits):
+        return None  # not the first audit since the rework
+    before = next((e.result for e in reversed(audits) if e.seq < asked.seq), None)
+    if before is None:
+        return None
+    passed_before = {r.criterion_id for r in before.results if r.passed}
+    own = {f.rsplit("/", 1)[-1].lower() for e in history if isinstance(e, ev.DeliverableSubmitted)
+           and e.unit_id == unit_id for f in e.paths}
+    contract = next((e.contract for e in reversed(history) if isinstance(e, ev.ContractSigned)
+                     and e.contract.unit_id == unit_id), None)
+    if contract is not None:
+        own |= _tokens(contract.goal)
+    wanted = _tokens(asked.reason) - own
+    criteria = {c.id: f"{c.description} {c.check}".lower() for c in (contract.acceptance if contract else [])}
+    for r in result.results:
+        if r.passed or r.criterion_id not in passed_before:
+            continue
+        evidence = r.evidence.lower()
+        if any(t in evidence and t not in criteria.get(r.criterion_id, "") for t in wanted):
+            return r.criterion_id, asked
+    return None
+
+
 def unverifiable(audit, criterion_id: str = "") -> list[str]:
     """Failed criteria of `audit` (one with `criterion_id` if given) whose evidence says the auditor couldn't see it."""
     if audit is None:
@@ -156,12 +207,19 @@ class ContractReviewDriver(BaseDriver):
             c.id for c in contract.acceptance if (not criterion_id or c.id == criterion_id)
             and process_criteria(child, [c])]
         blind = sorted(set(blind))
+        # its own criterion fails what this unit's rework asked for: guidance would send it round again
+        contested = problem.startswith(REWORK_CONFLICT)
 
         def advise(r: CriterionReview) -> list[str]:
             if blind and r.decision == ReviewDecision.GUIDE:
                 return [f"{', '.join(blind)} can't be verified by the auditor (the evidence isn't in the unit's files, "
                         "or it is a Sutra action); guidance can't change that. Answer revise: rewrite it as an outcome "
                         "checkable in the unit's files, or waive it"]
+            if contested and r.decision == ReviewDecision.GUIDE:
+                return [f"the unit's own auditor failed {criterion_id or 'its criterion'} because of the change your "
+                        "rework asked for; guidance leaves that criterion in force, so its auditor would fail the change "
+                        "again and the unit would undo it. Answer revise: rewrite the criterion so it allows (and, where "
+                        "your own criteria need it, requires) what you asked for, or waive it"]
             return []
 
         def check(r: CriterionReview) -> list[str]:
@@ -190,6 +248,11 @@ class ContractReviewDriver(BaseDriver):
                 "decision": ReviewDecision.ESCALATE,
                 "guidance": f"{', '.join(blind)} can't be verified by the unit's auditor, and the parent's S3 would only "
                             f"give guidance ({review.guidance}). Decide whether to waive or rewrite it."})
+        elif contested and review.decision == ReviewDecision.GUIDE:
+            review = review.model_copy(update={
+                "decision": ReviewDecision.ESCALATE,
+                "guidance": f"The unit's criterion {criterion_id} forbids what its parent's rework asked for, and the "
+                            f"parent's S3 would only give guidance ({review.guidance}). Decide which one stands."})
         return self.apply(view, child, kids[child].title, contract, review, request_seq=event.seq)
 
     def apply(self, view: UnitView, child: str, title: str, contract, review: CriterionReview,
@@ -232,5 +295,5 @@ class ContractReviewDriver(BaseDriver):
         return out
 
 
-__all__ = ["ContractReviewDriver", "MAX_REVIEWS", "is_request", "repeated_criterion",
-           "request_review", "review_pending", "reviews_of", "unverifiable"]
+__all__ = ["REWORK_CONFLICT", "ContractReviewDriver", "MAX_REVIEWS", "is_request", "repeated_criterion",
+           "request_review", "review_pending", "reviews_of", "rework_conflict", "unverifiable"]

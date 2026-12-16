@@ -96,7 +96,8 @@ class AuditDriver(BaseDriver):
             results = [r for r in results if r.criterion_id != MANIFEST_CRITERION.id]
             results.append(CriterionResult(criterion_id=MANIFEST_CRITERION.id, passed=False, evidence=evidence))
         passed = all(r.passed for r in results) and not code
-        summary = (f"{CODE_FAILED}: " + "; ".join(code) + "\n" + result.summary) if code else result.summary
+        # the criteria first: a missing manifest mustn't mask the criterion that actually blocks (real s34d)
+        summary = (result.summary.rstrip() + f"\n{CODE_FAILED}: " + "; ".join(code)) if code else result.summary
         if not passed:
             summary += f"\n{SEEN} {key}"
         result = result.model_copy(update={"unit_id": me, "level": level, "results": results, "passed": passed,

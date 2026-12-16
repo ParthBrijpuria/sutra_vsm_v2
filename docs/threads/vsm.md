@@ -252,6 +252,11 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   - **Where the fixes show:** in the first structure, the fixes go into the design's analysis notes ("Sutra fixed in the structure: …"). For a leaf's split proposal they go into S3's judge notes. Budgets aren't scaled there, because the engine applies an approved proposal as the leaf sent it.
   - The s3 prompt says an interface joins children.
   - Tests: `tests/vsm/test_structure_fixes.py` (the s8 case passes with no repair turn). `test_drivers_intake` over-budget now expects scaling, not a repair.
+- **Real s4 rerun (s34d): a child criterion contradicted the root's, and the loop burnt the root's turns.** The menu unit's m3 ("no link or src to external files") forbade the link the root's r2 needed. The menu auditor failed the link the root's rework asked for, so the leaf removed it, twice. The root's integrate also held back output/ and the manifest "because r2 is blocked", so every root audit led with the missing manifest.
+  - **The first structure** (`rubric.cross_reference_conflicts`): a parent criterion that makes one child's file reference a sibling's file (both named in the children's goals), plus a child criterion forbidding references without naming that file, gets advice and one repair turn. It is advice, not a hard rule, because the detection reads words. It also applies to a judged split and its counter-proposal, using the proposer's contract. The s3 prompt has the rule.
+  - **At run time** (`review.rework_conflict`): it fires on the first audit since the parent's rework, when a criterion that passed before the rework now fails and its evidence names a file or `code` that the rework asked for and that neither the criterion nor the unit's own files mention. The parent's contract review is then requested at once (reason starts with `REWORK_CONFLICT`); the leaf isn't reworked. The review is pushed from guide to revise, and if it still guides, a human decides. A revise re-audits the submission that has the change. Any other self-rework after a parent rework now says "keep what it asked for".
+  - **Integration:** the integrate prompt says to always assemble output/ and the manifest, even with a criterion unmet, and not to re-check the children's work. At the root, a missing or invalid manifest after integrate gets advice (one repair turn, never a failure; skipped when the unit's folder doesn't exist). The audit summary now puts the criteria first and Sutra's code checks after.
+  - Tests: `tests/vsm/test_rework_conflict.py`, which replays the real log up to event 99 (`tests/vsm/data/s34d_to_99.jsonl`, workspace path redacted).
 
 ## From Engine
 - **Contract reviews and ephemeral turns (core 2e0d1bf):**
@@ -279,6 +284,7 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
 - Nothing.
 
 ## Questions for the orchestrator
+- (s34d) `ContractReviewRequested.trigger` has no value for "the unit's own audit failed what its parent's rework asked for"; VSM sends `repeated_failure` with a reason starting with `REWORK_CONFLICT`. A `rework_conflict` trigger in core would make it explicit; nothing else depends on it.
 Q1–Q14 answered: Q12 handed to Engine; Q13 and Q14 deferred to FUTURE_FEATURES.md (acceptable for v1).
 15. **(Fixed by Engine in 1f4d42a.) Engine session race:** `EngineUnitRunner` decides `resume` from `state.sessions` before the previous call's AgentCallFinished is applied, so two back-to-back jobs for one (unit, role) can both start the session fresh ("Session ID … already in use"). The real CLI fails the same way. Scenario 3 (two S5 child identities after a mid-work split) hits it. Suggested fix: `wait_applied` after appending AgentCallFinished. Also consider keying the session lock by the role actually called.
 16. **New MCP tool spec for Runtime: `check_manifest`** (so a unit can validate the manifest before it submits):

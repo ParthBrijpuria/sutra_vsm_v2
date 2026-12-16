@@ -284,6 +284,65 @@ def process_criteria_in(proposal: SplitProposal) -> list[str]:
     return [p for c in proposal.children for p in process_criteria(c.key, c.acceptance)]
 
 
+# ---------------------------------------------------------------- a child criterion against the parent's
+# The real s4 rerun (s34d): the root's r2 required menu.html to link to about.html (the sibling's page), while the menu
+# unit's m3 said "no link or src to external files". The menu auditor failed the link the root's rework asked for,
+# the leaf removed it, and the loop burnt the root's turns. Where a parent criterion makes one child's file reference
+# another child's file, no criterion of the first child may forbid references it doesn't name.
+_FILE = re.compile(r"(?<![\w/.-])(?:[\w.-]+/)*([\w-]+(?:\.[\w-]+)*\.[a-z][a-z0-9]{0,4})\b", re.I)
+_REFERENCE = re.compile(r"\b(?:links?|linked|linking|hrefs?|references?|referenced|imports?|imported|includes?|"
+                        r"embeds?|navigat\w*|points? to|loads?)\b", re.I)
+_FORBIDS = re.compile(
+    r"\b(?:no|not|never|without|zero|forbid\w*|must ?n[o']t|does ?n[o']t|do ?n[o']t|free of)\b[^.;:]{0,60}?"
+    r"\b(?:links?|hrefs?|references?|imports?|external (?:files?|resources?|dependenc\w+)|other files?)\b"
+    r"|\bself[- ]contained\b|\bstand[- ]?alone\b", re.I)
+_NOT_FILES = {"e.g", "i.e", "etc"}
+
+
+def _files(text: str) -> set[str]:
+    return {m.group(1).lower() for m in _FILE.finditer(text) if m.group(1).lower() not in _NOT_FILES}
+
+
+def child_files(proposal: SplitProposal) -> dict[str, set[str]]:
+    """The files each child produces, as named in its goal (a file named in two children's goals is no one's)."""
+    named = {c.key: _files(c.goal) for c in proposal.children}
+    shared = {f for k, fs in named.items() for f in fs if any(f in o for ok, o in named.items() if ok != k)}
+    return {k: fs - shared for k, fs in named.items()}
+
+
+def cross_reference_conflicts(parent_criteria, proposal: SplitProposal) -> list[str]:
+    """Child criteria forbidding a reference (a link, an import) that a parent criterion requires from that child's
+    file to a sibling's file: the child's auditor would fail exactly the change the parent's audit asks for. Advice
+    (a repair turn, never a failed decision): the detection reads words, and a runtime conflict is still caught
+    when the child's audit fails what its parent's rework asked for (`review.rework_conflict`)."""
+    files = child_files(proposal)
+    owner = {f: k for k, fs in files.items() for f in fs}
+    problems: list[str] = []
+    for pc in parent_criteria:
+        text = f"{pc.description} {pc.check}"
+        if not _REFERENCE.search(text):
+            continue
+        named = sorted({f for f in _files(text) if f in owner})
+        for child in proposal.children:
+            mine = [f for f in named if owner[f] == child.key]
+            theirs = [f for f in named if owner[f] != child.key]
+            if not mine or not theirs:
+                continue
+            for a in child.acceptance:
+                own_text = f"{a.description} {a.check}"
+                m = _FORBIDS.search(own_text)
+                if m is None or any(f in own_text.lower() for f in theirs):
+                    continue
+                quote = m.group(0) if len(m.group(0)) <= 40 else "…" + m.group(0)[-39:]
+                problems.append(
+                    f"{child.key!r} criterion {a.id!r} forbids references ({quote!r}), but this unit's criterion "
+                    f"{pc.id!r} needs {', '.join(mine)} to reference {', '.join(theirs)}, which a sibling produces. "
+                    f"Its auditor would fail exactly the link this unit's audit asks for. Rewrite {a.id!r} so it "
+                    f"allows that reference by name ({', '.join(theirs)} is a sibling's output in the same "
+                    "deliverable, not an external file); keep the rest of what it forbids.")
+    return problems
+
+
 # ---------------------------------------------------------------- root criteria and the manifest schema
 # The real s2 run: a root criterion demanded "serve_command `python server.py`, cwd units/root/output/app", but the
 # manifest has no cwd field, so no manifest could pass it.
