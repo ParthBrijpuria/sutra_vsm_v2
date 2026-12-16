@@ -28,5 +28,6 @@ Operational units whose work is included (id, title) — only for naming rework_
 
 What Sutra already checked:
 {{sutra_checks}}
+{{manifest_rule}}
 
 Check every acceptance criterion and return the audit result.

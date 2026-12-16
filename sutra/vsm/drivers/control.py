@@ -22,6 +22,8 @@ from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm import render
 from sutra.vsm.decisions import IntegrationReport, ReworkPlan, Ruling
 from sutra.vsm.drivers.base import BaseDriver
+from sutra.vsm.drivers.audit import UNCHANGED
+from sutra.vsm.drivers.hold import amend_or_hold
 from sutra.vsm.drivers.review import repeated_criterion, request_review
 from sutra.vsm.drivers.s2 import RESOLUTION_TAG
 from sutra.vsm.history import Tree
@@ -95,6 +97,14 @@ class ReworkDriver(BaseDriver):
         match event:
             case ev.AuditCompleted(result=result) if not result.passed and result.unit_id == me:
                 text = _failure_text(result)
+                if result.summary.startswith(UNCHANGED):  # failed again on identical work: never loop
+                    if view.parent_id is None:  # no parent to renegotiate with: amend (human-approved) or hold
+                        return await amend_or_hold(self, view, runner, result)
+                    if view.children:
+                        stuck = next((r.criterion_id for r in result.results if not r.passed), "")
+                        return request_review(self, view, f"Its integrated deliverable failed again on identical "
+                                                          f"work. Latest audit: {text}", "repeated_failure",
+                                              criterion_id=stuck)
                 if not view.children:
                     stuck = repeated_criterion(view.history, me) if view.parent_id is not None else None
                     if stuck is not None:  # the same criterion failed twice: its parent reviews the contract
@@ -115,7 +125,8 @@ class ReworkDriver(BaseDriver):
         if view.audit_failures_in_row >= S4_ADVICE_AFTER:
             recent = [e.result for e in view.history if isinstance(e, ev.AuditCompleted) and e.result.unit_id == me]
             analysis = await self.decide(
-                runner, view, "audit_failures", S4Analysis, role=Role.S4, purpose="audit failures advice",
+                # self-contained (the recent audits are in the prompt): a one-off session, not the growing S4 one
+                runner, view, "audit_failures", S4Analysis, role=Role.S4, purpose="audit failures advice", ephemeral=True,
                 failures=view.audit_failures_in_row, contract=render.contract(view.contract),
                 audits="\n".join(f"- {r.summary}" for r in recent[-5:]) or "(none)")
             analysis = analysis.model_copy(update={"affected_unit_ids": []})

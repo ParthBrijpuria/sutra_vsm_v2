@@ -22,7 +22,7 @@ from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.drivers.intake import MANIFEST_CRITERION
 from sutra.vsm.history import Tree
 from sutra.vsm.lifecycle import audit_level, basefn, passed_events
-from sutra.vsm.manifest import fingerprint, publish_output, read_manifest, resolve
+from sutra.vsm.manifest import MANIFEST_RULE, fingerprint, publish_output, read_manifest, resolve
 from sutra.vsm.report import write_run_report
 
 
@@ -49,11 +49,15 @@ class AuditDriver(BaseDriver):
         manifest, manifest_problems = read_manifest(workspace, view.unit.path) if root else (None, [])
         code += [f"deliverable manifest: {p}" for p in manifest_problems]
         files = fingerprint(workspace, view.unit.path, list(event.paths), with_manifest=root)
-        key = hashlib.sha256((files + view.contract.model_dump_json(include={"acceptance"})).encode()).hexdigest()[:12]
+        # "The same work": the same files under the same contract and, at a viable unit, no new delivery from any of
+        # its children since (a child's rework can matter even when the integrated files look the same).
+        kids = {c.id for c in view.children}
+        latest = {e.unit_id: e.seq for e in view.history if isinstance(e, ev.DeliverableSubmitted) and e.unit_id in kids}
+        below = ",".join(f"{k}:{v}" for k, v in sorted(latest.items()))
+        key = hashlib.sha256((files + view.contract.model_dump_json(include={"acceptance"}) + below).encode()
+                             ).hexdigest()[:12]
 
-        # Reuse a failed audit for the same files under the same contract: at a leaf whatever failed; at a viable
-        # unit only a code check (its children's rework can matter even when the integrated files look the same).
-        reused = self._unchanged(view, me, key, judged=not view.children)
+        reused = self._unchanged(view, me, key)
         if reused is not None:
             return [ev.AuditCompleted(**self.base(view, me), result=reused)]
         if code:
@@ -80,7 +84,7 @@ class AuditDriver(BaseDriver):
             runner, view, "audit", AuditResult, purpose="audit", check=check, level=level, unit_id=me,
             contract=render.contract(view.contract),
             submission=event.summary + ("\nPaths: " + ", ".join(event.paths) if event.paths else ""),
-            children=children, sutra_checks=sutra_checks,
+            children=children, sutra_checks=sutra_checks, manifest_rule=_MANIFEST_NOTE if root else "",
         )
         results = list(result.results)
         if root and manifest_problems:
@@ -109,13 +113,13 @@ class AuditDriver(BaseDriver):
         return out
 
     @staticmethod
-    def _unchanged(view: UnitView, me: str, key: str, judged: bool) -> AuditResult | None:
-        """Waste guard: the same files under the same contract as the unit's last audit, which failed (a code
-        check or a judged criterion): reuse that result instead of another audit. Repeated failures of one
-        criterion then go to the parent's contract review (ReworkDriver)."""
+    def _unchanged(view: UnitView, me: str, key: str) -> AuditResult | None:
+        """Waste guard: the same work (see `key`) as the unit's last audit, which failed: reuse that result instead
+        of another audit (the real s2 runs re-audited identical work five to nine times). Repeated failures then go
+        to the parent's review, or at the root to the human (ReworkDriver)."""
         last = next((e.result for e in reversed(view.history)
                      if isinstance(e, ev.AuditCompleted) and e.result.unit_id == me), None)
-        if last is None or last.passed or not (judged or last.summary.removeprefix(UNCHANGED).startswith(CODE_FAILED)):
+        if last is None or last.passed:
             return None
         m = _SEEN.search(last.summary)
         if m is None or m.group(1) != key:
@@ -123,8 +127,13 @@ class AuditDriver(BaseDriver):
         core = last.summary[:m.start()].rstrip().removeprefix(UNCHANGED)
         return last.model_copy(update={"summary": f"{UNCHANGED}{core}\n{SEEN} {key}"})
 
-
 CODE_FAILED = "Sutra's code checks failed"
+_MANIFEST_NOTE = (
+    "\nThe deliverable manifest (this is the root audit): " + MANIFEST_RULE + " Sutra's checks above (the same as the "
+    "check_manifest tool) are authoritative on the manifest's schema and path form: if they found no manifest "
+    "problem, don't fail any criterion over its format, its fields or where its paths are relative to. Check that "
+    "what it lists works: run the commands from the root unit's folder and open the entry points there. "
+    "<workspace>/output/ not existing yet is expected.\n")
 UNCHANGED = "Resubmitted unchanged (same files, same contract), so the last audit stands: "
 SEEN = "Sutra audited files and contract"
 _SEEN = re.compile(re.escape(SEEN) + r" ([0-9a-f]{12})\s*$")

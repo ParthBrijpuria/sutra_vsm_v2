@@ -163,6 +163,36 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   - The only kill on VSM's test paths is Engine's `tests/e2e/live.py` `SutraServer.kill()`, which `taskkill /F /T /PID`s the server it started. My full-suite runs (e.g. about 15:23 UTC) exercised it through `test_scenarios_live[fake-*]` and scenarios 5, 6 and 8.
   - Rule from now on: kill only process trees I started, by PID, never by name or a broad filter.
 
+- **Real s2 attempt 3 fixes** (failed on budget at $1.77. Both children passed first time and the app ran; then the root audit failed 7 times on the manifest with unchanged bytes):
+  1. **Stale built-in criteria.** `root-manifest` / `root-usage` now follow manifest.py:
+     - entry points are relative to the root unit's folder, inside output/;
+     - commands run from the folder that contains output/;
+     - `<workspace>/output/` appears only after the root passes;
+     - the check says Sutra's manifest checks (= check_manifest) are authoritative on schema and path form.
+     - New `manifest.MANIFEST_RULE` paragraph. The root S3* audit gets it plus "don't fail any criterion over the manifest's format or path form when Sutra found no manifest problem; check that it works" (`{{manifest_rule}}`, empty for other audits).
+     - `manifest_help`'s schema no longer shows core's stale `entry_point` description, "Path relative to the workspace".
+  2. **Root criteria with manifest fields that don't exist.** R8 came from root S3's first_structure (not S5). The design turn now carries MANIFEST_RULE (in the root requirements text).
+     - `rubric.manifest_field_problems` is a hard check in first_structure: a root criterion that mentions the manifest and requires cwd / workdir / working directory, or a `<snake_case> field` outside the schema, gets a repair turn.
+  3. **No re-auditing identical work.** The waste-guard key now also covers, at a viable unit, its children's latest deliveries ("the same work" = same files, same contract, nothing new from below). Any failed audit is reused for the same key, so a re-integration with nothing new is never audited again. A child's rework still gets a real audit (Engine's gate tests and scenario 4 unchanged).
+     - A reused failure is never looped:
+       - at the root it is held (`drivers/hold.py`, `amend_or_hold`);
+       - at a non-root viable unit it goes to the parent's review;
+       - at a leaf it counts toward the repeated criterion (review).
+     - The S4 audit-failure advice is now ephemeral; it cost $0.11–0.24 per call on its growing session.
+  4. **Human-approved amendments are applied** (the root has no parent).
+     - Held root: S3 turn `amend_criteria`. If it proposes revise, an escalation `ap-amend-<unit>-<seq>` asks the human to approve that concrete amendment. It shows old and new criterion and the reason; the amendment is carried in `tool_input`; options are "accept the amendment" / "reject the amendment and keep the criterion".
+     - Otherwise, or once an amendment was tried under this contract, the stuck escalation goes to the human. While any approval for the unit is pending, it waits.
+     - `HoldDriver` applies the answer:
+       - Accepted (approved with an empty choice counts): `ContractReviewed(revise, parent_unit_id = the root itself)`, the root's `ContractSigned`, and the last submission resubmitted, so it is audited once under the amended contract.
+       - Rejected: `ContractReviewed(guide)`, and the unit reworks with the human's note (a viable unit integrates again; a leaf gets a rework).
+       - A stuck escalation answered "continue" on a viable unit integrates again with the note.
+     - The S3 integrate prompt says not to call submit_deliverable (Sutra submits) and not to ask about criteria wording with request_approval.
+  - Tests: `tests/vsm/test_drivers_hold.py` (all four items) and the updated viable-key test in `test_drivers_review.py`. The e2e `tests/e2e/test_root_hold.py` replays the loop: one failure, then identical re-integration reused, held, amendment approved, re-signed, audited once more, Ready, with exactly 2 S3* root audits and no S4 advice.
+  - For the orchestrator:
+    - core `DeliverableItem.entry_point` still says "Path relative to the workspace"; it should say "relative to the root unit's folder, starting with output/".
+    - The root's S3 integrate turn called `submit_deliverable` itself as well as Sutra submitting (two submissions per integration in the run). Consider dropping `submit_deliverable` from S3's `ROLE_TOOLS`.
+    - The pending amendment rides in `ApprovalRequested.tool_input`. A dedicated field (e.g. `proposal`) would be cleaner if the UI should render it.
+
 ## From Engine
 - **Contract reviews and ephemeral turns (core 2e0d1bf):**
   - **Ephemeral turns:** `AgentTurn.ephemeral=True` runs in a fresh one-off session with a new random id. It is never resumed (a retry starts another one), never recorded as the (unit, role) session, and takes no session lock. The unit pays for it. Your child-identity turns and their ephemeral repairs get this as they are.

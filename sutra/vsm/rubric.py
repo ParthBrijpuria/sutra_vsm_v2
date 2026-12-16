@@ -22,6 +22,7 @@ from sutra.core.documents import (
     Verdict,
 )
 from sutra.core.domain import BudgetBundle
+from sutra.vsm.manifest import MANIFEST_FIELDS
 from sutra.vsm.s2.coordinator import neutral_interface_path
 from sutra.vsm.s2.graph import CycleError, DependencyGraph
 
@@ -161,6 +162,32 @@ def joint_criteria_in(proposal: SplitProposal) -> list[str]:
     kids = [(c.key, c.title) for c in proposal.children]
     return [p for c in proposal.children
             for p in joint_criteria(c.key, c.title, c.acceptance, [k for k in kids if k[0] != c.key])]
+
+
+# ---------------------------------------------------------------- root criteria and the manifest schema
+# The real s2 run: a root criterion demanded "serve_command `python server.py`, cwd units/root/output/app", but the
+# manifest has no cwd field, so no manifest could pass it.
+_MENTIONS_MANIFEST = re.compile(r"manifest|deliverable\.json|serve_command|run_command|entry_point|setup_steps", re.I)
+_NO_SUCH_FIELD = re.compile(r"\b(cwd|workdir|working[_ ]dir(?:ectory)?|current[_ ]directory|working[_ ]folder)\b", re.I)
+_FIELD = re.compile(r"`?\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b`?(?=\s+field)|\bfield\s+`?([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`?",
+                    re.I)
+
+
+def manifest_field_problems(criteria) -> list[str]:
+    """Root criteria that require manifest fields the schema doesn't have (a hard rule: no manifest could pass)."""
+    problems = []
+    for a in criteria:
+        text = f"{a.description} {a.check}"
+        if not _MENTIONS_MANIFEST.search(text):
+            continue
+        bad = {m.group(1).lower() for m in _NO_SUCH_FIELD.finditer(text)}
+        bad |= {f for m in _FIELD.finditer(text) for f in m.groups() if f and f not in MANIFEST_FIELDS}
+        if bad:
+            problems.append(
+                f"criterion {a.id!r} requires something the deliverable manifest can't express ({', '.join(sorted(bad))}). "
+                f"The manifest has only these fields: {', '.join(sorted(MANIFEST_FIELDS))}; its commands run from the "
+                "folder that contains output/. Rewrite the criterion in those terms.")
+    return problems
 
 
 def check_verdict(verdict: RubricVerdict, available: BudgetBundle | None = None) -> list[str]:

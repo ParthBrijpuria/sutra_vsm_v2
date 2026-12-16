@@ -9,7 +9,7 @@ EXPECTED_TURNS = {
     Role.S5: {"intake_questions", "identity", "child_identity", "classify_follow_up", "answer_question",
               "settle_escalation", "revise_identity"},
     Role.S4: {"activities", "split_analysis", "impact", "audit_failures", "failure"},
-    Role.S3: {"first_structure", "judge_split", "integrate", "route_rework", "route_change", "review_criterion",
+    Role.S3: {"first_structure", "judge_split", "integrate", "route_rework", "route_change", "review_criterion", "amend_criteria",
               "decide_conflict"},
     Role.S3_STAR: {"audit"},
     Role.S2: {"check_decision", "resolve_conflict"},

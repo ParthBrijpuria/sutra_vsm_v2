@@ -256,6 +256,7 @@ async def test_repeated_failures_ask_s4_first_and_fix_here_reintegrates():
         .add("integrate", IntegrationReport(summary="Re-wired", paths=[]))
     out = await d(ReworkDriver).handle(failed, root_view(h, audit_failures_in_row=2), r)
     assert [c.role for c in r.calls] == [Role.S4, Role.S3, Role.S3]
+    assert r.calls[0].turn.ephemeral and not r.calls[1].turn.ephemeral  # the advice runs in a one-off session
     assert "The wiring is wrong" in r.calls[1].turn.prompt and "Routes are not mounted" in r.calls[2].turn.prompt
     assert [type(e) for e in out] == [ev.AnalysisRecorded, ev.IntegrationCompleted, ev.DeliverableSubmitted]
 

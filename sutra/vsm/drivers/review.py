@@ -94,6 +94,22 @@ def _unique(cid: str, taken: set[str]) -> str:
     return out
 
 
+def revised_contract(contract, review: CriterionReview, history, *, by: str):
+    """The contract with the review's criterion rewritten (or waived), under a new id; and a note saying so."""
+    cid = review.criterion_id
+    acceptance: list[AcceptanceCriterion] = []
+    for c in contract.acceptance:
+        if c.id != cid:
+            acceptance.append(c)
+        elif review.revised_criterion is not None:
+            acceptance.append(review.revised_criterion.model_copy(update={"id": review.revised_criterion.id or cid}))
+    rev = sum(1 for e in history if isinstance(e, ev.ContractSigned) and e.contract.unit_id == contract.unit_id)
+    what = "rewritten" if review.revised_criterion is not None else "waived"
+    note = f"Criterion {cid} {what} by {by}: {review.reason}"
+    return contract.model_copy(update={"id": f"{contract.id.split('~')[0]}~r{rev}", "acceptance": acceptance,
+                                       "notes": (contract.notes + "\n" + note).strip()}), note
+
+
 class ContractReviewDriver(BaseDriver):
     role = Role.S3
     trigger_types = ("contract_review_requested",)
@@ -152,19 +168,8 @@ class ContractReviewDriver(BaseDriver):
                                                    f"Guidance: {review.guidance}")
         # revise: rewrite or waive the unit's criterion; the joint check moves up to this unit's criteria
         cid = review.criterion_id
-        acceptance: list[AcceptanceCriterion] = []
-        for c in contract.acceptance:
-            if c.id != cid:
-                acceptance.append(c)
-            elif review.revised_criterion is not None:
-                acceptance.append(review.revised_criterion.model_copy(
-                    update={"id": review.revised_criterion.id or cid}))
-        rev = sum(1 for e in view.history if isinstance(e, ev.ContractSigned) and e.contract.unit_id == child)
-        what = "rewritten" if review.revised_criterion is not None else "waived"
-        note = f"Criterion {cid} {what} by the parent's S3: {review.reason}"
-        out.append(ev.ContractSigned(**base(view, child), contract=contract.model_copy(update={
-            "id": f"{contract.id.split('~')[0]}~r{rev}", "acceptance": acceptance,
-            "notes": (contract.notes + "\n" + note).strip()})))
+        revised, note = revised_contract(contract, review, view.history, by="the parent's S3")
+        out.append(ev.ContractSigned(**base(view, child), contract=revised))
         if review.parent_criterion is not None and view.contract is not None:
             taken = {c.id for c in view.contract.acceptance}
             pc = review.parent_criterion.model_copy(update={"id": _unique(review.parent_criterion.id, taken)})

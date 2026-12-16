@@ -265,7 +265,7 @@ async def test_after_max_reviews_the_unit_goes_to_a_human():
     assert isinstance(ask, ev.ApprovalRequested) and "already reviewed its contract 2 times" in ask.detail
 
 
-async def test_a_viable_units_judged_failure_is_audited_again_even_on_identical_files(tmp_path):
+async def test_a_viable_unit_is_audited_again_only_after_new_work_below(tmp_path):
     mid = unit("u-mid", parent="u-root", depth=1, title="Middle", kind=UnitKind.VIABLE)
     kid = unit("u-kid", parent="u-mid", depth=2, title="Kid")
     h = History()
@@ -279,13 +279,21 @@ async def test_a_viable_units_judged_failure_is_audited_again_even_on_identical_
     def v():
         return make_view(mid, contract=mc, history=h.events, children=[kid], workspace=str(tmp_path))
 
-    sub = h.add(ev.DeliverableSubmitted, "u-mid", summary="integrated", paths=["output/a.md"])
-    (first,) = await d(AuditDriver).handle(sub, v(), ScriptedRunner().add("audit", failed("u-mid", ("m1",), ())))
-    h.events.append(first.model_copy(update={"seq": len(h.events) + 1}))
-    again = h.add(ev.DeliverableSubmitted, "u-mid", summary="integrated after the kid's rework", paths=["output/a.md"])
+    async def submit(runner, summary="integrated"):
+        sub = h.add(ev.DeliverableSubmitted, "u-mid", summary=summary, paths=["output/a.md"])
+        out = await d(AuditDriver).handle(sub, v(), runner)
+        h.events.append(out[0].model_copy(update={"seq": len(h.events) + 1}))
+        return out[0].result
+
+    first = await submit(ScriptedRunner().add("audit", failed("u-mid", ("m1",), ())))
+    assert not first.passed
+    # re-integrated with nothing new from below: the same work, no S3* call
+    again = await submit(ScriptedRunner(), "integrated again")
+    assert again.summary.startswith("Resubmitted unchanged")
+    # the kid delivered again (a rework): a real audit, even though the integrated files look the same
+    h.add(ev.DeliverableSubmitted, "u-kid", summary="fixed", paths=["output/k.md"])
     r = ScriptedRunner().add("audit", passed("u-mid", ("m1",)))
-    out = await d(AuditDriver).handle(again, v(), r)
-    assert r.purposes() == ["audit"] and out[0].result.passed
+    assert (await submit(r, "after the kid's rework")).passed and r.purposes() == ["audit"]
 
 
 async def test_child_identity_runs_in_a_one_off_session_with_a_small_prompt():

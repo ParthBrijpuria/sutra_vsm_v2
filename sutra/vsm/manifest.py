@@ -25,6 +25,7 @@ from sutra.core.documents import DeliverableItem, DeliverableManifest, Deliverab
 from sutra.vsm.structured import schema_of
 
 MANIFEST_PATH = "output/deliverable.json"  # relative to the root unit's folder
+MANIFEST_FIELDS = frozenset(DeliverableManifest.model_fields) | frozenset(DeliverableItem.model_fields)
 OUTPUT_DIR = "output"
 ROOT_DIR = "units/root"  # the root unit's folder in the workspace (Engine's ROOT_PATH)
 
@@ -36,9 +37,21 @@ EXAMPLE = DeliverableManifest(
 )
 
 
+# The path rule in one paragraph, for whoever writes root criteria or audits a manifest.
+MANIFEST_RULE = (
+    "The deliverable manifest lives at output/deliverable.json inside the root unit's folder (units/root). Its entry "
+    "points are relative to that folder and start with output/. run_command and serve_command run from the folder "
+    "that contains output/ (the root unit's folder; after the root passes, Sutra copies output/ to the workspace, so "
+    "<workspace>/output/ only exists from then on). The schema has exactly these fields and no others (there is no "
+    "cwd or working-directory field): " + ", ".join(sorted(MANIFEST_FIELDS)) + "."
+)
+
+
 def manifest_help(root_folder: str | Path | None = None) -> str:
     """What a unit writing the manifest must know: where, the exact JSON schema and a minimal valid example."""
-    schema = json.dumps(schema_of(DeliverableManifest))
+    # core's entry_point description predates the root-folder layout; say what Sutra checks
+    schema = json.dumps(schema_of(DeliverableManifest)).replace(
+        '"Path relative to the workspace"', f'"Path relative to the root unit\'s folder, starting with {OUTPUT_DIR}/"')
     example = json.dumps(EXAMPLE.model_dump(mode="json"), indent=1)
     types = ", ".join(t.value for t in DeliverableType)
     where = f" (absolute path: {Path(root_folder) / MANIFEST_PATH})" if root_folder else ""

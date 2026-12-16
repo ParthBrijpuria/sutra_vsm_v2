@@ -28,22 +28,28 @@ from sutra.vsm import render
 from sutra.vsm.decisions import FirstStructure
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import has_child_identity, intake_questions
-from sutra.vsm.rubric import check_proposal, enforce_narrowing, joint_criteria_in, normalise_proposal
+from sutra.vsm.manifest import MANIFEST_RULE
+from sutra.vsm.rubric import (
+    check_proposal, enforce_narrowing, joint_criteria_in, manifest_field_problems, normalise_proposal,
+)
 
 # ---------------------------------------------------------------- root contract requirements (Q45, Q50)
 MANIFEST_CRITERION = AcceptanceCriterion(
     id="root-manifest",
     description=(
-        "output/deliverable.json is a deliverable manifest listing every deliverable with its type, entry point "
-        "(relative to the workspace), and how to open, serve or run it, with complete setup steps"
+        "output/deliverable.json in the root unit's folder (units/root) is a valid deliverable manifest listing every "
+        "deliverable with its type, its entry point (relative to the root unit's folder, inside output/) and how to "
+        "open, serve or run it, with complete setup steps"
     ),
-    check="Read output/deliverable.json, check it matches the deliverable manifest shape, and that every entry "
-    "point exists and every run or serve command works from the workspace",
+    check="Sutra's manifest checks (the same as check_manifest) are authoritative on the schema and the path form; "
+    "don't re-judge them. Check that every entry point exists under units/root/output/ and that every run or serve "
+    "command works when run from the root unit's folder (the folder that contains output/)",
 )
 USAGE_CRITERION = AcceptanceCriterion(
     id="root-usage",
-    description="Each deliverable can be opened or run by the user in one step from the manifest, with no "
-    "unstated prerequisites",
+    description="Each deliverable can be opened or run by the user in one step from the manifest, run from the folder "
+    "that contains output/ (the root unit's folder; Sutra copies output/ to the workspace once the root passes), "
+    "with no unstated prerequisites",
 )
 ROOT_REQUIREMENTS: tuple[AcceptanceCriterion, ...] = (MANIFEST_CRITERION, USAGE_CRITERION)
 
@@ -51,7 +57,7 @@ ROOT_REQUIREMENTS: tuple[AcceptanceCriterion, ...] = (MANIFEST_CRITERION, USAGE_
 def root_requirements_text() -> str:
     return "\n".join(f"- [{c.id}] {c.description}" for c in ROOT_REQUIREMENTS) + (
         "\nThese criteria are added to the root contract automatically; don't repeat them. The run report is "
-        "written by Sutra from the event log."
+        "written by Sutra from the event log.\n" + MANIFEST_RULE
     )
 
 
@@ -164,12 +170,13 @@ class S3IntakeDriver(BaseDriver):
         available = view.budget.available
 
         def check(fs: FirstStructure) -> list[str]:
+            problems = manifest_field_problems(fs.root_acceptance)
             if fs.split and fs.structure is None:
-                return ["split is true but no structure was given"]
+                return problems + ["split is true but no structure was given"]
             if not fs.split:
-                return []
+                return problems
             proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path)
-            return check_proposal(proposal, available)
+            return problems + check_proposal(proposal, available)
 
         def advise(fs: FirstStructure) -> list[str]:
             if not (fs.split and fs.structure):
