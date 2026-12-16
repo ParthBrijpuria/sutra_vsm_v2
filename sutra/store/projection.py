@@ -426,6 +426,10 @@ class ProjectState:
             view.resolved = True
             view.resolution = ev.resolution
             view.escalated_to_s3 = ev.escalated_to_s3
+        if ev.replaces:  # superseded decisions are no longer in force on any board
+            gone = set(ev.replaces)
+            for board_of, decisions in self.boards.items():
+                self.boards[board_of] = [d for d in decisions if d.id not in gone]
 
     # ------------------------------------------------------------ work and audit
     def _on_deliverable_submitted(self, ev: e.DeliverableSubmitted) -> None:

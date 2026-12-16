@@ -394,11 +394,14 @@ class ProjectOrchestrator:
                 continue
             target = getattr(driver, "target_unit", None)
             if callable(target):
-                unit_id = target(ev, self.state)
+                # A driver routes the event: one unit, several (e.g. every recipient of an S2 message) or none.
+                chosen = target(ev, self.state)
             else:
-                unit_id = ev.unit_id or self.state.project.root_unit_id
-            if unit_id is not None and unit_id in self.state.units:
-                jobs.append(Job(driver, ev, unit_id))
+                chosen = ev.unit_id or self.state.project.root_unit_id
+            recipients = [chosen] if isinstance(chosen, str) else list(chosen or [])
+            for unit_id in dict.fromkeys(recipients):  # each unit once, in the driver's order
+                if unit_id in self.state.units:
+                    jobs.append(Job(driver, ev, unit_id))
         return jobs
 
     def _spawn(self, job: Job) -> None:

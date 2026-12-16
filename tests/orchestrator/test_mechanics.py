@@ -710,3 +710,46 @@ async def test_design_cancel_fails_the_project(make_engine, new_project):
     await orch.decide_design(False)
     await orch.idle()
     assert orch.state.project.status == ProjectStatus.FAILED and orch.state.pending_approvals() == []
+
+
+# ------------------------------------------------------------------ routing to several units, superseded decisions
+async def test_target_unit_may_wake_several_units(make_engine, new_project, runner):
+    async def note(event, view, r):
+        return [ev(e.ProgressReported, view, text=f"got {event.topic}")]
+
+    def recipients(event, state):
+        return list(event.delivered_to) + [event.delivered_to[0], "u-unknown"]  # duplicates and unknowns are dropped
+
+    drv = FnDriver(Role.LEAF, ["s2_message_posted"], note, target=recipients)
+    none_drv = FnDriver(Role.S4, ["s2_message_posted"], note, target=lambda event, state: None)
+    engine = make_engine([drv, none_drv])
+    orch = await new_project(engine)
+    a, b, c = await spawn_children(orch, 3)
+    await orch.append(e.S2MessagePosted(ts=orch.now(), project_id="p-test", unit_id="u-root", topic="i-api",
+                                        text="changed", delivered_to=[a, b]))
+    await orch.idle()
+    assert sorted(drv.seen) == sorted([("s2_message_posted", a), ("s2_message_posted", b)])
+    assert none_drv.seen == []
+    got = {u for u in (a, b, c) if any(x.type == "progress_reported" for x in orch.state.recent_events(u))}
+    assert got == {a, b}
+
+
+async def test_superseded_board_decisions_leave_the_views(make_engine, new_project):
+    from sutra.orchestrator.context import unit_view
+
+    engine = make_engine()
+    orch = await new_project(engine)
+    a, b = await spawn_children(orch, 2)
+    base = dict(ts=orch.now(), project_id="p-test")
+    await orch.append(
+        e.BoardDecisionPosted(**base, unit_id=a, board_of="u-root",
+                              decision=d.BoardDecision(id="b1", text="float rupees", posted_by=a)),
+        e.BoardDecisionPosted(**base, unit_id=b, board_of="u-root",
+                              decision=d.BoardDecision(id="b2", text="integer paise", posted_by=b)),
+        e.ConflictRaised(**base, unit_id="u-root", detected_by="auto_check",
+                         conflict=d.Conflict(id="cf1", description="units", unit_ids=[a, b])),
+        e.ConflictResolved(**base, unit_id="u-root", conflict_id="cf1", resolution="integer paise",
+                           replaces=["b1"]))
+    await orch.idle()
+    assert [x.id for x in unit_view(orch.state, a, orch.settings).board] == ["b2"]
+    assert [x.id for x in unit_view(orch.state, "u-root", orch.settings).own_board] == ["b2"]
