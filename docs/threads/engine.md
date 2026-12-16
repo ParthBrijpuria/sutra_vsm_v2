@@ -289,6 +289,12 @@ startup check for the Claude CLI.
     grant of 25% of the contract's budget was spent within a minute, and the unit went low again. De-dup
     alone doesn't stop that (see Questions).
 
+- **Repeat low-budget asks (Q-E11 decision):** grants stay at 25% of the contract budget. When a unit is
+  asked again within 30 minutes of a grant to it (`signals.REPEAT_WINDOW`), the signal's detail adds:
+  grants so far and their total; spend since the last grant and over what time; the rework count (failed
+  audits) with the last failing criterion and its evidence. "stop" becomes the first option (`stop, grant, deny`
+  or `stop, continue`). Test: `test_repeat_low_budget_ask_shows_the_grants_and_puts_stop_first`.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =
@@ -389,7 +395,7 @@ that function. Drivers may define `target_unit(event, state)` (see Notes).
 intake with `NoScriptedStep`. Please update it, or make VSM's gate script the default (for example, copy
 `tests/orchestrator/test_gate_e2e.py`'s `FULL` script there as JSON). The `--fake` default name is easy to change.
 
-### Q-E11: repeated low-budget asks after small grants
+### Q-E11 (decided: keep 25%, give the human context and put stop first): repeated low-budget asks after small grants
 In the real s2-webapp run, the frontend was granted 25% of its contract budget 3 times in about 90 s, and
 was asked a fourth time. Each grant was spent within a minute (the unit was in rework). Options: grant a larger
 share when the unit was already granted once (e.g. 50%); or, for the second and later asks within one turn,

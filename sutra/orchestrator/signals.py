@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from sutra.core import events as e
 from sutra.core.domain import BudgetBundle
@@ -21,6 +22,8 @@ GRANT = "grant"
 DENY = "deny"
 CONTINUE = "continue"
 STOP = "stop"
+GRANT_REASON = "signal approved"  # the reason on a ReserveDrawn that a granted low-budget signal causes
+REPEAT_WINDOW = timedelta(minutes=30)  # a low-budget ask within this long of a grant to the unit is a repeat
 
 # A blocked tool call is first fed back to the agent as the tool's error; most are honest mistakes or
 # sandbox false positives the agent works around. The human is asked only when a unit keeps hitting the
@@ -60,9 +63,49 @@ def low_budget(state: ProjectState, unit_id: str, settings: Settings, reason: st
     detail = reason or f"{unit.title} has {frac:.0%} of its budget left"
     if can_grant:
         detail += f". Grant more from {state.units[unit.parent_id].title}'s reserve?"
+    options = [GRANT, DENY] if can_grant else [CONTINUE, STOP]
+    if (context := repeat_context(state, unit_id)) is not None:
+        # a unit burning through grants (often in rework) is what the human should see: stop comes first
+        detail += f" {context}"
+        options = [STOP, *(o for o in options if o != STOP)]
     return SignalSpec(unit_id=unit_id, trigger=e.AlgedonicTrigger.LOW_BUDGET, detail=detail,
-                      title=f"{unit.title} is low on budget",
-                      options=[GRANT, DENY] if can_grant else [CONTINUE, STOP])
+                      title=f"{unit.title} is low on budget", options=options)
+
+
+def _money(b: BudgetBundle) -> str:
+    return f"${b.cost_usd:.2f} and {b.turns} turns"
+
+
+def _ago(seconds: float) -> str:
+    return f"{seconds / 60:.0f} min" if seconds >= 90 else f"{seconds:.0f} s"
+
+
+def repeat_context(state: ProjectState, unit_id: str) -> str | None:
+    """For a repeat low-budget ask (a grant to the unit in the last REPEAT_WINDOW): the grants so far and
+    their total, the spend since the last one and over what time, and the rework count with the last
+    failing criterion. None for a first ask."""
+    if not state.history:
+        return None
+    now = state.history[-1].ts
+    grants = [x for x in state.history
+              if isinstance(x, e.ReserveDrawn) and x.unit_id == unit_id and x.reason == GRANT_REASON]
+    if not grants or now - grants[-1].ts > REPEAT_WINDOW:
+        return None
+    last = grants[-1]
+    total = sum((g.amount for g in grants), BudgetBundle.zero())
+    spent = sum((x.amount for x in state.history
+                 if isinstance(x, e.BudgetConsumed) and x.unit_id == unit_id and x.seq > last.seq),
+                BudgetBundle.zero())
+    parts = [f"Already granted {len(grants)} time{'s' if len(grants) > 1 else ''}, {_money(total)} in all.",
+             f"Spent {_money(spent)} in the {_ago((now - last.ts).total_seconds())} since the last grant."]
+    failed = [a.result for a in state.audits.get(unit_id, []) if not a.result.passed]
+    if failed:
+        crit = next((r for r in failed[-1].results if not r.passed), None)
+        what = f"{crit.criterion_id}: {crit.evidence[:160]}" if crit else failed[-1].summary[:160]
+        parts.append(f"Rework {len(failed)} time{'s' if len(failed) > 1 else ''}; last failing criterion {what}.")
+    else:
+        parts.append("No rework so far.")
+    return " ".join(parts)
 
 
 def dangerous(tool_name: str, detail: str) -> str | None:

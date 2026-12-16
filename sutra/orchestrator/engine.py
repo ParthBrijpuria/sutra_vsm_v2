@@ -625,7 +625,7 @@ class ProjectOrchestrator:
         if req.kind == e.ApprovalKind.SIGNAL:
             choice = ev.choice or (signals.GRANT if ev.approved and signals.GRANT in req.options else "")
             if choice == signals.GRANT and req.unit_id in s.units:
-                if (draw := ledger.grant_from_reserve(s, req.unit_id, now, "signal approved")) is not None:
+                if (draw := ledger.grant_from_reserve(s, req.unit_id, now, signals.GRANT_REASON)) is not None:
                     out.append(draw)
             elif choice == signals.STOP or (not ev.approved and signals.STOP in req.options and not ev.choice):
                 out.append(e.ProjectCancelled(ts=now, project_id=self.project_id))

@@ -1113,3 +1113,39 @@ def test_what_counts_as_a_dangerous_blocked_action(detail, kind):
     from sutra.orchestrator.signals import dangerous
 
     assert dangerous(detail.split(":")[0], detail) == kind
+
+
+async def test_repeat_low_budget_ask_shows_the_grants_and_puts_stop_first(make_engine, new_project, runner, clock):
+    from sutra.orchestrator import signals
+
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    [k] = await spawn_children(orch, 1, budget=1.0)
+    runner.script(k, Role.LEAF, ok(cost=0.95), ok(cost=0.2))
+    await poke(orch, k)
+    await orch.idle()
+    [first] = orch.state.pending_approvals(k)
+    assert first.request.options == ["grant", "deny"] and "Already granted" not in first.request.detail
+    await orch.append(e.AuditCompleted(ts=orch.now(), project_id="p-test", unit_id=k, result=d.AuditResult(
+        unit_id=k, level="unit", passed=False, summary="UI broken", results=[
+            d.CriterionResult(criterion_id="a1", passed=True, evidence="ok"),
+            d.CriterionResult(criterion_id="fe-a3", passed=False, evidence="the submit button does nothing")])))
+    await orch.resolve_approval(first.id, approved=True, choice="grant")
+    await orch.idle()
+    clock.advance(120)
+    await poke(orch, k)  # spends 0.2 of the 0.25 granted: low again
+    await orch.idle()
+    [again] = orch.state.pending_approvals(k)
+    assert again.request.options == ["stop", "grant", "deny"]
+    assert again.request.detail.endswith(
+        "Already granted 1 time, $0.25 and 12 turns in all. Spent $0.20 and 1 turns in the 2 min since the last "
+        "grant. Rework 1 time; last failing criterion fe-a3: the submit button does nothing."), again.request.detail
+    await orch.resolve_approval(again.id, approved=False, choice="stop")
+    await orch.idle()
+    assert orch.state.project.status == ProjectStatus.FAILED
+
+    # a grant longer ago than the window makes the next ask a first ask again
+    clock.advance(signals.REPEAT_WINDOW.total_seconds() + 60)
+    await orch.append(e.ProgressReported(ts=orch.now(), project_id="p-test", unit_id=k, text="later"))
+    await orch.idle()
+    assert signals.repeat_context(orch.state, k) is None
