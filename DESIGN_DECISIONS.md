@@ -394,3 +394,25 @@ Every branch of the design tree has been visited, and the design interview is co
 - **Deliverables:** a manifest audited by the root S3* drives the cards: a localhost link for web apps, Show in folder plus run instructions for code, and a Run button the user clicks. The run report covers identity, the tree, splits and why, conflicts, rework and budget.
 
 Deferred items are listed in [FUTURE_FEATURES.md](FUTURE_FEATURES.md).
+
+---
+
+## Phase 0 findings (CLI test run): changes to decisions
+
+Details are in [docs/cli-facts.md](docs/cli-facts.md).
+
+### F1: Connectors are an allowlist, not inherited wholesale (updates Q16). _Needs the user's confirmation._
+- With all 22 of the user's claude.ai connectors loaded, a trivial CLI call carries ~545k tokens and costs ~$0.54. Removing connectors brings it to ~$0.0003; keeping only Gmail and Slack costs ~$0.005.
+- **Proposal:** the organisation policy holds a **connector allowlist**. Settings lists the connectors the user's CLI can see (discovered for free) and the user ticks which ones leaf units may use. **Default: none.** Every other connector is removed from each session with `--disallowedTools`.
+
+### F2: Role prompts are fixed per session
+- The CLI records a session's system prompt on its first call and reuses it on every resume. Each role's template is therefore fixed for that session; what changes (contract updates, new inputs, rework reasons) goes in each turn's message.
+
+### F3: Decisions use structured output
+- `--json-schema` returns validated objects. S3/S3*/S4/S5 decisions are requested as the JSON schemas of the documents in `sutra/core/documents.py`.
+
+### F4: Turn budgets are enforced by Sutra
+- There is no per-call turn cap flag in this CLI version. Sutra counts `num_turns` from each call against the budget bundle, and `--max-budget-usd` acts as a hard ceiling per call.
+
+### F5: Rate-limit errors couldn't be triggered safely
+- The classifier (HTTP 429/529 or "usage limit" text) lives in one function, with recorded fixtures, so it can be corrected the first time a real one appears.

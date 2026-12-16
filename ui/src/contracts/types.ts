@@ -1,0 +1,2178 @@
+/* Generated from sutra.core by scripts/gen_ui_types.py. Do not edit. */
+
+export type Event =
+  | ProjectCreated
+  | ProjectStatusChanged
+  | ProjectPaused
+  | ProjectResumed
+  | ProjectCancelled
+  | IntakeQuestionsAsked
+  | IntakeAnswered
+  | IdentityProposed
+  | DesignProposed
+  | DesignDecided
+  | UnitCreated
+  | UnitKindChanged
+  | ContractSigned
+  | AnalysisRecorded
+  | SplitProposed
+  | SplitDecided
+  | UnitStateChanged
+  | CheckRecorded
+  | InterfaceRegistered
+  | InterfacePublished
+  | UnitBlocked
+  | UnitUnblocked
+  | BoardDecisionPosted
+  | S2MessagePosted
+  | ConflictRaised
+  | ConflictResolved
+  | ProgressReported
+  | DeliverableSubmitted
+  | AuditCompleted
+  | ReworkRouted
+  | IntegrationCompleted
+  | BudgetAllocated
+  | BudgetConsumed
+  | BudgetReturned
+  | ReserveDrawn
+  | BudgetToppedUp
+  | AlgedonicSignalRaised
+  | ApprovalRequested
+  | ApprovalResolved
+  | PolicyViolationBlocked
+  | AgentCallStarted
+  | AgentCallFinished
+  | RateLimitPaused
+  | RateLimitResumed
+  | FollowUpReceived
+  | FollowUpClassified
+  | QuestionAnswered
+  | ChangeRequestQueued
+  | ChangeRequestStarted
+  | ChangeRouted
+  | ChangeRequestCompleted
+  | WorkspaceSnapshotted
+  | WorkspaceRolledBack
+  | DeliverableManifestWritten
+  | FailureAnalysed
+  | RunReportWritten;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq = number;
+export type Ts = string;
+export type ProjectId = string;
+export type UnitId = string | null;
+export type Type = "project_created";
+export type Name = string;
+export type Goal = string;
+export type Workspace = string;
+export type CostUsd = number;
+export type Turns = number;
+/**
+ * Wall-clock allowance in seconds
+ */
+export type Seconds = number;
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "PolicyLayerKind".
+ */
+export type PolicyLayerKind = "organisation" | "goal_brief" | "child_identity";
+/**
+ * Free-text rules to follow
+ */
+export type Rules = string[];
+/**
+ * Things that must not be done
+ */
+export type Forbidden = string[];
+/**
+ * MCP server names leaf units may use (docs/cli-facts.md)
+ */
+export type AllowedConnectors = string[];
+export type OutboundRequiresApproval = boolean;
+export type Scope = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq1 = number;
+export type Ts1 = string;
+export type ProjectId1 = string;
+export type UnitId1 = string | null;
+export type Type1 = "project_status_changed";
+/**
+ * A project's status (Q56, Q61). There is no closed state in v1.
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ProjectStatus".
+ */
+export type ProjectStatus = "intake" | "running" | "ready" | "failed";
+export type Reason = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq2 = number;
+export type Ts2 = string;
+export type ProjectId2 = string;
+export type UnitId2 = string | null;
+export type Type2 = "project_paused";
+/**
+ * Assigned by the event store on append
+ */
+export type Seq3 = number;
+export type Ts3 = string;
+export type ProjectId3 = string;
+export type UnitId3 = string | null;
+export type Type3 = "project_resumed";
+/**
+ * Assigned by the event store on append
+ */
+export type Seq4 = number;
+export type Ts4 = string;
+export type ProjectId4 = string;
+export type UnitId4 = string | null;
+export type Type4 = "project_cancelled";
+/**
+ * Assigned by the event store on append
+ */
+export type Seq5 = number;
+export type Ts5 = string;
+export type ProjectId5 = string;
+export type UnitId5 = string | null;
+export type Type5 = "intake_questions_asked";
+/**
+ * @maxItems 5
+ */
+export type Questions =
+  | []
+  | [IntakeQuestion]
+  | [IntakeQuestion, IntakeQuestion]
+  | [IntakeQuestion, IntakeQuestion, IntakeQuestion]
+  | [IntakeQuestion, IntakeQuestion, IntakeQuestion, IntakeQuestion]
+  | [IntakeQuestion, IntakeQuestion, IntakeQuestion, IntakeQuestion, IntakeQuestion];
+export type Question = string;
+/**
+ * Why the answer changes the design
+ */
+export type Why = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq6 = number;
+export type Ts6 = string;
+export type ProjectId6 = string;
+export type UnitId6 = string | null;
+export type Type6 = "intake_answered";
+export type Answers = string[];
+/**
+ * Assigned by the event store on append
+ */
+export type Seq7 = number;
+export type Ts7 = string;
+export type ProjectId7 = string;
+export type UnitId7 = string | null;
+export type Type7 = "identity_proposed";
+/**
+ * What is transformed into what
+ */
+export type Transformation = string;
+export type Actors = string[];
+export type Suppliers = string[];
+export type Customers = string[];
+export type Owners = string[];
+export type Interveners = string[];
+/**
+ * One paragraph: transforms X into Y for Z within limits W
+ */
+export type Statement = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq8 = number;
+export type Ts8 = string;
+export type ProjectId8 = string;
+export type UnitId8 = string | null;
+export type Type8 = "design_proposed";
+export type Name1 = string;
+export type Description = string;
+export type Activities = Activity[];
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ComplexityDriver".
+ */
+export type ComplexityDriver = "technology" | "geography" | "market" | "time";
+export type Drivers = ComplexityDriver[];
+export type Notes = string;
+/**
+ * For change requests: units whose work the change touches
+ *
+ * Items: Stable unit id, e.g. 'u-root' or 'u-3f2a'
+ */
+export type AffectedUnitIds = string[];
+/**
+ * Stable unit id, e.g. 'u-root' or 'u-3f2a'
+ */
+export type UnitId9 = string;
+export type Reason1 = string;
+/**
+ * @minItems 2
+ */
+export type Children = [ProposedChild, ProposedChild, ...ProposedChild[]];
+export type Title = string;
+export type Goal1 = string;
+export type Id = string;
+export type Description1 = string;
+/**
+ * How S3* can check it with tools (a command, a file to inspect, a source to fetch). Empty means an LLM judgement.
+ */
+export type Check = string;
+export type Acceptance = AcceptanceCriterion[];
+export type Provides = string[];
+export type Consumes = string[];
+export type Id1 = string;
+export type Name2 = string;
+export type Description2 = string;
+/**
+ * Where the artifact will be published, relative to the workspace
+ */
+export type Path = string;
+/**
+ * Stable unit id, e.g. 'u-root' or 'u-3f2a'
+ */
+export type Provider = string;
+/**
+ * Items: Stable unit id, e.g. 'u-root' or 'u-3f2a'
+ */
+export type Consumers = string[];
+export type Interfaces = InterfaceSpec[];
+/**
+ * For mid-work splits: what is already done
+ */
+export type KeepCompletedWork = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq9 = number;
+export type Ts9 = string;
+export type ProjectId9 = string;
+export type UnitId10 = string | null;
+export type Type9 = "design_decided";
+export type Approved = boolean;
+/**
+ * When the user chose 'edit and redesign'
+ */
+export type EditNotes = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq10 = number;
+export type Ts10 = string;
+export type ProjectId10 = string;
+export type UnitId11 = string | null;
+export type Type10 = "unit_created";
+export type ParentId = string | null;
+export type Depth = number;
+export type Title1 = string;
+export type Path1 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq11 = number;
+export type Ts11 = string;
+export type ProjectId11 = string;
+export type UnitId12 = string | null;
+export type Type11 = "unit_kind_changed";
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "UnitKind".
+ */
+export type UnitKind = "leaf" | "viable";
+/**
+ * Assigned by the event store on append
+ */
+export type Seq12 = number;
+export type Ts12 = string;
+export type ProjectId12 = string;
+export type UnitId13 = string | null;
+export type Type12 = "contract_signed";
+export type Id2 = string;
+/**
+ * Stable unit id, e.g. 'u-root' or 'u-3f2a'
+ */
+export type UnitId14 = string;
+export type Goal2 = string;
+export type Acceptance1 = AcceptanceCriterion[];
+/**
+ * InterfaceSpec ids this unit must publish
+ */
+export type Provides1 = string[];
+/**
+ * InterfaceSpec ids delivered to this unit
+ */
+export type Consumes1 = string[];
+export type Notes1 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq13 = number;
+export type Ts13 = string;
+export type ProjectId13 = string;
+export type UnitId15 = string | null;
+export type Type13 = "analysis_recorded";
+/**
+ * Assigned by the event store on append
+ */
+export type Seq14 = number;
+export type Ts14 = string;
+export type ProjectId14 = string;
+export type UnitId16 = string | null;
+export type Type14 = "split_proposed";
+export type MidWork = boolean;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq15 = number;
+export type Ts15 = string;
+export type ProjectId15 = string;
+export type UnitId17 = string | null;
+export type Type15 = "split_decided";
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "RubricFactor".
+ */
+export type RubricFactor =
+  | "complexity"
+  | "independence"
+  | "environment_difference"
+  | "decision_frequency"
+  | "specialisation"
+  | "parallelism"
+  | "coordination_overhead"
+  | "budget_fit";
+/**
+ * 5 strongly favours splitting
+ */
+export type Score = number;
+export type Note = string;
+export type Scores = FactorScore[];
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "Verdict".
+ */
+export type Verdict = "approve" | "reject" | "counter";
+export type Reason2 = string;
+/**
+ * The parent unit whose S3 judged it
+ */
+export type DecidedBy = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq16 = number;
+export type Ts16 = string;
+export type ProjectId16 = string;
+export type UnitId18 = string | null;
+export type Type16 = "unit_state_changed";
+/**
+ * A unit's work state (Q30). Done means FINAL.
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "UnitState".
+ */
+export type UnitState = "working" | "delivered" | "accepted" | "final";
+export type Reason3 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq17 = number;
+export type Ts17 = string;
+export type ProjectId17 = string;
+export type UnitId19 = string | null;
+export type Type17 = "check_recorded";
+/**
+ * Who has approved a unit's deliverable, shown as ticks in the UI (Q30).
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "CheckLevel".
+ */
+export type CheckLevel = "unit" | "parent" | "root";
+export type Passed = boolean;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq18 = number;
+export type Ts18 = string;
+export type ProjectId18 = string;
+export type UnitId20 = string | null;
+export type Type18 = "interface_registered";
+/**
+ * Assigned by the event store on append
+ */
+export type Seq19 = number;
+export type Ts19 = string;
+export type ProjectId19 = string;
+export type UnitId21 = string | null;
+export type Type19 = "interface_published";
+export type InterfaceId = string;
+export type Path2 = string;
+export type Valid = boolean;
+export type Problems = string[];
+/**
+ * Assigned by the event store on append
+ */
+export type Seq20 = number;
+export type Ts20 = string;
+export type ProjectId20 = string;
+export type UnitId22 = string | null;
+export type Type20 = "unit_blocked";
+/**
+ * Interface ids not yet published
+ */
+export type WaitingFor = string[];
+/**
+ * Assigned by the event store on append
+ */
+export type Seq21 = number;
+export type Ts21 = string;
+export type ProjectId21 = string;
+export type UnitId23 = string | null;
+export type Type21 = "unit_unblocked";
+/**
+ * Assigned by the event store on append
+ */
+export type Seq22 = number;
+export type Ts22 = string;
+export type ProjectId22 = string;
+export type UnitId24 = string | null;
+export type Type22 = "board_decision_posted";
+export type Id3 = string;
+export type Text = string;
+/**
+ * 'decision' posts get the automatic conflict check
+ */
+export type Tag = string;
+/**
+ * Kept for S2 and the UI; never shown to sibling units
+ */
+export type PostedBy = string;
+/**
+ * The unit whose S2 owns this board
+ */
+export type BoardOf = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq23 = number;
+export type Ts23 = string;
+export type ProjectId23 = string;
+export type UnitId25 = string | null;
+export type Type23 = "s2_message_posted";
+export type Topic = string;
+export type Text1 = string;
+export type DeliveredTo = string[];
+/**
+ * Assigned by the event store on append
+ */
+export type Seq24 = number;
+export type Ts24 = string;
+export type ProjectId24 = string;
+export type UnitId26 = string | null;
+export type Type24 = "conflict_raised";
+export type Id4 = string;
+export type Description3 = string;
+/**
+ * Items: Stable unit id, e.g. 'u-root' or 'u-3f2a'
+ */
+export type UnitIds = string[];
+export type ProposedFix = string;
+export type NeedsContractChange = boolean;
+export type DetectedBy = "agent" | "auto_check";
+/**
+ * Assigned by the event store on append
+ */
+export type Seq25 = number;
+export type Ts25 = string;
+export type ProjectId25 = string;
+export type UnitId27 = string | null;
+export type Type25 = "conflict_resolved";
+export type ConflictId = string;
+export type Resolution = string;
+export type EscalatedToS3 = boolean;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq26 = number;
+export type Ts26 = string;
+export type ProjectId26 = string;
+export type UnitId28 = string | null;
+export type Type26 = "progress_reported";
+export type Text2 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq27 = number;
+export type Ts27 = string;
+export type ProjectId27 = string;
+export type UnitId29 = string | null;
+export type Type27 = "deliverable_submitted";
+export type Summary = string;
+export type Paths = string[];
+/**
+ * Assigned by the event store on append
+ */
+export type Seq28 = number;
+export type Ts28 = string;
+export type ProjectId28 = string;
+export type UnitId30 = string | null;
+export type Type28 = "audit_completed";
+/**
+ * Stable unit id, e.g. 'u-root' or 'u-3f2a'
+ */
+export type UnitId31 = string;
+/**
+ * 'unit' (own S3*) or 'parent' (parent's S3*) or 'root'
+ */
+export type Level = string;
+export type Passed1 = boolean;
+export type CriterionId = string;
+export type Passed2 = boolean;
+export type Evidence = string;
+export type Results = CriterionResult[];
+export type Summary1 = string;
+/**
+ * On failure at a parent level: which direct children own the problem
+ *
+ * Items: Stable unit id, e.g. 'u-root' or 'u-3f2a'
+ */
+export type ReworkFor = string[];
+/**
+ * Assigned by the event store on append
+ */
+export type Seq29 = number;
+export type Ts29 = string;
+export type ProjectId29 = string;
+export type UnitId32 = string | null;
+export type Type29 = "rework_routed";
+export type FromUnitId = string;
+export type ToUnitId = string;
+export type Reason4 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq30 = number;
+export type Ts30 = string;
+export type ProjectId30 = string;
+export type UnitId33 = string | null;
+export type Type30 = "integration_completed";
+export type Summary2 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq31 = number;
+export type Ts31 = string;
+export type ProjectId31 = string;
+export type UnitId34 = string | null;
+export type Type31 = "budget_allocated";
+/**
+ * None for the project's top-level budget
+ */
+export type FromUnitId1 = string | null;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq32 = number;
+export type Ts32 = string;
+export type ProjectId32 = string;
+export type UnitId35 = string | null;
+export type Type32 = "budget_consumed";
+/**
+ * The VSM roles that run as agent sessions. Each (unit, role) pair is one CLI session.
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "Role".
+ */
+export type Role = "leaf" | "s2" | "s3" | "s3*" | "s4" | "s5";
+/**
+ * Assigned by the event store on append
+ */
+export type Seq33 = number;
+export type Ts33 = string;
+export type ProjectId33 = string;
+export type UnitId36 = string | null;
+export type Type33 = "budget_returned";
+export type ToUnitId1 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq34 = number;
+export type Ts34 = string;
+export type ProjectId34 = string;
+export type UnitId37 = string | null;
+export type Type34 = "reserve_drawn";
+export type FromUnitId2 = string;
+export type Reason5 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq35 = number;
+export type Ts35 = string;
+export type ProjectId35 = string;
+export type UnitId38 = string | null;
+export type Type35 = "budget_topped_up";
+export type ChangeRequestId = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq36 = number;
+export type Ts36 = string;
+export type ProjectId36 = string;
+export type UnitId39 = string | null;
+export type Type36 = "algedonic_signal_raised";
+export type SignalId = string;
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "AlgedonicTrigger".
+ */
+export type AlgedonicTrigger =
+  "low_budget" | "policy_violation" | "repeated_audit_failure" | "s3_s4_deadlock" | "limit_exceeded";
+export type Detail = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq37 = number;
+export type Ts37 = string;
+export type ProjectId37 = string;
+export type UnitId40 = string | null;
+export type Type37 = "approval_requested";
+export type ApprovalId = string;
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ApprovalKind".
+ */
+export type ApprovalKind = "design" | "permission" | "escalation" | "signal" | "change_request";
+export type Title2 = string;
+export type Detail1 = string;
+export type ToolName = string | null;
+export type ToolInput = {
+  [k: string]: unknown;
+} | null;
+export type Options = string[];
+/**
+ * Assigned by the event store on append
+ */
+export type Seq38 = number;
+export type Ts38 = string;
+export type ProjectId38 = string;
+export type UnitId41 = string | null;
+export type Type38 = "approval_resolved";
+export type ApprovalId1 = string;
+export type Approved1 = boolean;
+/**
+ * For permissions (Q33).
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ApprovalScope".
+ */
+export type ApprovalScope = "once" | "unit" | "run";
+export type Choice = string;
+export type Note1 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq39 = number;
+export type Ts39 = string;
+export type ProjectId39 = string;
+export type UnitId42 = string | null;
+export type Type39 = "policy_violation_blocked";
+export type ToolName1 = string;
+export type Detail2 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq40 = number;
+export type Ts40 = string;
+export type ProjectId40 = string;
+export type UnitId43 = string | null;
+export type Type40 = "agent_call_started";
+export type CallId = string;
+export type SessionId = string;
+export type Model = string;
+export type Purpose = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq41 = number;
+export type Ts41 = string;
+export type ProjectId41 = string;
+export type UnitId44 = string | null;
+export type Type41 = "agent_call_finished";
+export type CallId1 = string;
+export type Ok = boolean;
+export type CostUsd1 = number;
+export type Turns1 = number;
+export type DurationMs = number;
+export type Error = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq42 = number;
+export type Ts42 = string;
+export type ProjectId42 = string;
+export type UnitId45 = string | null;
+export type Type42 = "rate_limit_paused";
+export type ResumeAt = string | null;
+export type Detail3 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq43 = number;
+export type Ts43 = string;
+export type ProjectId43 = string;
+export type UnitId46 = string | null;
+export type Type43 = "rate_limit_resumed";
+/**
+ * Assigned by the event store on append
+ */
+export type Seq44 = number;
+export type Ts44 = string;
+export type ProjectId44 = string;
+export type UnitId47 = string | null;
+export type Type44 = "follow_up_received";
+export type FollowUpId = string;
+export type Text3 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq45 = number;
+export type Ts45 = string;
+export type ProjectId45 = string;
+export type UnitId48 = string | null;
+export type Type45 = "follow_up_classified";
+export type FollowUpId1 = string;
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "FollowUpKind".
+ */
+export type FollowUpKind = "question" | "change_request";
+export type Reason6 = string;
+/**
+ * True if the change alters what the product is
+ */
+export type IdentityChange = boolean;
+export type OverriddenByUser = boolean;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq46 = number;
+export type Ts46 = string;
+export type ProjectId46 = string;
+export type UnitId49 = string | null;
+export type Type46 = "question_answered";
+export type FollowUpId2 = string;
+export type Answer = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq47 = number;
+export type Ts47 = string;
+export type ProjectId47 = string;
+export type UnitId50 = string | null;
+export type Type47 = "change_request_queued";
+export type ChangeRequestId1 = string;
+export type FollowUpId3 = string;
+export type Text4 = string;
+export type Position = number;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq48 = number;
+export type Ts48 = string;
+export type ProjectId48 = string;
+export type UnitId51 = string | null;
+export type Type48 = "change_request_started";
+export type ChangeRequestId2 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq49 = number;
+export type Ts49 = string;
+export type ProjectId49 = string;
+export type UnitId52 = string | null;
+export type Type49 = "change_routed";
+export type ChangeRequestId3 = string;
+/**
+ * Stable unit id, e.g. 'u-root' or 'u-3f2a'
+ */
+export type AtUnitId = string;
+export type ToExistingChild = string | null;
+export type Reason7 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq50 = number;
+export type Ts50 = string;
+export type ProjectId50 = string;
+export type UnitId53 = string | null;
+export type Type50 = "change_request_completed";
+export type ChangeRequestId4 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq51 = number;
+export type Ts51 = string;
+export type ProjectId51 = string;
+export type UnitId54 = string | null;
+export type Type51 = "workspace_snapshotted";
+export type Commit = string;
+export type Label = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq52 = number;
+export type Ts52 = string;
+export type ProjectId52 = string;
+export type UnitId55 = string | null;
+export type Type52 = "workspace_rolled_back";
+export type ToCommit = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq53 = number;
+export type Ts53 = string;
+export type ProjectId53 = string;
+export type UnitId56 = string | null;
+export type Type53 = "deliverable_manifest_written";
+export type Name3 = string;
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "DeliverableType".
+ */
+export type DeliverableType = "web_app" | "static_site" | "script" | "document" | "data" | "other";
+/**
+ * Path relative to the workspace
+ */
+export type EntryPoint = string;
+export type RunCommand = string;
+export type SetupSteps = string[];
+/**
+ * For web apps: how to start it locally
+ */
+export type ServeCommand = string;
+export type Description4 = string;
+export type Items = DeliverableItem[];
+export type Summary3 = string;
+/**
+ * Assigned by the event store on append
+ */
+export type Seq54 = number;
+export type Ts54 = string;
+export type ProjectId54 = string;
+export type UnitId57 = string | null;
+export type Type54 = "failure_analysed";
+/**
+ * Items: Stable unit id, e.g. 'u-root' or 'u-3f2a'
+ */
+export type FailedUnitIds = string[];
+export type Cause = string;
+/**
+ * Items: Stable unit id, e.g. 'u-root' or 'u-3f2a'
+ */
+export type CompletedUnitIds = string[];
+export type Title3 = string;
+/**
+ * The change request text the user can send as-is
+ */
+export type ChangeRequest = string;
+export type Suggestions = SuggestedFix[];
+/**
+ * Assigned by the event store on append
+ */
+export type Seq55 = number;
+export type Ts55 = string;
+export type ProjectId55 = string;
+export type UnitId58 = string | null;
+export type Type55 = "run_report_written";
+export type Path3 = string;
+export type Kind = "event" | "backlog_done" | "ping";
+export type Event1 =
+  | (
+      | ProjectCreated
+      | ProjectStatusChanged
+      | ProjectPaused
+      | ProjectResumed
+      | ProjectCancelled
+      | IntakeQuestionsAsked
+      | IntakeAnswered
+      | IdentityProposed
+      | DesignProposed
+      | DesignDecided
+      | UnitCreated
+      | UnitKindChanged
+      | ContractSigned
+      | AnalysisRecorded
+      | SplitProposed
+      | SplitDecided
+      | UnitStateChanged
+      | CheckRecorded
+      | InterfaceRegistered
+      | InterfacePublished
+      | UnitBlocked
+      | UnitUnblocked
+      | BoardDecisionPosted
+      | S2MessagePosted
+      | ConflictRaised
+      | ConflictResolved
+      | ProgressReported
+      | DeliverableSubmitted
+      | AuditCompleted
+      | ReworkRouted
+      | IntegrationCompleted
+      | BudgetAllocated
+      | BudgetConsumed
+      | BudgetReturned
+      | ReserveDrawn
+      | BudgetToppedUp
+      | AlgedonicSignalRaised
+      | ApprovalRequested
+      | ApprovalResolved
+      | PolicyViolationBlocked
+      | AgentCallStarted
+      | AgentCallFinished
+      | RateLimitPaused
+      | RateLimitResumed
+      | FollowUpReceived
+      | FollowUpClassified
+      | QuestionAnswered
+      | ChangeRequestQueued
+      | ChangeRequestStarted
+      | ChangeRouted
+      | ChangeRequestCompleted
+      | WorkspaceSnapshotted
+      | WorkspaceRolledBack
+      | DeliverableManifestWritten
+      | FailureAnalysed
+      | RunReportWritten
+    )
+  | null;
+export type Id5 = string;
+export type Name4 = string;
+export type Goal3 = string;
+export type Workspace1 = string;
+export type NeedsApproval = number;
+export type CreatedAt = string;
+export type LastEventSeq = number;
+export type Name5 = string;
+export type Goal4 = string;
+/**
+ * Existing folder, or a new folder to create
+ */
+export type Workspace2 = string;
+export type Answers1 = string[];
+export type Approved2 = boolean;
+export type EditNotes1 = string;
+export type Text5 = string;
+export type Text6 = string;
+export type Action = "pause" | "resume" | "cancel";
+export type UnitId59 = string | null;
+export type Approved3 = boolean;
+export type Choice1 = string;
+export type Note2 = string;
+export type ClaudeCliFound = boolean;
+export type ClaudeCliVersion = string;
+export type LoggedIn = boolean;
+export type Detail4 = string;
+export type MaxDepth = number;
+export type MaxConcurrentCalls = number;
+export type ReserveFraction = number;
+export type LowBudgetFraction = number;
+export type RepeatedAuditFailures = number;
+/**
+ * Retries per failed CLI call (Q54)
+ */
+export type CallRetries = number;
+
+/**
+ * Root type that pulls every UI-facing contract into one schema.
+ */
+export interface SutraContracts {
+  event: Event;
+  stream_message: StreamMessage;
+  project_summary: ProjectSummary;
+  new_project_request: NewProjectRequest;
+  intake_answers_request: IntakeAnswersRequest;
+  design_decision_request: DesignDecisionRequest;
+  follow_up_request: FollowUpRequest;
+  reclassify_request: ReclassifyRequest;
+  edit_change_request: EditChangeRequest;
+  control_request: ControlRequest;
+  approval_decision_request: ApprovalDecisionRequest;
+  health_status: HealthStatus;
+  settings: Settings;
+  deliverable_manifest: DeliverableManifest;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ProjectCreated".
+ */
+export interface ProjectCreated {
+  seq?: Seq;
+  ts: Ts;
+  project_id: ProjectId;
+  unit_id?: UnitId;
+  type?: Type;
+  name: Name;
+  goal: Goal;
+  workspace: Workspace;
+  budget: BudgetBundle;
+  goal_brief: Policy;
+  organisation_policy: Policy;
+}
+/**
+ * A budget: estimated cost, agent turns and wall-clock time (Q24).
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "BudgetBundle".
+ */
+export interface BudgetBundle {
+  cost_usd: CostUsd;
+  turns: Turns;
+  seconds: Seconds;
+}
+/**
+ * A policy layer. A child's policy may only narrow its parent's (see `narrows`).
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "Policy".
+ */
+export interface Policy {
+  kind: PolicyLayerKind;
+  rules?: Rules;
+  forbidden?: Forbidden;
+  allowed_connectors?: AllowedConnectors;
+  outbound_requires_approval?: OutboundRequiresApproval;
+  scope?: Scope;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ProjectStatusChanged".
+ */
+export interface ProjectStatusChanged {
+  seq?: Seq1;
+  ts: Ts1;
+  project_id: ProjectId1;
+  unit_id?: UnitId1;
+  type?: Type1;
+  status: ProjectStatus;
+  reason?: Reason;
+}
+/**
+ * unit_id set: only that unit (and its subtree) is paused.
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ProjectPaused".
+ */
+export interface ProjectPaused {
+  seq?: Seq2;
+  ts: Ts2;
+  project_id: ProjectId2;
+  unit_id?: UnitId2;
+  type?: Type2;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ProjectResumed".
+ */
+export interface ProjectResumed {
+  seq?: Seq3;
+  ts: Ts3;
+  project_id: ProjectId3;
+  unit_id?: UnitId3;
+  type?: Type3;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ProjectCancelled".
+ */
+export interface ProjectCancelled {
+  seq?: Seq4;
+  ts: Ts4;
+  project_id: ProjectId4;
+  unit_id?: UnitId4;
+  type?: Type4;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "IntakeQuestionsAsked".
+ */
+export interface IntakeQuestionsAsked {
+  seq?: Seq5;
+  ts: Ts5;
+  project_id: ProjectId5;
+  unit_id?: UnitId5;
+  type?: Type5;
+  questions: IntakeQuestions;
+}
+/**
+ * Root S5's clarifying questions (0-5, Q55).
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "IntakeQuestions".
+ */
+export interface IntakeQuestions {
+  questions: Questions;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "IntakeQuestion".
+ */
+export interface IntakeQuestion {
+  question: Question;
+  why: Why;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "IntakeAnswered".
+ */
+export interface IntakeAnswered {
+  seq?: Seq6;
+  ts: Ts6;
+  project_id: ProjectId6;
+  unit_id?: UnitId6;
+  type?: Type6;
+  answers: Answers;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "IdentityProposed".
+ */
+export interface IdentityProposed {
+  seq?: Seq7;
+  ts: Ts7;
+  project_id: ProjectId7;
+  unit_id?: UnitId7;
+  type?: Type7;
+  identity: IdentityStatement;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "IdentityStatement".
+ */
+export interface IdentityStatement {
+  tascoi: Tascoi;
+  statement: Statement;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "Tascoi".
+ */
+export interface Tascoi {
+  transformation: Transformation;
+  actors: Actors;
+  suppliers: Suppliers;
+  customers: Customers;
+  owners: Owners;
+  interveners: Interveners;
+}
+/**
+ * The full intake design awaiting the user's approval: S4 analysis + root S3's first structure.
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "DesignProposed".
+ */
+export interface DesignProposed {
+  seq?: Seq8;
+  ts: Ts8;
+  project_id: ProjectId8;
+  unit_id?: UnitId8;
+  type?: Type8;
+  analysis: S4Analysis;
+  structure: SplitProposal;
+}
+/**
+ * Activities and complexity drivers (VIPLAN step 2) or impact of a change request.
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "S4Analysis".
+ */
+export interface S4Analysis {
+  activities: Activities;
+  drivers: Drivers;
+  notes?: Notes;
+  affected_unit_ids?: AffectedUnitIds;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "Activity".
+ */
+export interface Activity {
+  name: Name1;
+  description: Description;
+}
+/**
+ * A unit's request to unfold into child units, judged by its parent's S3.
+ *
+ * The root's first structure (Q26) is also expressed as a SplitProposal made by root S3.
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "SplitProposal".
+ */
+export interface SplitProposal {
+  unit_id: UnitId9;
+  reason: Reason1;
+  driver: ComplexityDriver;
+  children: Children;
+  interfaces?: Interfaces;
+  keep_completed_work?: KeepCompletedWork;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ProposedChild".
+ */
+export interface ProposedChild {
+  title: Title;
+  goal: Goal1;
+  acceptance: Acceptance;
+  budget: BudgetBundle;
+  provides?: Provides;
+  consumes?: Consumes;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "AcceptanceCriterion".
+ */
+export interface AcceptanceCriterion {
+  id: Id;
+  description: Description1;
+  check?: Check;
+}
+/**
+ * An artifact one operational unit provides through S2 (Q37a). Consumers never see the provider.
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "InterfaceSpec".
+ */
+export interface InterfaceSpec {
+  id: Id1;
+  name: Name2;
+  description: Description2;
+  path: Path;
+  shape?: Shape;
+  provider: Provider;
+  consumers?: Consumers;
+}
+/**
+ * Optional JSON schema the artifact must satisfy
+ */
+export interface Shape {
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "DesignDecided".
+ */
+export interface DesignDecided {
+  seq?: Seq9;
+  ts: Ts9;
+  project_id: ProjectId9;
+  unit_id?: UnitId10;
+  type?: Type9;
+  approved: Approved;
+  edit_notes?: EditNotes;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "UnitCreated".
+ */
+export interface UnitCreated {
+  seq?: Seq10;
+  ts: Ts10;
+  project_id: ProjectId10;
+  unit_id?: UnitId11;
+  type?: Type10;
+  parent_id: ParentId;
+  depth: Depth;
+  title: Title1;
+  path: Path1;
+  policy: Policy;
+}
+/**
+ * A leaf became a viable system after an approved split (Q10).
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "UnitKindChanged".
+ */
+export interface UnitKindChanged {
+  seq?: Seq11;
+  ts: Ts11;
+  project_id: ProjectId11;
+  unit_id?: UnitId12;
+  type?: Type11;
+  kind: UnitKind;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ContractSigned".
+ */
+export interface ContractSigned {
+  seq?: Seq12;
+  ts: Ts12;
+  project_id: ProjectId12;
+  unit_id?: UnitId13;
+  type?: Type12;
+  contract: Contract;
+}
+/**
+ * Agreement between a parent's S3 and a child unit (Q8, Q41).
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "Contract".
+ */
+export interface Contract {
+  id: Id2;
+  unit_id: UnitId14;
+  goal: Goal2;
+  acceptance: Acceptance1;
+  budget: BudgetBundle;
+  provides?: Provides1;
+  consumes?: Consumes1;
+  notes?: Notes1;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "AnalysisRecorded".
+ */
+export interface AnalysisRecorded {
+  seq?: Seq13;
+  ts: Ts13;
+  project_id: ProjectId13;
+  unit_id?: UnitId15;
+  type?: Type13;
+  analysis: S4Analysis;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "SplitProposed".
+ */
+export interface SplitProposed {
+  seq?: Seq14;
+  ts: Ts14;
+  project_id: ProjectId14;
+  unit_id?: UnitId16;
+  type?: Type14;
+  proposal: SplitProposal;
+  mid_work?: MidWork;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "SplitDecided".
+ */
+export interface SplitDecided {
+  seq?: Seq15;
+  ts: Ts15;
+  project_id: ProjectId15;
+  unit_id?: UnitId17;
+  type?: Type15;
+  verdict: RubricVerdict;
+  decided_by: DecidedBy;
+}
+/**
+ * S3's judgement of a split proposal (Q25). Logged in full for future learning.
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "RubricVerdict".
+ */
+export interface RubricVerdict {
+  scores: Scores;
+  verdict: Verdict;
+  reason: Reason2;
+  /**
+   * Required when verdict is counter
+   */
+  counter?: SplitProposal | null;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "FactorScore".
+ */
+export interface FactorScore {
+  factor: RubricFactor;
+  score: Score;
+  note: Note;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "UnitStateChanged".
+ */
+export interface UnitStateChanged {
+  seq?: Seq16;
+  ts: Ts16;
+  project_id: ProjectId16;
+  unit_id?: UnitId18;
+  type?: Type16;
+  state: UnitState;
+  reason?: Reason3;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "CheckRecorded".
+ */
+export interface CheckRecorded {
+  seq?: Seq17;
+  ts: Ts17;
+  project_id: ProjectId17;
+  unit_id?: UnitId19;
+  type?: Type17;
+  level: CheckLevel;
+  passed: Passed;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "InterfaceRegistered".
+ */
+export interface InterfaceRegistered {
+  seq?: Seq18;
+  ts: Ts18;
+  project_id: ProjectId18;
+  unit_id?: UnitId20;
+  type?: Type18;
+  interface: InterfaceSpec;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "InterfacePublished".
+ */
+export interface InterfacePublished {
+  seq?: Seq19;
+  ts: Ts19;
+  project_id: ProjectId19;
+  unit_id?: UnitId21;
+  type?: Type19;
+  interface_id: InterfaceId;
+  path: Path2;
+  valid: Valid;
+  problems?: Problems;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "UnitBlocked".
+ */
+export interface UnitBlocked {
+  seq?: Seq20;
+  ts: Ts20;
+  project_id: ProjectId20;
+  unit_id?: UnitId22;
+  type?: Type20;
+  waiting_for: WaitingFor;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "UnitUnblocked".
+ */
+export interface UnitUnblocked {
+  seq?: Seq21;
+  ts: Ts21;
+  project_id: ProjectId21;
+  unit_id?: UnitId23;
+  type?: Type21;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "BoardDecisionPosted".
+ */
+export interface BoardDecisionPosted {
+  seq?: Seq22;
+  ts: Ts22;
+  project_id: ProjectId22;
+  unit_id?: UnitId24;
+  type?: Type22;
+  decision: BoardDecision;
+  board_of: BoardOf;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "BoardDecision".
+ */
+export interface BoardDecision {
+  id: Id3;
+  text: Text;
+  tag?: Tag;
+  posted_by: PostedBy;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "S2MessagePosted".
+ */
+export interface S2MessagePosted {
+  seq?: Seq23;
+  ts: Ts23;
+  project_id: ProjectId23;
+  unit_id?: UnitId25;
+  type?: Type23;
+  topic: Topic;
+  text: Text1;
+  delivered_to?: DeliveredTo;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ConflictRaised".
+ */
+export interface ConflictRaised {
+  seq?: Seq24;
+  ts: Ts24;
+  project_id: ProjectId24;
+  unit_id?: UnitId26;
+  type?: Type24;
+  conflict: Conflict;
+  detected_by: DetectedBy;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "Conflict".
+ */
+export interface Conflict {
+  id: Id4;
+  description: Description3;
+  unit_ids: UnitIds;
+  proposed_fix?: ProposedFix;
+  needs_contract_change?: NeedsContractChange;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ConflictResolved".
+ */
+export interface ConflictResolved {
+  seq?: Seq25;
+  ts: Ts25;
+  project_id: ProjectId25;
+  unit_id?: UnitId27;
+  type?: Type25;
+  conflict_id: ConflictId;
+  resolution: Resolution;
+  escalated_to_s3?: EscalatedToS3;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ProgressReported".
+ */
+export interface ProgressReported {
+  seq?: Seq26;
+  ts: Ts26;
+  project_id: ProjectId26;
+  unit_id?: UnitId28;
+  type?: Type26;
+  text: Text2;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "DeliverableSubmitted".
+ */
+export interface DeliverableSubmitted {
+  seq?: Seq27;
+  ts: Ts27;
+  project_id: ProjectId27;
+  unit_id?: UnitId29;
+  type?: Type27;
+  summary: Summary;
+  paths?: Paths;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "AuditCompleted".
+ */
+export interface AuditCompleted {
+  seq?: Seq28;
+  ts: Ts28;
+  project_id: ProjectId28;
+  unit_id?: UnitId30;
+  type?: Type28;
+  result: AuditResult;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "AuditResult".
+ */
+export interface AuditResult {
+  unit_id: UnitId31;
+  level: Level;
+  passed: Passed1;
+  results: Results;
+  summary: Summary1;
+  rework_for?: ReworkFor;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "CriterionResult".
+ */
+export interface CriterionResult {
+  criterion_id: CriterionId;
+  passed: Passed2;
+  evidence: Evidence;
+}
+/**
+ * A rejection travelling one level down (Q32).
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ReworkRouted".
+ */
+export interface ReworkRouted {
+  seq?: Seq29;
+  ts: Ts29;
+  project_id: ProjectId29;
+  unit_id?: UnitId32;
+  type?: Type29;
+  from_unit_id: FromUnitId;
+  to_unit_id: ToUnitId;
+  reason: Reason4;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "IntegrationCompleted".
+ */
+export interface IntegrationCompleted {
+  seq?: Seq30;
+  ts: Ts30;
+  project_id: ProjectId30;
+  unit_id?: UnitId33;
+  type?: Type30;
+  summary: Summary2;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "BudgetAllocated".
+ */
+export interface BudgetAllocated {
+  seq?: Seq31;
+  ts: Ts31;
+  project_id: ProjectId31;
+  unit_id?: UnitId34;
+  type?: Type31;
+  from_unit_id: FromUnitId1;
+  amount: BudgetBundle;
+  reserve: BudgetBundle;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "BudgetConsumed".
+ */
+export interface BudgetConsumed {
+  seq?: Seq32;
+  ts: Ts32;
+  project_id: ProjectId32;
+  unit_id?: UnitId35;
+  type?: Type32;
+  role: Role;
+  amount: BudgetBundle;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "BudgetReturned".
+ */
+export interface BudgetReturned {
+  seq?: Seq33;
+  ts: Ts33;
+  project_id: ProjectId33;
+  unit_id?: UnitId36;
+  type?: Type33;
+  to_unit_id: ToUnitId1;
+  amount: BudgetBundle;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ReserveDrawn".
+ */
+export interface ReserveDrawn {
+  seq?: Seq34;
+  ts: Ts34;
+  project_id: ProjectId34;
+  unit_id?: UnitId37;
+  type?: Type34;
+  from_unit_id: FromUnitId2;
+  amount: BudgetBundle;
+  reason: Reason5;
+}
+/**
+ * A change request's own budget added to the root (Q59).
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "BudgetToppedUp".
+ */
+export interface BudgetToppedUp {
+  seq?: Seq35;
+  ts: Ts35;
+  project_id: ProjectId35;
+  unit_id?: UnitId38;
+  type?: Type35;
+  amount: BudgetBundle;
+  change_request_id: ChangeRequestId;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "AlgedonicSignalRaised".
+ */
+export interface AlgedonicSignalRaised {
+  seq?: Seq36;
+  ts: Ts36;
+  project_id: ProjectId36;
+  unit_id?: UnitId39;
+  type?: Type36;
+  signal_id: SignalId;
+  trigger: AlgedonicTrigger;
+  detail: Detail;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ApprovalRequested".
+ */
+export interface ApprovalRequested {
+  seq?: Seq37;
+  ts: Ts37;
+  project_id: ProjectId37;
+  unit_id?: UnitId40;
+  type?: Type37;
+  approval_id: ApprovalId;
+  kind: ApprovalKind;
+  title: Title2;
+  detail: Detail1;
+  tool_name?: ToolName;
+  tool_input?: ToolInput;
+  options?: Options;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ApprovalResolved".
+ */
+export interface ApprovalResolved {
+  seq?: Seq38;
+  ts: Ts38;
+  project_id: ProjectId38;
+  unit_id?: UnitId41;
+  type?: Type38;
+  approval_id: ApprovalId1;
+  approved: Approved1;
+  scope?: ApprovalScope | null;
+  choice?: Choice;
+  note?: Note1;
+}
+/**
+ * The sandbox hook blocked an action outside the workspace (Q22).
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "PolicyViolationBlocked".
+ */
+export interface PolicyViolationBlocked {
+  seq?: Seq39;
+  ts: Ts39;
+  project_id: ProjectId39;
+  unit_id?: UnitId42;
+  type?: Type39;
+  tool_name: ToolName1;
+  detail: Detail2;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "AgentCallStarted".
+ */
+export interface AgentCallStarted {
+  seq?: Seq40;
+  ts: Ts40;
+  project_id: ProjectId40;
+  unit_id?: UnitId43;
+  type?: Type40;
+  call_id: CallId;
+  role: Role;
+  session_id: SessionId;
+  model: Model;
+  purpose: Purpose;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "AgentCallFinished".
+ */
+export interface AgentCallFinished {
+  seq?: Seq41;
+  ts: Ts41;
+  project_id: ProjectId41;
+  unit_id?: UnitId44;
+  type?: Type41;
+  call_id: CallId1;
+  role: Role;
+  ok: Ok;
+  cost_usd: CostUsd1;
+  turns: Turns1;
+  duration_ms: DurationMs;
+  error?: Error;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "RateLimitPaused".
+ */
+export interface RateLimitPaused {
+  seq?: Seq42;
+  ts: Ts42;
+  project_id: ProjectId42;
+  unit_id?: UnitId45;
+  type?: Type42;
+  resume_at: ResumeAt;
+  detail: Detail3;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "RateLimitResumed".
+ */
+export interface RateLimitResumed {
+  seq?: Seq43;
+  ts: Ts43;
+  project_id: ProjectId43;
+  unit_id?: UnitId46;
+  type?: Type43;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "FollowUpReceived".
+ */
+export interface FollowUpReceived {
+  seq?: Seq44;
+  ts: Ts44;
+  project_id: ProjectId44;
+  unit_id?: UnitId47;
+  type?: Type44;
+  follow_up_id: FollowUpId;
+  text: Text3;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "FollowUpClassified".
+ */
+export interface FollowUpClassified {
+  seq?: Seq45;
+  ts: Ts45;
+  project_id: ProjectId45;
+  unit_id?: UnitId48;
+  type?: Type45;
+  follow_up_id: FollowUpId1;
+  classification: FollowUpClassification;
+  overridden_by_user?: OverriddenByUser;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "FollowUpClassification".
+ */
+export interface FollowUpClassification {
+  kind: FollowUpKind;
+  reason: Reason6;
+  identity_change?: IdentityChange;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "QuestionAnswered".
+ */
+export interface QuestionAnswered {
+  seq?: Seq46;
+  ts: Ts46;
+  project_id: ProjectId46;
+  unit_id?: UnitId49;
+  type?: Type46;
+  follow_up_id: FollowUpId2;
+  answer: Answer;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ChangeRequestQueued".
+ */
+export interface ChangeRequestQueued {
+  seq?: Seq47;
+  ts: Ts47;
+  project_id: ProjectId47;
+  unit_id?: UnitId50;
+  type?: Type47;
+  change_request_id: ChangeRequestId1;
+  follow_up_id: FollowUpId3;
+  text: Text4;
+  position: Position;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ChangeRequestStarted".
+ */
+export interface ChangeRequestStarted {
+  seq?: Seq48;
+  ts: Ts48;
+  project_id: ProjectId48;
+  unit_id?: UnitId51;
+  type?: Type48;
+  change_request_id: ChangeRequestId2;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ChangeRouted".
+ */
+export interface ChangeRouted {
+  seq?: Seq49;
+  ts: Ts49;
+  project_id: ProjectId49;
+  unit_id?: UnitId52;
+  type?: Type49;
+  change_request_id: ChangeRequestId3;
+  route: ChangeRoute;
+}
+/**
+ * One routing step of a change request (Q64): to an existing child or a new one.
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ChangeRoute".
+ */
+export interface ChangeRoute {
+  at_unit_id: AtUnitId;
+  to_existing_child?: ToExistingChild;
+  new_child?: ProposedChild | null;
+  reason: Reason7;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ChangeRequestCompleted".
+ */
+export interface ChangeRequestCompleted {
+  seq?: Seq50;
+  ts: Ts50;
+  project_id: ProjectId50;
+  unit_id?: UnitId53;
+  type?: Type50;
+  change_request_id: ChangeRequestId4;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "WorkspaceSnapshotted".
+ */
+export interface WorkspaceSnapshotted {
+  seq?: Seq51;
+  ts: Ts51;
+  project_id: ProjectId51;
+  unit_id?: UnitId54;
+  type?: Type51;
+  commit: Commit;
+  label: Label;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "WorkspaceRolledBack".
+ */
+export interface WorkspaceRolledBack {
+  seq?: Seq52;
+  ts: Ts52;
+  project_id: ProjectId52;
+  unit_id?: UnitId55;
+  type?: Type52;
+  to_commit: ToCommit;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "DeliverableManifestWritten".
+ */
+export interface DeliverableManifestWritten {
+  seq?: Seq53;
+  ts: Ts53;
+  project_id: ProjectId53;
+  unit_id?: UnitId56;
+  type?: Type53;
+  manifest: DeliverableManifest;
+}
+/**
+ * Written by the root to output/deliverable.json and audited by root S3*.
+ *
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "DeliverableManifest".
+ */
+export interface DeliverableManifest {
+  items: Items;
+  summary: Summary3;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "DeliverableItem".
+ */
+export interface DeliverableItem {
+  name: Name3;
+  type: DeliverableType;
+  entry_point: EntryPoint;
+  run_command?: RunCommand;
+  setup_steps?: SetupSteps;
+  serve_command?: ServeCommand;
+  description?: Description4;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "FailureAnalysed".
+ */
+export interface FailureAnalysed {
+  seq?: Seq54;
+  ts: Ts54;
+  project_id: ProjectId54;
+  unit_id?: UnitId57;
+  type?: Type54;
+  analysis: FailureAnalysis;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "FailureAnalysis".
+ */
+export interface FailureAnalysis {
+  failed_unit_ids: FailedUnitIds;
+  cause: Cause;
+  completed_unit_ids: CompletedUnitIds;
+  suggestions: Suggestions;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "SuggestedFix".
+ */
+export interface SuggestedFix {
+  title: Title3;
+  change_request: ChangeRequest;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "RunReportWritten".
+ */
+export interface RunReportWritten {
+  seq?: Seq55;
+  ts: Ts55;
+  project_id: ProjectId55;
+  unit_id?: UnitId58;
+  type?: Type55;
+  path: Path3;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "StreamMessage".
+ */
+export interface StreamMessage {
+  kind: Kind;
+  event?: Event1;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ProjectSummary".
+ */
+export interface ProjectSummary {
+  id: Id5;
+  name: Name4;
+  goal: Goal3;
+  workspace: Workspace1;
+  status: ProjectStatus;
+  needs_approval?: NeedsApproval;
+  created_at: CreatedAt;
+  last_event_seq?: LastEventSeq;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "NewProjectRequest".
+ */
+export interface NewProjectRequest {
+  name: Name5;
+  goal: Goal4;
+  workspace: Workspace2;
+  budget: BudgetBundle;
+  goal_brief: Policy;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "IntakeAnswersRequest".
+ */
+export interface IntakeAnswersRequest {
+  answers: Answers1;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "DesignDecisionRequest".
+ */
+export interface DesignDecisionRequest {
+  approved: Approved2;
+  edit_notes?: EditNotes1;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "FollowUpRequest".
+ */
+export interface FollowUpRequest {
+  text: Text5;
+  /**
+   * Change requests: the top-up (Q59)
+   */
+  budget?: BudgetBundle | null;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ReclassifyRequest".
+ */
+export interface ReclassifyRequest {
+  kind: FollowUpKind;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "EditChangeRequest".
+ */
+export interface EditChangeRequest {
+  text: Text6;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ControlRequest".
+ */
+export interface ControlRequest {
+  action: Action;
+  unit_id?: UnitId59;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "ApprovalDecisionRequest".
+ */
+export interface ApprovalDecisionRequest {
+  approved: Approved3;
+  scope?: ApprovalScope | null;
+  choice?: Choice1;
+  note?: Note2;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "HealthStatus".
+ */
+export interface HealthStatus {
+  claude_cli_found: ClaudeCliFound;
+  claude_cli_version?: ClaudeCliVersion;
+  logged_in: LoggedIn;
+  detail?: Detail4;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "Settings".
+ */
+export interface Settings {
+  models?: Models;
+  max_depth?: MaxDepth;
+  max_concurrent_calls?: MaxConcurrentCalls;
+  reserve_fraction?: ReserveFraction;
+  thresholds?: AlgedonicThresholds;
+  organisation_policy?: Policy;
+  question_budget?: BudgetBundle1;
+  call_retries?: CallRetries;
+}
+export interface Models {
+  [k: string]: string;
+}
+/**
+ * This interface was referenced by `SutraContracts`'s JSON-Schema
+ * via the `definition` "AlgedonicThresholds".
+ */
+export interface AlgedonicThresholds {
+  low_budget_fraction?: LowBudgetFraction;
+  repeated_audit_failures?: RepeatedAuditFailures;
+}
+/**
+ * A budget: estimated cost, agent turns and wall-clock time (Q24).
+ */
+export interface BudgetBundle1 {
+  cost_usd: CostUsd;
+  turns: Turns;
+  seconds: Seconds;
+}

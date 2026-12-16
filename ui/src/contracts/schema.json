@@ -1,0 +1,5034 @@
+{
+  "$defs": {
+    "AcceptanceCriterion": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "check": {
+          "default": "",
+          "description": "How S3* can check it with tools (a command, a file to inspect, a source to fetch). Empty means an LLM judgement.",
+          "title": "Check",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "description"
+      ],
+      "title": "AcceptanceCriterion",
+      "type": "object"
+    },
+    "Activity": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description"
+      ],
+      "title": "Activity",
+      "type": "object"
+    },
+    "AgentCallFinished": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "agent_call_finished",
+          "default": "agent_call_finished",
+          "title": "Type",
+          "type": "string"
+        },
+        "call_id": {
+          "title": "Call Id",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "cost_usd": {
+          "title": "Cost Usd",
+          "type": "number"
+        },
+        "turns": {
+          "title": "Turns",
+          "type": "integer"
+        },
+        "duration_ms": {
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "default": "",
+          "title": "Error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "call_id",
+        "role",
+        "ok",
+        "cost_usd",
+        "turns",
+        "duration_ms"
+      ],
+      "title": "AgentCallFinished",
+      "type": "object"
+    },
+    "AgentCallStarted": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "agent_call_started",
+          "default": "agent_call_started",
+          "title": "Type",
+          "type": "string"
+        },
+        "call_id": {
+          "title": "Call Id",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "purpose": {
+          "title": "Purpose",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "call_id",
+        "role",
+        "session_id",
+        "model",
+        "purpose"
+      ],
+      "title": "AgentCallStarted",
+      "type": "object"
+    },
+    "AlgedonicSignalRaised": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "algedonic_signal_raised",
+          "default": "algedonic_signal_raised",
+          "title": "Type",
+          "type": "string"
+        },
+        "signal_id": {
+          "title": "Signal Id",
+          "type": "string"
+        },
+        "trigger": {
+          "$ref": "#/$defs/AlgedonicTrigger"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "signal_id",
+        "trigger",
+        "detail"
+      ],
+      "title": "AlgedonicSignalRaised",
+      "type": "object"
+    },
+    "AlgedonicThresholds": {
+      "additionalProperties": false,
+      "properties": {
+        "low_budget_fraction": {
+          "default": 0.1,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Low Budget Fraction",
+          "type": "number"
+        },
+        "repeated_audit_failures": {
+          "default": 3,
+          "minimum": 1,
+          "title": "Repeated Audit Failures",
+          "type": "integer"
+        }
+      },
+      "title": "AlgedonicThresholds",
+      "type": "object"
+    },
+    "AlgedonicTrigger": {
+      "enum": [
+        "low_budget",
+        "policy_violation",
+        "repeated_audit_failure",
+        "s3_s4_deadlock",
+        "limit_exceeded"
+      ],
+      "title": "AlgedonicTrigger",
+      "type": "string"
+    },
+    "AnalysisRecorded": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "analysis_recorded",
+          "default": "analysis_recorded",
+          "title": "Type",
+          "type": "string"
+        },
+        "analysis": {
+          "$ref": "#/$defs/S4Analysis"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "analysis"
+      ],
+      "title": "AnalysisRecorded",
+      "type": "object"
+    },
+    "ApprovalDecisionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "approved": {
+          "title": "Approved",
+          "type": "boolean"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "choice": {
+          "default": "",
+          "title": "Choice",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approved"
+      ],
+      "title": "ApprovalDecisionRequest",
+      "type": "object"
+    },
+    "ApprovalKind": {
+      "enum": [
+        "design",
+        "permission",
+        "escalation",
+        "signal",
+        "change_request"
+      ],
+      "title": "ApprovalKind",
+      "type": "string"
+    },
+    "ApprovalRequested": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "approval_requested",
+          "default": "approval_requested",
+          "title": "Type",
+          "type": "string"
+        },
+        "approval_id": {
+          "title": "Approval Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ApprovalKind"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        },
+        "tool_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool Name"
+        },
+        "tool_input": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool Input"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Options",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "approval_id",
+        "kind",
+        "title",
+        "detail"
+      ],
+      "title": "ApprovalRequested",
+      "type": "object"
+    },
+    "ApprovalResolved": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "approval_resolved",
+          "default": "approval_resolved",
+          "title": "Type",
+          "type": "string"
+        },
+        "approval_id": {
+          "title": "Approval Id",
+          "type": "string"
+        },
+        "approved": {
+          "title": "Approved",
+          "type": "boolean"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "choice": {
+          "default": "",
+          "title": "Choice",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "approval_id",
+        "approved"
+      ],
+      "title": "ApprovalResolved",
+      "type": "object"
+    },
+    "ApprovalScope": {
+      "description": "For permissions (Q33).",
+      "enum": [
+        "once",
+        "unit",
+        "run"
+      ],
+      "title": "ApprovalScope",
+      "type": "string"
+    },
+    "AuditCompleted": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "audit_completed",
+          "default": "audit_completed",
+          "title": "Type",
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/AuditResult"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "result"
+      ],
+      "title": "AuditCompleted",
+      "type": "object"
+    },
+    "AuditResult": {
+      "additionalProperties": false,
+      "properties": {
+        "unit_id": {
+          "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+          "minLength": 1,
+          "title": "Unit Id",
+          "type": "string"
+        },
+        "level": {
+          "description": "'unit' (own S3*) or 'parent' (parent's S3*) or 'root'",
+          "title": "Level",
+          "type": "string"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/CriterionResult"
+          },
+          "title": "Results",
+          "type": "array"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "rework_for": {
+          "description": "On failure at a parent level: which direct children own the problem",
+          "items": {
+            "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Rework For",
+          "type": "array"
+        }
+      },
+      "required": [
+        "unit_id",
+        "level",
+        "passed",
+        "results",
+        "summary"
+      ],
+      "title": "AuditResult",
+      "type": "object"
+    },
+    "BoardDecision": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "tag": {
+          "default": "decision",
+          "description": "'decision' posts get the automatic conflict check",
+          "title": "Tag",
+          "type": "string"
+        },
+        "posted_by": {
+          "description": "Kept for S2 and the UI; never shown to sibling units",
+          "minLength": 1,
+          "title": "Posted By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "posted_by"
+      ],
+      "title": "BoardDecision",
+      "type": "object"
+    },
+    "BoardDecisionPosted": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "board_decision_posted",
+          "default": "board_decision_posted",
+          "title": "Type",
+          "type": "string"
+        },
+        "decision": {
+          "$ref": "#/$defs/BoardDecision"
+        },
+        "board_of": {
+          "description": "The unit whose S2 owns this board",
+          "title": "Board Of",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "decision",
+        "board_of"
+      ],
+      "title": "BoardDecisionPosted",
+      "type": "object"
+    },
+    "BudgetAllocated": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "budget_allocated",
+          "default": "budget_allocated",
+          "title": "Type",
+          "type": "string"
+        },
+        "from_unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None for the project's top-level budget",
+          "title": "From Unit Id"
+        },
+        "amount": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "reserve": {
+          "$ref": "#/$defs/BudgetBundle"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "from_unit_id",
+        "amount",
+        "reserve"
+      ],
+      "title": "BudgetAllocated",
+      "type": "object"
+    },
+    "BudgetBundle": {
+      "additionalProperties": false,
+      "description": "A budget: estimated cost, agent turns and wall-clock time (Q24).",
+      "properties": {
+        "cost_usd": {
+          "minimum": 0,
+          "title": "Cost Usd",
+          "type": "number"
+        },
+        "turns": {
+          "minimum": 0,
+          "title": "Turns",
+          "type": "integer"
+        },
+        "seconds": {
+          "description": "Wall-clock allowance in seconds",
+          "minimum": 0,
+          "title": "Seconds",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cost_usd",
+        "turns",
+        "seconds"
+      ],
+      "title": "BudgetBundle",
+      "type": "object"
+    },
+    "BudgetConsumed": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "budget_consumed",
+          "default": "budget_consumed",
+          "title": "Type",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        },
+        "amount": {
+          "$ref": "#/$defs/BudgetBundle"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "role",
+        "amount"
+      ],
+      "title": "BudgetConsumed",
+      "type": "object"
+    },
+    "BudgetReturned": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "budget_returned",
+          "default": "budget_returned",
+          "title": "Type",
+          "type": "string"
+        },
+        "to_unit_id": {
+          "title": "To Unit Id",
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/$defs/BudgetBundle"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "to_unit_id",
+        "amount"
+      ],
+      "title": "BudgetReturned",
+      "type": "object"
+    },
+    "BudgetToppedUp": {
+      "additionalProperties": false,
+      "description": "A change request's own budget added to the root (Q59).",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "budget_topped_up",
+          "default": "budget_topped_up",
+          "title": "Type",
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "change_request_id": {
+          "title": "Change Request Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "amount",
+        "change_request_id"
+      ],
+      "title": "BudgetToppedUp",
+      "type": "object"
+    },
+    "ChangeRequestCompleted": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "change_request_completed",
+          "default": "change_request_completed",
+          "title": "Type",
+          "type": "string"
+        },
+        "change_request_id": {
+          "title": "Change Request Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "change_request_id"
+      ],
+      "title": "ChangeRequestCompleted",
+      "type": "object"
+    },
+    "ChangeRequestQueued": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "change_request_queued",
+          "default": "change_request_queued",
+          "title": "Type",
+          "type": "string"
+        },
+        "change_request_id": {
+          "title": "Change Request Id",
+          "type": "string"
+        },
+        "follow_up_id": {
+          "title": "Follow Up Id",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "position": {
+          "title": "Position",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "change_request_id",
+        "follow_up_id",
+        "text",
+        "position"
+      ],
+      "title": "ChangeRequestQueued",
+      "type": "object"
+    },
+    "ChangeRequestStarted": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "change_request_started",
+          "default": "change_request_started",
+          "title": "Type",
+          "type": "string"
+        },
+        "change_request_id": {
+          "title": "Change Request Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "change_request_id"
+      ],
+      "title": "ChangeRequestStarted",
+      "type": "object"
+    },
+    "ChangeRoute": {
+      "additionalProperties": false,
+      "description": "One routing step of a change request (Q64): to an existing child or a new one.",
+      "properties": {
+        "at_unit_id": {
+          "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+          "minLength": 1,
+          "title": "At Unit Id",
+          "type": "string"
+        },
+        "to_existing_child": {
+          "anyOf": [
+            {
+              "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "To Existing Child"
+        },
+        "new_child": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProposedChild"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at_unit_id",
+        "reason"
+      ],
+      "title": "ChangeRoute",
+      "type": "object"
+    },
+    "ChangeRouted": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "change_routed",
+          "default": "change_routed",
+          "title": "Type",
+          "type": "string"
+        },
+        "change_request_id": {
+          "title": "Change Request Id",
+          "type": "string"
+        },
+        "route": {
+          "$ref": "#/$defs/ChangeRoute"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "change_request_id",
+        "route"
+      ],
+      "title": "ChangeRouted",
+      "type": "object"
+    },
+    "CheckLevel": {
+      "description": "Who has approved a unit's deliverable, shown as ticks in the UI (Q30).",
+      "enum": [
+        "unit",
+        "parent",
+        "root"
+      ],
+      "title": "CheckLevel",
+      "type": "string"
+    },
+    "CheckRecorded": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "check_recorded",
+          "default": "check_recorded",
+          "title": "Type",
+          "type": "string"
+        },
+        "level": {
+          "$ref": "#/$defs/CheckLevel"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "level",
+        "passed"
+      ],
+      "title": "CheckRecorded",
+      "type": "object"
+    },
+    "ComplexityDriver": {
+      "enum": [
+        "technology",
+        "geography",
+        "market",
+        "time"
+      ],
+      "title": "ComplexityDriver",
+      "type": "string"
+    },
+    "Conflict": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "unit_ids": {
+          "items": {
+            "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Unit Ids",
+          "type": "array"
+        },
+        "proposed_fix": {
+          "default": "",
+          "title": "Proposed Fix",
+          "type": "string"
+        },
+        "needs_contract_change": {
+          "default": false,
+          "title": "Needs Contract Change",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "description",
+        "unit_ids"
+      ],
+      "title": "Conflict",
+      "type": "object"
+    },
+    "ConflictRaised": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "conflict_raised",
+          "default": "conflict_raised",
+          "title": "Type",
+          "type": "string"
+        },
+        "conflict": {
+          "$ref": "#/$defs/Conflict"
+        },
+        "detected_by": {
+          "enum": [
+            "agent",
+            "auto_check"
+          ],
+          "title": "Detected By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "conflict",
+        "detected_by"
+      ],
+      "title": "ConflictRaised",
+      "type": "object"
+    },
+    "ConflictResolved": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "conflict_resolved",
+          "default": "conflict_resolved",
+          "title": "Type",
+          "type": "string"
+        },
+        "conflict_id": {
+          "title": "Conflict Id",
+          "type": "string"
+        },
+        "resolution": {
+          "title": "Resolution",
+          "type": "string"
+        },
+        "escalated_to_s3": {
+          "default": false,
+          "title": "Escalated To S3",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "conflict_id",
+        "resolution"
+      ],
+      "title": "ConflictResolved",
+      "type": "object"
+    },
+    "Contract": {
+      "additionalProperties": false,
+      "description": "Agreement between a parent's S3 and a child unit (Q8, Q41).",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+          "minLength": 1,
+          "title": "Unit Id",
+          "type": "string"
+        },
+        "goal": {
+          "title": "Goal",
+          "type": "string"
+        },
+        "acceptance": {
+          "items": {
+            "$ref": "#/$defs/AcceptanceCriterion"
+          },
+          "title": "Acceptance",
+          "type": "array"
+        },
+        "budget": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "provides": {
+          "description": "InterfaceSpec ids this unit must publish",
+          "items": {
+            "type": "string"
+          },
+          "title": "Provides",
+          "type": "array"
+        },
+        "consumes": {
+          "description": "InterfaceSpec ids delivered to this unit",
+          "items": {
+            "type": "string"
+          },
+          "title": "Consumes",
+          "type": "array"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "unit_id",
+        "goal",
+        "acceptance",
+        "budget"
+      ],
+      "title": "Contract",
+      "type": "object"
+    },
+    "ContractSigned": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "contract_signed",
+          "default": "contract_signed",
+          "title": "Type",
+          "type": "string"
+        },
+        "contract": {
+          "$ref": "#/$defs/Contract"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "contract"
+      ],
+      "title": "ContractSigned",
+      "type": "object"
+    },
+    "ControlRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "pause",
+            "resume",
+            "cancel"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "title": "ControlRequest",
+      "type": "object"
+    },
+    "CriterionResult": {
+      "additionalProperties": false,
+      "properties": {
+        "criterion_id": {
+          "title": "Criterion Id",
+          "type": "string"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "evidence": {
+          "title": "Evidence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "criterion_id",
+        "passed",
+        "evidence"
+      ],
+      "title": "CriterionResult",
+      "type": "object"
+    },
+    "DeliverableItem": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/DeliverableType"
+        },
+        "entry_point": {
+          "description": "Path relative to the workspace",
+          "title": "Entry Point",
+          "type": "string"
+        },
+        "run_command": {
+          "default": "",
+          "title": "Run Command",
+          "type": "string"
+        },
+        "setup_steps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Setup Steps",
+          "type": "array"
+        },
+        "serve_command": {
+          "default": "",
+          "description": "For web apps: how to start it locally",
+          "title": "Serve Command",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "entry_point"
+      ],
+      "title": "DeliverableItem",
+      "type": "object"
+    },
+    "DeliverableManifest": {
+      "additionalProperties": false,
+      "description": "Written by the root to output/deliverable.json and audited by root S3*.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/DeliverableItem"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "summary"
+      ],
+      "title": "DeliverableManifest",
+      "type": "object"
+    },
+    "DeliverableManifestWritten": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "deliverable_manifest_written",
+          "default": "deliverable_manifest_written",
+          "title": "Type",
+          "type": "string"
+        },
+        "manifest": {
+          "$ref": "#/$defs/DeliverableManifest"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "manifest"
+      ],
+      "title": "DeliverableManifestWritten",
+      "type": "object"
+    },
+    "DeliverableSubmitted": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "deliverable_submitted",
+          "default": "deliverable_submitted",
+          "title": "Type",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Paths",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "summary"
+      ],
+      "title": "DeliverableSubmitted",
+      "type": "object"
+    },
+    "DeliverableType": {
+      "enum": [
+        "web_app",
+        "static_site",
+        "script",
+        "document",
+        "data",
+        "other"
+      ],
+      "title": "DeliverableType",
+      "type": "string"
+    },
+    "DesignDecided": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "design_decided",
+          "default": "design_decided",
+          "title": "Type",
+          "type": "string"
+        },
+        "approved": {
+          "title": "Approved",
+          "type": "boolean"
+        },
+        "edit_notes": {
+          "default": "",
+          "description": "When the user chose 'edit and redesign'",
+          "title": "Edit Notes",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "approved"
+      ],
+      "title": "DesignDecided",
+      "type": "object"
+    },
+    "DesignDecisionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "approved": {
+          "title": "Approved",
+          "type": "boolean"
+        },
+        "edit_notes": {
+          "default": "",
+          "title": "Edit Notes",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approved"
+      ],
+      "title": "DesignDecisionRequest",
+      "type": "object"
+    },
+    "DesignProposed": {
+      "additionalProperties": false,
+      "description": "The full intake design awaiting the user's approval: S4 analysis + root S3's first structure.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "design_proposed",
+          "default": "design_proposed",
+          "title": "Type",
+          "type": "string"
+        },
+        "analysis": {
+          "$ref": "#/$defs/S4Analysis"
+        },
+        "structure": {
+          "$ref": "#/$defs/SplitProposal"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "analysis",
+        "structure"
+      ],
+      "title": "DesignProposed",
+      "type": "object"
+    },
+    "EditChangeRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "EditChangeRequest",
+      "type": "object"
+    },
+    "FactorScore": {
+      "additionalProperties": false,
+      "properties": {
+        "factor": {
+          "$ref": "#/$defs/RubricFactor"
+        },
+        "score": {
+          "description": "5 strongly favours splitting",
+          "maximum": 5,
+          "minimum": 1,
+          "title": "Score",
+          "type": "integer"
+        },
+        "note": {
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "factor",
+        "score",
+        "note"
+      ],
+      "title": "FactorScore",
+      "type": "object"
+    },
+    "FailureAnalysed": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "failure_analysed",
+          "default": "failure_analysed",
+          "title": "Type",
+          "type": "string"
+        },
+        "analysis": {
+          "$ref": "#/$defs/FailureAnalysis"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "analysis"
+      ],
+      "title": "FailureAnalysed",
+      "type": "object"
+    },
+    "FailureAnalysis": {
+      "additionalProperties": false,
+      "properties": {
+        "failed_unit_ids": {
+          "items": {
+            "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Failed Unit Ids",
+          "type": "array"
+        },
+        "cause": {
+          "title": "Cause",
+          "type": "string"
+        },
+        "completed_unit_ids": {
+          "items": {
+            "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Completed Unit Ids",
+          "type": "array"
+        },
+        "suggestions": {
+          "items": {
+            "$ref": "#/$defs/SuggestedFix"
+          },
+          "title": "Suggestions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "failed_unit_ids",
+        "cause",
+        "completed_unit_ids",
+        "suggestions"
+      ],
+      "title": "FailureAnalysis",
+      "type": "object"
+    },
+    "FollowUpClassification": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/FollowUpKind"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "identity_change": {
+          "default": false,
+          "description": "True if the change alters what the product is",
+          "title": "Identity Change",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "title": "FollowUpClassification",
+      "type": "object"
+    },
+    "FollowUpClassified": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "follow_up_classified",
+          "default": "follow_up_classified",
+          "title": "Type",
+          "type": "string"
+        },
+        "follow_up_id": {
+          "title": "Follow Up Id",
+          "type": "string"
+        },
+        "classification": {
+          "$ref": "#/$defs/FollowUpClassification"
+        },
+        "overridden_by_user": {
+          "default": false,
+          "title": "Overridden By User",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "follow_up_id",
+        "classification"
+      ],
+      "title": "FollowUpClassified",
+      "type": "object"
+    },
+    "FollowUpKind": {
+      "enum": [
+        "question",
+        "change_request"
+      ],
+      "title": "FollowUpKind",
+      "type": "string"
+    },
+    "FollowUpReceived": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "follow_up_received",
+          "default": "follow_up_received",
+          "title": "Type",
+          "type": "string"
+        },
+        "follow_up_id": {
+          "title": "Follow Up Id",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "follow_up_id",
+        "text"
+      ],
+      "title": "FollowUpReceived",
+      "type": "object"
+    },
+    "FollowUpRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BudgetBundle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Change requests: the top-up (Q59)"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "FollowUpRequest",
+      "type": "object"
+    },
+    "HealthStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "claude_cli_found": {
+          "title": "Claude Cli Found",
+          "type": "boolean"
+        },
+        "claude_cli_version": {
+          "default": "",
+          "title": "Claude Cli Version",
+          "type": "string"
+        },
+        "logged_in": {
+          "title": "Logged In",
+          "type": "boolean"
+        },
+        "detail": {
+          "default": "",
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "claude_cli_found",
+        "logged_in"
+      ],
+      "title": "HealthStatus",
+      "type": "object"
+    },
+    "IdentityProposed": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "identity_proposed",
+          "default": "identity_proposed",
+          "title": "Type",
+          "type": "string"
+        },
+        "identity": {
+          "$ref": "#/$defs/IdentityStatement"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "identity"
+      ],
+      "title": "IdentityProposed",
+      "type": "object"
+    },
+    "IdentityStatement": {
+      "additionalProperties": false,
+      "properties": {
+        "tascoi": {
+          "$ref": "#/$defs/Tascoi"
+        },
+        "statement": {
+          "description": "One paragraph: transforms X into Y for Z within limits W",
+          "title": "Statement",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tascoi",
+        "statement"
+      ],
+      "title": "IdentityStatement",
+      "type": "object"
+    },
+    "IntakeAnswered": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "intake_answered",
+          "default": "intake_answered",
+          "title": "Type",
+          "type": "string"
+        },
+        "answers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Answers",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "answers"
+      ],
+      "title": "IntakeAnswered",
+      "type": "object"
+    },
+    "IntakeAnswersRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "answers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Answers",
+          "type": "array"
+        }
+      },
+      "required": [
+        "answers"
+      ],
+      "title": "IntakeAnswersRequest",
+      "type": "object"
+    },
+    "IntakeQuestion": {
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "title": "Question",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why the answer changes the design",
+          "title": "Why",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "why"
+      ],
+      "title": "IntakeQuestion",
+      "type": "object"
+    },
+    "IntakeQuestions": {
+      "additionalProperties": false,
+      "description": "Root S5's clarifying questions (0-5, Q55).",
+      "properties": {
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/IntakeQuestion"
+          },
+          "maxItems": 5,
+          "title": "Questions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "questions"
+      ],
+      "title": "IntakeQuestions",
+      "type": "object"
+    },
+    "IntakeQuestionsAsked": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "intake_questions_asked",
+          "default": "intake_questions_asked",
+          "title": "Type",
+          "type": "string"
+        },
+        "questions": {
+          "$ref": "#/$defs/IntakeQuestions"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "questions"
+      ],
+      "title": "IntakeQuestionsAsked",
+      "type": "object"
+    },
+    "IntegrationCompleted": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "integration_completed",
+          "default": "integration_completed",
+          "title": "Type",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "summary"
+      ],
+      "title": "IntegrationCompleted",
+      "type": "object"
+    },
+    "InterfacePublished": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "interface_published",
+          "default": "interface_published",
+          "title": "Type",
+          "type": "string"
+        },
+        "interface_id": {
+          "title": "Interface Id",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "valid": {
+          "title": "Valid",
+          "type": "boolean"
+        },
+        "problems": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Problems",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "interface_id",
+        "path",
+        "valid"
+      ],
+      "title": "InterfacePublished",
+      "type": "object"
+    },
+    "InterfaceRegistered": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "interface_registered",
+          "default": "interface_registered",
+          "title": "Type",
+          "type": "string"
+        },
+        "interface": {
+          "$ref": "#/$defs/InterfaceSpec"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "interface"
+      ],
+      "title": "InterfaceRegistered",
+      "type": "object"
+    },
+    "InterfaceSpec": {
+      "additionalProperties": false,
+      "description": "An artifact one operational unit provides through S2 (Q37a). Consumers never see the provider.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "path": {
+          "description": "Where the artifact will be published, relative to the workspace",
+          "title": "Path",
+          "type": "string"
+        },
+        "shape": {
+          "additionalProperties": true,
+          "description": "Optional JSON schema the artifact must satisfy",
+          "title": "Shape",
+          "type": "object"
+        },
+        "provider": {
+          "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "consumers": {
+          "items": {
+            "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Consumers",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "path",
+        "provider"
+      ],
+      "title": "InterfaceSpec",
+      "type": "object"
+    },
+    "NewProjectRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "goal": {
+          "title": "Goal",
+          "type": "string"
+        },
+        "workspace": {
+          "description": "Existing folder, or a new folder to create",
+          "title": "Workspace",
+          "type": "string"
+        },
+        "budget": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "goal_brief": {
+          "$ref": "#/$defs/Policy"
+        }
+      },
+      "required": [
+        "name",
+        "goal",
+        "workspace",
+        "budget",
+        "goal_brief"
+      ],
+      "title": "NewProjectRequest",
+      "type": "object"
+    },
+    "Policy": {
+      "additionalProperties": false,
+      "description": "A policy layer. A child's policy may only narrow its parent's (see `narrows`).",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/PolicyLayerKind"
+        },
+        "rules": {
+          "description": "Free-text rules to follow",
+          "items": {
+            "type": "string"
+          },
+          "title": "Rules",
+          "type": "array"
+        },
+        "forbidden": {
+          "description": "Things that must not be done",
+          "items": {
+            "type": "string"
+          },
+          "title": "Forbidden",
+          "type": "array"
+        },
+        "allowed_connectors": {
+          "description": "MCP server names leaf units may use (docs/cli-facts.md)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Connectors",
+          "type": "array"
+        },
+        "outbound_requires_approval": {
+          "default": true,
+          "title": "Outbound Requires Approval",
+          "type": "boolean"
+        },
+        "scope": {
+          "default": "",
+          "title": "Scope",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Policy",
+      "type": "object"
+    },
+    "PolicyLayerKind": {
+      "enum": [
+        "organisation",
+        "goal_brief",
+        "child_identity"
+      ],
+      "title": "PolicyLayerKind",
+      "type": "string"
+    },
+    "PolicyViolationBlocked": {
+      "additionalProperties": false,
+      "description": "The sandbox hook blocked an action outside the workspace (Q22).",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "policy_violation_blocked",
+          "default": "policy_violation_blocked",
+          "title": "Type",
+          "type": "string"
+        },
+        "tool_name": {
+          "title": "Tool Name",
+          "type": "string"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "tool_name",
+        "detail"
+      ],
+      "title": "PolicyViolationBlocked",
+      "type": "object"
+    },
+    "ProgressReported": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "progress_reported",
+          "default": "progress_reported",
+          "title": "Type",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "text"
+      ],
+      "title": "ProgressReported",
+      "type": "object"
+    },
+    "ProjectCancelled": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "project_cancelled",
+          "default": "project_cancelled",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id"
+      ],
+      "title": "ProjectCancelled",
+      "type": "object"
+    },
+    "ProjectCreated": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "project_created",
+          "default": "project_created",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "goal": {
+          "title": "Goal",
+          "type": "string"
+        },
+        "workspace": {
+          "title": "Workspace",
+          "type": "string"
+        },
+        "budget": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "goal_brief": {
+          "$ref": "#/$defs/Policy"
+        },
+        "organisation_policy": {
+          "$ref": "#/$defs/Policy"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "name",
+        "goal",
+        "workspace",
+        "budget",
+        "goal_brief",
+        "organisation_policy"
+      ],
+      "title": "ProjectCreated",
+      "type": "object"
+    },
+    "ProjectPaused": {
+      "additionalProperties": false,
+      "description": "unit_id set: only that unit (and its subtree) is paused.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "project_paused",
+          "default": "project_paused",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id"
+      ],
+      "title": "ProjectPaused",
+      "type": "object"
+    },
+    "ProjectResumed": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "project_resumed",
+          "default": "project_resumed",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id"
+      ],
+      "title": "ProjectResumed",
+      "type": "object"
+    },
+    "ProjectStatus": {
+      "description": "A project's status (Q56, Q61). There is no closed state in v1.",
+      "enum": [
+        "intake",
+        "running",
+        "ready",
+        "failed"
+      ],
+      "title": "ProjectStatus",
+      "type": "string"
+    },
+    "ProjectStatusChanged": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "project_status_changed",
+          "default": "project_status_changed",
+          "title": "Type",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ProjectStatus"
+        },
+        "reason": {
+          "default": "",
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "status"
+      ],
+      "title": "ProjectStatusChanged",
+      "type": "object"
+    },
+    "ProjectSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "goal": {
+          "title": "Goal",
+          "type": "string"
+        },
+        "workspace": {
+          "title": "Workspace",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ProjectStatus"
+        },
+        "needs_approval": {
+          "default": 0,
+          "title": "Needs Approval",
+          "type": "integer"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "last_event_seq": {
+          "default": 0,
+          "title": "Last Event Seq",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "goal",
+        "workspace",
+        "status",
+        "created_at"
+      ],
+      "title": "ProjectSummary",
+      "type": "object"
+    },
+    "ProposedChild": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "goal": {
+          "title": "Goal",
+          "type": "string"
+        },
+        "acceptance": {
+          "items": {
+            "$ref": "#/$defs/AcceptanceCriterion"
+          },
+          "title": "Acceptance",
+          "type": "array"
+        },
+        "budget": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "provides": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Provides",
+          "type": "array"
+        },
+        "consumes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Consumes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "goal",
+        "acceptance",
+        "budget"
+      ],
+      "title": "ProposedChild",
+      "type": "object"
+    },
+    "QuestionAnswered": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "question_answered",
+          "default": "question_answered",
+          "title": "Type",
+          "type": "string"
+        },
+        "follow_up_id": {
+          "title": "Follow Up Id",
+          "type": "string"
+        },
+        "answer": {
+          "title": "Answer",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "follow_up_id",
+        "answer"
+      ],
+      "title": "QuestionAnswered",
+      "type": "object"
+    },
+    "RateLimitPaused": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "rate_limit_paused",
+          "default": "rate_limit_paused",
+          "title": "Type",
+          "type": "string"
+        },
+        "resume_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Resume At"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "resume_at",
+        "detail"
+      ],
+      "title": "RateLimitPaused",
+      "type": "object"
+    },
+    "RateLimitResumed": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "rate_limit_resumed",
+          "default": "rate_limit_resumed",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id"
+      ],
+      "title": "RateLimitResumed",
+      "type": "object"
+    },
+    "ReclassifyRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/FollowUpKind"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "ReclassifyRequest",
+      "type": "object"
+    },
+    "ReserveDrawn": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "reserve_drawn",
+          "default": "reserve_drawn",
+          "title": "Type",
+          "type": "string"
+        },
+        "from_unit_id": {
+          "title": "From Unit Id",
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "from_unit_id",
+        "amount",
+        "reason"
+      ],
+      "title": "ReserveDrawn",
+      "type": "object"
+    },
+    "ReworkRouted": {
+      "additionalProperties": false,
+      "description": "A rejection travelling one level down (Q32).",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "rework_routed",
+          "default": "rework_routed",
+          "title": "Type",
+          "type": "string"
+        },
+        "from_unit_id": {
+          "title": "From Unit Id",
+          "type": "string"
+        },
+        "to_unit_id": {
+          "title": "To Unit Id",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "from_unit_id",
+        "to_unit_id",
+        "reason"
+      ],
+      "title": "ReworkRouted",
+      "type": "object"
+    },
+    "Role": {
+      "description": "The VSM roles that run as agent sessions. Each (unit, role) pair is one CLI session.",
+      "enum": [
+        "leaf",
+        "s2",
+        "s3",
+        "s3*",
+        "s4",
+        "s5"
+      ],
+      "title": "Role",
+      "type": "string"
+    },
+    "RubricFactor": {
+      "enum": [
+        "complexity",
+        "independence",
+        "environment_difference",
+        "decision_frequency",
+        "specialisation",
+        "parallelism",
+        "coordination_overhead",
+        "budget_fit"
+      ],
+      "title": "RubricFactor",
+      "type": "string"
+    },
+    "RubricVerdict": {
+      "additionalProperties": false,
+      "description": "S3's judgement of a split proposal (Q25). Logged in full for future learning.",
+      "properties": {
+        "scores": {
+          "items": {
+            "$ref": "#/$defs/FactorScore"
+          },
+          "title": "Scores",
+          "type": "array"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "counter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplitProposal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Required when verdict is counter"
+        }
+      },
+      "required": [
+        "scores",
+        "verdict",
+        "reason"
+      ],
+      "title": "RubricVerdict",
+      "type": "object"
+    },
+    "RunReportWritten": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "run_report_written",
+          "default": "run_report_written",
+          "title": "Type",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "path"
+      ],
+      "title": "RunReportWritten",
+      "type": "object"
+    },
+    "S2MessagePosted": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "s2_message_posted",
+          "default": "s2_message_posted",
+          "title": "Type",
+          "type": "string"
+        },
+        "topic": {
+          "title": "Topic",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "delivered_to": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Delivered To",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "topic",
+        "text"
+      ],
+      "title": "S2MessagePosted",
+      "type": "object"
+    },
+    "S4Analysis": {
+      "additionalProperties": false,
+      "description": "Activities and complexity drivers (VIPLAN step 2) or impact of a change request.",
+      "properties": {
+        "activities": {
+          "items": {
+            "$ref": "#/$defs/Activity"
+          },
+          "title": "Activities",
+          "type": "array"
+        },
+        "drivers": {
+          "items": {
+            "$ref": "#/$defs/ComplexityDriver"
+          },
+          "title": "Drivers",
+          "type": "array"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        },
+        "affected_unit_ids": {
+          "description": "For change requests: units whose work the change touches",
+          "items": {
+            "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Affected Unit Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "activities",
+        "drivers"
+      ],
+      "title": "S4Analysis",
+      "type": "object"
+    },
+    "Settings": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/Role"
+          },
+          "title": "Models",
+          "type": "object"
+        },
+        "max_depth": {
+          "default": 3,
+          "minimum": 0,
+          "title": "Max Depth",
+          "type": "integer"
+        },
+        "max_concurrent_calls": {
+          "default": 4,
+          "minimum": 1,
+          "title": "Max Concurrent Calls",
+          "type": "integer"
+        },
+        "reserve_fraction": {
+          "default": 0.15,
+          "exclusiveMaximum": 1,
+          "minimum": 0,
+          "title": "Reserve Fraction",
+          "type": "number"
+        },
+        "thresholds": {
+          "$ref": "#/$defs/AlgedonicThresholds"
+        },
+        "organisation_policy": {
+          "$ref": "#/$defs/Policy"
+        },
+        "question_budget": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "Small fixed allowance per follow-up question (Q59)"
+        },
+        "call_retries": {
+          "default": 2,
+          "description": "Retries per failed CLI call (Q54)",
+          "minimum": 0,
+          "title": "Call Retries",
+          "type": "integer"
+        }
+      },
+      "title": "Settings",
+      "type": "object"
+    },
+    "SplitDecided": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "split_decided",
+          "default": "split_decided",
+          "title": "Type",
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/RubricVerdict"
+        },
+        "decided_by": {
+          "description": "The parent unit whose S3 judged it",
+          "title": "Decided By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "verdict",
+        "decided_by"
+      ],
+      "title": "SplitDecided",
+      "type": "object"
+    },
+    "SplitProposal": {
+      "additionalProperties": false,
+      "description": "A unit's request to unfold into child units, judged by its parent's S3.\n\nThe root's first structure (Q26) is also expressed as a SplitProposal made by root S3.",
+      "properties": {
+        "unit_id": {
+          "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+          "minLength": 1,
+          "title": "Unit Id",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "driver": {
+          "$ref": "#/$defs/ComplexityDriver"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/ProposedChild"
+          },
+          "minItems": 2,
+          "title": "Children",
+          "type": "array"
+        },
+        "interfaces": {
+          "items": {
+            "$ref": "#/$defs/InterfaceSpec"
+          },
+          "title": "Interfaces",
+          "type": "array"
+        },
+        "keep_completed_work": {
+          "default": "",
+          "description": "For mid-work splits: what is already done",
+          "title": "Keep Completed Work",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit_id",
+        "reason",
+        "driver",
+        "children"
+      ],
+      "title": "SplitProposal",
+      "type": "object"
+    },
+    "SplitProposed": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "split_proposed",
+          "default": "split_proposed",
+          "title": "Type",
+          "type": "string"
+        },
+        "proposal": {
+          "$ref": "#/$defs/SplitProposal"
+        },
+        "mid_work": {
+          "default": false,
+          "title": "Mid Work",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "proposal"
+      ],
+      "title": "SplitProposed",
+      "type": "object"
+    },
+    "StreamMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "event",
+            "backlog_done",
+            "ping"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "event": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "agent_call_finished": "#/$defs/AgentCallFinished",
+                  "agent_call_started": "#/$defs/AgentCallStarted",
+                  "algedonic_signal_raised": "#/$defs/AlgedonicSignalRaised",
+                  "analysis_recorded": "#/$defs/AnalysisRecorded",
+                  "approval_requested": "#/$defs/ApprovalRequested",
+                  "approval_resolved": "#/$defs/ApprovalResolved",
+                  "audit_completed": "#/$defs/AuditCompleted",
+                  "board_decision_posted": "#/$defs/BoardDecisionPosted",
+                  "budget_allocated": "#/$defs/BudgetAllocated",
+                  "budget_consumed": "#/$defs/BudgetConsumed",
+                  "budget_returned": "#/$defs/BudgetReturned",
+                  "budget_topped_up": "#/$defs/BudgetToppedUp",
+                  "change_request_completed": "#/$defs/ChangeRequestCompleted",
+                  "change_request_queued": "#/$defs/ChangeRequestQueued",
+                  "change_request_started": "#/$defs/ChangeRequestStarted",
+                  "change_routed": "#/$defs/ChangeRouted",
+                  "check_recorded": "#/$defs/CheckRecorded",
+                  "conflict_raised": "#/$defs/ConflictRaised",
+                  "conflict_resolved": "#/$defs/ConflictResolved",
+                  "contract_signed": "#/$defs/ContractSigned",
+                  "deliverable_manifest_written": "#/$defs/DeliverableManifestWritten",
+                  "deliverable_submitted": "#/$defs/DeliverableSubmitted",
+                  "design_decided": "#/$defs/DesignDecided",
+                  "design_proposed": "#/$defs/DesignProposed",
+                  "failure_analysed": "#/$defs/FailureAnalysed",
+                  "follow_up_classified": "#/$defs/FollowUpClassified",
+                  "follow_up_received": "#/$defs/FollowUpReceived",
+                  "identity_proposed": "#/$defs/IdentityProposed",
+                  "intake_answered": "#/$defs/IntakeAnswered",
+                  "intake_questions_asked": "#/$defs/IntakeQuestionsAsked",
+                  "integration_completed": "#/$defs/IntegrationCompleted",
+                  "interface_published": "#/$defs/InterfacePublished",
+                  "interface_registered": "#/$defs/InterfaceRegistered",
+                  "policy_violation_blocked": "#/$defs/PolicyViolationBlocked",
+                  "progress_reported": "#/$defs/ProgressReported",
+                  "project_cancelled": "#/$defs/ProjectCancelled",
+                  "project_created": "#/$defs/ProjectCreated",
+                  "project_paused": "#/$defs/ProjectPaused",
+                  "project_resumed": "#/$defs/ProjectResumed",
+                  "project_status_changed": "#/$defs/ProjectStatusChanged",
+                  "question_answered": "#/$defs/QuestionAnswered",
+                  "rate_limit_paused": "#/$defs/RateLimitPaused",
+                  "rate_limit_resumed": "#/$defs/RateLimitResumed",
+                  "reserve_drawn": "#/$defs/ReserveDrawn",
+                  "rework_routed": "#/$defs/ReworkRouted",
+                  "run_report_written": "#/$defs/RunReportWritten",
+                  "s2_message_posted": "#/$defs/S2MessagePosted",
+                  "split_decided": "#/$defs/SplitDecided",
+                  "split_proposed": "#/$defs/SplitProposed",
+                  "unit_blocked": "#/$defs/UnitBlocked",
+                  "unit_created": "#/$defs/UnitCreated",
+                  "unit_kind_changed": "#/$defs/UnitKindChanged",
+                  "unit_state_changed": "#/$defs/UnitStateChanged",
+                  "unit_unblocked": "#/$defs/UnitUnblocked",
+                  "workspace_rolled_back": "#/$defs/WorkspaceRolledBack",
+                  "workspace_snapshotted": "#/$defs/WorkspaceSnapshotted"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ProjectCreated"
+                },
+                {
+                  "$ref": "#/$defs/ProjectStatusChanged"
+                },
+                {
+                  "$ref": "#/$defs/ProjectPaused"
+                },
+                {
+                  "$ref": "#/$defs/ProjectResumed"
+                },
+                {
+                  "$ref": "#/$defs/ProjectCancelled"
+                },
+                {
+                  "$ref": "#/$defs/IntakeQuestionsAsked"
+                },
+                {
+                  "$ref": "#/$defs/IntakeAnswered"
+                },
+                {
+                  "$ref": "#/$defs/IdentityProposed"
+                },
+                {
+                  "$ref": "#/$defs/DesignProposed"
+                },
+                {
+                  "$ref": "#/$defs/DesignDecided"
+                },
+                {
+                  "$ref": "#/$defs/UnitCreated"
+                },
+                {
+                  "$ref": "#/$defs/UnitKindChanged"
+                },
+                {
+                  "$ref": "#/$defs/ContractSigned"
+                },
+                {
+                  "$ref": "#/$defs/AnalysisRecorded"
+                },
+                {
+                  "$ref": "#/$defs/SplitProposed"
+                },
+                {
+                  "$ref": "#/$defs/SplitDecided"
+                },
+                {
+                  "$ref": "#/$defs/UnitStateChanged"
+                },
+                {
+                  "$ref": "#/$defs/CheckRecorded"
+                },
+                {
+                  "$ref": "#/$defs/InterfaceRegistered"
+                },
+                {
+                  "$ref": "#/$defs/InterfacePublished"
+                },
+                {
+                  "$ref": "#/$defs/UnitBlocked"
+                },
+                {
+                  "$ref": "#/$defs/UnitUnblocked"
+                },
+                {
+                  "$ref": "#/$defs/BoardDecisionPosted"
+                },
+                {
+                  "$ref": "#/$defs/S2MessagePosted"
+                },
+                {
+                  "$ref": "#/$defs/ConflictRaised"
+                },
+                {
+                  "$ref": "#/$defs/ConflictResolved"
+                },
+                {
+                  "$ref": "#/$defs/ProgressReported"
+                },
+                {
+                  "$ref": "#/$defs/DeliverableSubmitted"
+                },
+                {
+                  "$ref": "#/$defs/AuditCompleted"
+                },
+                {
+                  "$ref": "#/$defs/ReworkRouted"
+                },
+                {
+                  "$ref": "#/$defs/IntegrationCompleted"
+                },
+                {
+                  "$ref": "#/$defs/BudgetAllocated"
+                },
+                {
+                  "$ref": "#/$defs/BudgetConsumed"
+                },
+                {
+                  "$ref": "#/$defs/BudgetReturned"
+                },
+                {
+                  "$ref": "#/$defs/ReserveDrawn"
+                },
+                {
+                  "$ref": "#/$defs/BudgetToppedUp"
+                },
+                {
+                  "$ref": "#/$defs/AlgedonicSignalRaised"
+                },
+                {
+                  "$ref": "#/$defs/ApprovalRequested"
+                },
+                {
+                  "$ref": "#/$defs/ApprovalResolved"
+                },
+                {
+                  "$ref": "#/$defs/PolicyViolationBlocked"
+                },
+                {
+                  "$ref": "#/$defs/AgentCallStarted"
+                },
+                {
+                  "$ref": "#/$defs/AgentCallFinished"
+                },
+                {
+                  "$ref": "#/$defs/RateLimitPaused"
+                },
+                {
+                  "$ref": "#/$defs/RateLimitResumed"
+                },
+                {
+                  "$ref": "#/$defs/FollowUpReceived"
+                },
+                {
+                  "$ref": "#/$defs/FollowUpClassified"
+                },
+                {
+                  "$ref": "#/$defs/QuestionAnswered"
+                },
+                {
+                  "$ref": "#/$defs/ChangeRequestQueued"
+                },
+                {
+                  "$ref": "#/$defs/ChangeRequestStarted"
+                },
+                {
+                  "$ref": "#/$defs/ChangeRouted"
+                },
+                {
+                  "$ref": "#/$defs/ChangeRequestCompleted"
+                },
+                {
+                  "$ref": "#/$defs/WorkspaceSnapshotted"
+                },
+                {
+                  "$ref": "#/$defs/WorkspaceRolledBack"
+                },
+                {
+                  "$ref": "#/$defs/DeliverableManifestWritten"
+                },
+                {
+                  "$ref": "#/$defs/FailureAnalysed"
+                },
+                {
+                  "$ref": "#/$defs/RunReportWritten"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Event"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "StreamMessage",
+      "type": "object"
+    },
+    "SuggestedFix": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "change_request": {
+          "description": "The change request text the user can send as-is",
+          "title": "Change Request",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "change_request"
+      ],
+      "title": "SuggestedFix",
+      "type": "object"
+    },
+    "Tascoi": {
+      "additionalProperties": false,
+      "properties": {
+        "transformation": {
+          "description": "What is transformed into what",
+          "title": "Transformation",
+          "type": "string"
+        },
+        "actors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Actors",
+          "type": "array"
+        },
+        "suppliers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Suppliers",
+          "type": "array"
+        },
+        "customers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Customers",
+          "type": "array"
+        },
+        "owners": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Owners",
+          "type": "array"
+        },
+        "interveners": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Interveners",
+          "type": "array"
+        }
+      },
+      "required": [
+        "transformation",
+        "actors",
+        "suppliers",
+        "customers",
+        "owners",
+        "interveners"
+      ],
+      "title": "Tascoi",
+      "type": "object"
+    },
+    "UnitBlocked": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "unit_blocked",
+          "default": "unit_blocked",
+          "title": "Type",
+          "type": "string"
+        },
+        "waiting_for": {
+          "description": "Interface ids not yet published",
+          "items": {
+            "type": "string"
+          },
+          "title": "Waiting For",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "waiting_for"
+      ],
+      "title": "UnitBlocked",
+      "type": "object"
+    },
+    "UnitCreated": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "unit_created",
+          "default": "unit_created",
+          "title": "Type",
+          "type": "string"
+        },
+        "parent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Parent Id"
+        },
+        "depth": {
+          "title": "Depth",
+          "type": "integer"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "policy": {
+          "$ref": "#/$defs/Policy"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "parent_id",
+        "depth",
+        "title",
+        "path",
+        "policy"
+      ],
+      "title": "UnitCreated",
+      "type": "object"
+    },
+    "UnitKind": {
+      "enum": [
+        "leaf",
+        "viable"
+      ],
+      "title": "UnitKind",
+      "type": "string"
+    },
+    "UnitKindChanged": {
+      "additionalProperties": false,
+      "description": "A leaf became a viable system after an approved split (Q10).",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "unit_kind_changed",
+          "default": "unit_kind_changed",
+          "title": "Type",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/UnitKind"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "kind"
+      ],
+      "title": "UnitKindChanged",
+      "type": "object"
+    },
+    "UnitState": {
+      "description": "A unit's work state (Q30). Done means FINAL.",
+      "enum": [
+        "working",
+        "delivered",
+        "accepted",
+        "final"
+      ],
+      "title": "UnitState",
+      "type": "string"
+    },
+    "UnitStateChanged": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "unit_state_changed",
+          "default": "unit_state_changed",
+          "title": "Type",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/UnitState"
+        },
+        "reason": {
+          "default": "",
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "state"
+      ],
+      "title": "UnitStateChanged",
+      "type": "object"
+    },
+    "UnitUnblocked": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "unit_unblocked",
+          "default": "unit_unblocked",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id"
+      ],
+      "title": "UnitUnblocked",
+      "type": "object"
+    },
+    "Verdict": {
+      "enum": [
+        "approve",
+        "reject",
+        "counter"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    },
+    "WorkspaceRolledBack": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "workspace_rolled_back",
+          "default": "workspace_rolled_back",
+          "title": "Type",
+          "type": "string"
+        },
+        "to_commit": {
+          "title": "To Commit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "to_commit"
+      ],
+      "title": "WorkspaceRolledBack",
+      "type": "object"
+    },
+    "WorkspaceSnapshotted": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "workspace_snapshotted",
+          "default": "workspace_snapshotted",
+          "title": "Type",
+          "type": "string"
+        },
+        "commit": {
+          "title": "Commit",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "commit",
+        "label"
+      ],
+      "title": "WorkspaceSnapshotted",
+      "type": "object"
+    }
+  },
+  "description": "Root type that pulls every UI-facing contract into one schema.",
+  "properties": {
+    "event": {
+      "discriminator": {
+        "mapping": {
+          "agent_call_finished": "#/$defs/AgentCallFinished",
+          "agent_call_started": "#/$defs/AgentCallStarted",
+          "algedonic_signal_raised": "#/$defs/AlgedonicSignalRaised",
+          "analysis_recorded": "#/$defs/AnalysisRecorded",
+          "approval_requested": "#/$defs/ApprovalRequested",
+          "approval_resolved": "#/$defs/ApprovalResolved",
+          "audit_completed": "#/$defs/AuditCompleted",
+          "board_decision_posted": "#/$defs/BoardDecisionPosted",
+          "budget_allocated": "#/$defs/BudgetAllocated",
+          "budget_consumed": "#/$defs/BudgetConsumed",
+          "budget_returned": "#/$defs/BudgetReturned",
+          "budget_topped_up": "#/$defs/BudgetToppedUp",
+          "change_request_completed": "#/$defs/ChangeRequestCompleted",
+          "change_request_queued": "#/$defs/ChangeRequestQueued",
+          "change_request_started": "#/$defs/ChangeRequestStarted",
+          "change_routed": "#/$defs/ChangeRouted",
+          "check_recorded": "#/$defs/CheckRecorded",
+          "conflict_raised": "#/$defs/ConflictRaised",
+          "conflict_resolved": "#/$defs/ConflictResolved",
+          "contract_signed": "#/$defs/ContractSigned",
+          "deliverable_manifest_written": "#/$defs/DeliverableManifestWritten",
+          "deliverable_submitted": "#/$defs/DeliverableSubmitted",
+          "design_decided": "#/$defs/DesignDecided",
+          "design_proposed": "#/$defs/DesignProposed",
+          "failure_analysed": "#/$defs/FailureAnalysed",
+          "follow_up_classified": "#/$defs/FollowUpClassified",
+          "follow_up_received": "#/$defs/FollowUpReceived",
+          "identity_proposed": "#/$defs/IdentityProposed",
+          "intake_answered": "#/$defs/IntakeAnswered",
+          "intake_questions_asked": "#/$defs/IntakeQuestionsAsked",
+          "integration_completed": "#/$defs/IntegrationCompleted",
+          "interface_published": "#/$defs/InterfacePublished",
+          "interface_registered": "#/$defs/InterfaceRegistered",
+          "policy_violation_blocked": "#/$defs/PolicyViolationBlocked",
+          "progress_reported": "#/$defs/ProgressReported",
+          "project_cancelled": "#/$defs/ProjectCancelled",
+          "project_created": "#/$defs/ProjectCreated",
+          "project_paused": "#/$defs/ProjectPaused",
+          "project_resumed": "#/$defs/ProjectResumed",
+          "project_status_changed": "#/$defs/ProjectStatusChanged",
+          "question_answered": "#/$defs/QuestionAnswered",
+          "rate_limit_paused": "#/$defs/RateLimitPaused",
+          "rate_limit_resumed": "#/$defs/RateLimitResumed",
+          "reserve_drawn": "#/$defs/ReserveDrawn",
+          "rework_routed": "#/$defs/ReworkRouted",
+          "run_report_written": "#/$defs/RunReportWritten",
+          "s2_message_posted": "#/$defs/S2MessagePosted",
+          "split_decided": "#/$defs/SplitDecided",
+          "split_proposed": "#/$defs/SplitProposed",
+          "unit_blocked": "#/$defs/UnitBlocked",
+          "unit_created": "#/$defs/UnitCreated",
+          "unit_kind_changed": "#/$defs/UnitKindChanged",
+          "unit_state_changed": "#/$defs/UnitStateChanged",
+          "unit_unblocked": "#/$defs/UnitUnblocked",
+          "workspace_rolled_back": "#/$defs/WorkspaceRolledBack",
+          "workspace_snapshotted": "#/$defs/WorkspaceSnapshotted"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ProjectCreated"
+        },
+        {
+          "$ref": "#/$defs/ProjectStatusChanged"
+        },
+        {
+          "$ref": "#/$defs/ProjectPaused"
+        },
+        {
+          "$ref": "#/$defs/ProjectResumed"
+        },
+        {
+          "$ref": "#/$defs/ProjectCancelled"
+        },
+        {
+          "$ref": "#/$defs/IntakeQuestionsAsked"
+        },
+        {
+          "$ref": "#/$defs/IntakeAnswered"
+        },
+        {
+          "$ref": "#/$defs/IdentityProposed"
+        },
+        {
+          "$ref": "#/$defs/DesignProposed"
+        },
+        {
+          "$ref": "#/$defs/DesignDecided"
+        },
+        {
+          "$ref": "#/$defs/UnitCreated"
+        },
+        {
+          "$ref": "#/$defs/UnitKindChanged"
+        },
+        {
+          "$ref": "#/$defs/ContractSigned"
+        },
+        {
+          "$ref": "#/$defs/AnalysisRecorded"
+        },
+        {
+          "$ref": "#/$defs/SplitProposed"
+        },
+        {
+          "$ref": "#/$defs/SplitDecided"
+        },
+        {
+          "$ref": "#/$defs/UnitStateChanged"
+        },
+        {
+          "$ref": "#/$defs/CheckRecorded"
+        },
+        {
+          "$ref": "#/$defs/InterfaceRegistered"
+        },
+        {
+          "$ref": "#/$defs/InterfacePublished"
+        },
+        {
+          "$ref": "#/$defs/UnitBlocked"
+        },
+        {
+          "$ref": "#/$defs/UnitUnblocked"
+        },
+        {
+          "$ref": "#/$defs/BoardDecisionPosted"
+        },
+        {
+          "$ref": "#/$defs/S2MessagePosted"
+        },
+        {
+          "$ref": "#/$defs/ConflictRaised"
+        },
+        {
+          "$ref": "#/$defs/ConflictResolved"
+        },
+        {
+          "$ref": "#/$defs/ProgressReported"
+        },
+        {
+          "$ref": "#/$defs/DeliverableSubmitted"
+        },
+        {
+          "$ref": "#/$defs/AuditCompleted"
+        },
+        {
+          "$ref": "#/$defs/ReworkRouted"
+        },
+        {
+          "$ref": "#/$defs/IntegrationCompleted"
+        },
+        {
+          "$ref": "#/$defs/BudgetAllocated"
+        },
+        {
+          "$ref": "#/$defs/BudgetConsumed"
+        },
+        {
+          "$ref": "#/$defs/BudgetReturned"
+        },
+        {
+          "$ref": "#/$defs/ReserveDrawn"
+        },
+        {
+          "$ref": "#/$defs/BudgetToppedUp"
+        },
+        {
+          "$ref": "#/$defs/AlgedonicSignalRaised"
+        },
+        {
+          "$ref": "#/$defs/ApprovalRequested"
+        },
+        {
+          "$ref": "#/$defs/ApprovalResolved"
+        },
+        {
+          "$ref": "#/$defs/PolicyViolationBlocked"
+        },
+        {
+          "$ref": "#/$defs/AgentCallStarted"
+        },
+        {
+          "$ref": "#/$defs/AgentCallFinished"
+        },
+        {
+          "$ref": "#/$defs/RateLimitPaused"
+        },
+        {
+          "$ref": "#/$defs/RateLimitResumed"
+        },
+        {
+          "$ref": "#/$defs/FollowUpReceived"
+        },
+        {
+          "$ref": "#/$defs/FollowUpClassified"
+        },
+        {
+          "$ref": "#/$defs/QuestionAnswered"
+        },
+        {
+          "$ref": "#/$defs/ChangeRequestQueued"
+        },
+        {
+          "$ref": "#/$defs/ChangeRequestStarted"
+        },
+        {
+          "$ref": "#/$defs/ChangeRouted"
+        },
+        {
+          "$ref": "#/$defs/ChangeRequestCompleted"
+        },
+        {
+          "$ref": "#/$defs/WorkspaceSnapshotted"
+        },
+        {
+          "$ref": "#/$defs/WorkspaceRolledBack"
+        },
+        {
+          "$ref": "#/$defs/DeliverableManifestWritten"
+        },
+        {
+          "$ref": "#/$defs/FailureAnalysed"
+        },
+        {
+          "$ref": "#/$defs/RunReportWritten"
+        }
+      ],
+      "title": "Event"
+    },
+    "stream_message": {
+      "$ref": "#/$defs/StreamMessage"
+    },
+    "project_summary": {
+      "$ref": "#/$defs/ProjectSummary"
+    },
+    "new_project_request": {
+      "$ref": "#/$defs/NewProjectRequest"
+    },
+    "intake_answers_request": {
+      "$ref": "#/$defs/IntakeAnswersRequest"
+    },
+    "design_decision_request": {
+      "$ref": "#/$defs/DesignDecisionRequest"
+    },
+    "follow_up_request": {
+      "$ref": "#/$defs/FollowUpRequest"
+    },
+    "reclassify_request": {
+      "$ref": "#/$defs/ReclassifyRequest"
+    },
+    "edit_change_request": {
+      "$ref": "#/$defs/EditChangeRequest"
+    },
+    "control_request": {
+      "$ref": "#/$defs/ControlRequest"
+    },
+    "approval_decision_request": {
+      "$ref": "#/$defs/ApprovalDecisionRequest"
+    },
+    "health_status": {
+      "$ref": "#/$defs/HealthStatus"
+    },
+    "settings": {
+      "$ref": "#/$defs/Settings"
+    },
+    "deliverable_manifest": {
+      "$ref": "#/$defs/DeliverableManifest"
+    }
+  },
+  "required": [
+    "event",
+    "stream_message",
+    "project_summary",
+    "new_project_request",
+    "intake_answers_request",
+    "design_decision_request",
+    "follow_up_request",
+    "reclassify_request",
+    "edit_change_request",
+    "control_request",
+    "approval_decision_request",
+    "health_status",
+    "settings",
+    "deliverable_manifest"
+  ],
+  "title": "SutraContracts",
+  "type": "object"
+}
