@@ -257,3 +257,32 @@ async def test_no_builtin_tools_replaces_the_default_system_prompt(runner, tmp_p
         await runner.aclose()
     assert "--system-prompt-file" in a2 and "--append-system-prompt-file" not in a2
     assert "--append-system-prompt-file" in al
+
+
+async def test_hook_write_roots_are_the_unit_folder_and_its_provided_interfaces(tmp_path):
+    """docs/sandbox.md: the hook config carries where the session may write."""
+    from datetime import datetime, timezone
+
+    from sutra.core import events as ev
+    from sutra.core.documents import InterfaceSpec
+
+    store = InMemoryEventStore()
+    t = datetime(2026, 12, 16, tzinfo=timezone.utc)
+    for iid, provider in (("api-contract", "u-backend"), ("ui-spec", "u-frontend")):
+        await store.append(ev.InterfaceRegistered(ts=t, project_id="p-small", unit_id="u-root", interface=InterfaceSpec(
+            id=iid, name=iid, description="d", path=f"units/root/_interfaces/{iid}/{iid}.json",
+            provider=provider, consumers=[])))
+    ws = tmp_path / "ws"
+    unit = ws / "units" / "root" / "u-backend"
+    unit.mkdir(parents=True)
+    r = ClaudeCodeRunner(store, claude_command=["x"], state_dir=tmp_path / "state")
+    spec = make_spec(Role.LEAF, unit_id="u-backend", cwd=str(unit), sandbox_root=str(ws))
+    await r.relay.start()
+    try:
+        roots = await r._write_roots(spec)
+        files = r._write_session_files(spec, write_roots=roots)
+    finally:
+        await r.aclose()
+    cfg = json.loads((files.dir / "hook.json").read_text(encoding="utf-8"))
+    assert cfg["root"] == str(ws)
+    assert [Path(p) for p in cfg["write_roots"]] == [unit, ws / "units/root/_interfaces/api-contract"]

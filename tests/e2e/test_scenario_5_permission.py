@@ -72,7 +72,9 @@ def fake_script() -> list[dict]:
         step("s3*", ROOT, "audit", structured=audit(False)),
         step("leaf", ROOT, "rework", tools=(
             permission(post, "toolu_second"),  # the same outbound action in a later call: not asked again
-            ("submit_deliverable", {"summary": "Sources added and reposted", "paths": ["output/report.md"]}),
+            # a real rework changes what it submits (VSM reuses a failed audit for byte-identical files)
+            ("submit_deliverable", {"summary": "Sources added and reposted",
+                                    "paths": ["output/report.md", "output/sources.md"]}),
         )),
         step("s3*", ROOT, "audit", structured=audit(True)),
     ]
@@ -107,6 +109,7 @@ def test_scenario_5_permission_allow_for_run(live):
         ws = live.workspace()
         if not live.real:  # what the scripted leaf "wrote", in its folder (the root's working directory)
             write_files(ws, {"units/root/output/report.md": "# Report\n\nTests catch regressions.\n\nSources: a, b, c\n",
+                             "units/root/output/sources.md": "- a\n- b\n- c\n",
                              "units/root/output/deliverable.json": manifest("output/report.md")})
         srv.start()
         approver = Approver(permission_scope="run")

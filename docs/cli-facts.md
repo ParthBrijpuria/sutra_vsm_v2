@@ -95,7 +95,7 @@ Fields Sutra uses:
 - The hook receives on stdin: `session_id, transcript_path, cwd, permission_mode, model, hook_event_name, tool_name, tool_input, tool_use_id` and more.
 - **Exit code 2 blocks the call**, and stderr is shown to the model ("Blocked by Sutra: … outside the workspace"). Verified on a Write outside the workspace.
 - Hooks run **before** the permission prompt tool, so a blocked path never reaches the user as a permission prompt.
-- Bash and PowerShell commands need a command-string heuristic (absolute paths, `cd ..`) in the hook. This is best effort, as accepted in Q22.
+- Bash and PowerShell commands need a command-string parser in the hook. This is best effort, as accepted in Q22. **The policy (read anywhere, write only in the unit's folder and the interface folders it provides) is in `docs/sandbox.md`.** The first real s2-webapp run showed the old path heuristic blocking legitimate reads: paths with spaces, interpreters, home, regexes and `_interfaces/`.
 
 ## Errors and rate limits
 

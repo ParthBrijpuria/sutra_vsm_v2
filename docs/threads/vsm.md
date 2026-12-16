@@ -122,6 +122,8 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   - Failure reports already show `failed (<reason>)`, because FailureDriver runs after the Failed status (now asserted).
   - Tests: unit tests for all three cases, and every e2e scenario check asserts "**Status:** ready".
 
+- **From Runtime (sandbox, 2026-12-16):** the hook now allows reads anywhere except `.sutra/` and credential stores. Writes are allowed only in the unit's folder plus the `_interfaces/<id>/` folders it provides (`docs/sandbox.md`). Please add one line to the leaf and S3* prompts (and S3 integrate): "Write only inside your folder; put temporary files in scratch/ inside it. You may read anything else in the workspace, including interface files, and run any installed tool." The CLI's own scratchpad (`...\Temp\claude\...\scratchpad`) is blocked for writes, and models used it in the real run.
+
 ## In progress
 - Waiting for real transcripts from the orchestrator to tune the prompts.
 

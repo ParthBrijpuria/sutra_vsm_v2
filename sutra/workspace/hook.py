@@ -15,7 +15,7 @@ import json
 import sys
 from pathlib import Path
 
-from sutra.workspace.sandbox import check_tool_call
+from sutra.workspace.sandbox import SCRATCH_DIR, Sandbox
 
 BLOCK_EXIT = 2
 
@@ -26,10 +26,13 @@ def run(payload: dict, cfg: dict, log_path: Path | None = None) -> tuple[int, st
     tool_input = payload.get("tool_input") or {}
     root = cfg["root"]
     cwd = payload.get("cwd") or root
-    reason = check_tool_call(tool, tool_input, root, cwd=cwd)
+    sandbox = Sandbox(root, tuple(cfg.get("write_roots") or ()))
+    reason = sandbox.check_tool_call(tool, tool_input, cwd)
     if reason is None:
         return 0, ""
-    message = f"Blocked by Sutra: {reason}. Work only inside your workspace folder."
+    message = (f"Blocked by Sutra: {reason}. You may read and run files anywhere except .sutra/ and credential "
+               f"folders, but write only inside your own folder (and the interface folders you provide). Put "
+               f"temporary files in {SCRATCH_DIR}/ inside your folder.")
     detail = f"{tool}: {reason}"
     reported = False
     relay = cfg.get("relay")

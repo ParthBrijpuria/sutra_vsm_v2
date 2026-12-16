@@ -183,7 +183,7 @@ class ClaudeCodeRunner:
 
     async def _run_once(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool) -> tuple[AgentResult, str]:
         """One CLI process. Returns the parsed result and the raw output (for recovery checks)."""
-        files = self._write_session_files(spec)
+        files = self._write_session_files(spec, write_roots=await self._write_roots(spec))
         argv = self.command() + self.build_args(spec, turn, resume=resume, files=files)
         started = time.monotonic()
         try:
@@ -355,7 +355,24 @@ class ClaudeCodeRunner:
         safe = re.sub(r"[^A-Za-z0-9_.-]", "_", spec.session_id)
         return base / safe
 
-    def _write_session_files(self, spec: AgentSessionSpec) -> SessionFiles:
+    async def _write_roots(self, spec: AgentSessionSpec) -> list[str]:
+        """Where this session may write (docs/sandbox.md): the unit's folder, plus the folder of every
+        interface the unit provides (`<parent folder>/_interfaces/<id>/`, from `interface_registered`)."""
+        if not spec.sandbox_root:
+            return []
+        roots = [spec.cwd or spec.sandbox_root]
+        try:
+            events = await self.store.read(spec.project_id)
+        except Exception:  # noqa: BLE001 - a store hiccup must not stop the turn; the unit folder still applies
+            return roots
+        for e in events:
+            if getattr(e, "type", None) == "interface_registered" and e.interface.provider == spec.unit_id:
+                folder = os.path.dirname(e.interface.path.replace("\\", "/"))
+                if folder:
+                    roots.append(os.path.join(spec.sandbox_root, folder))
+        return roots
+
+    def _write_session_files(self, spec: AgentSessionSpec, write_roots: list[str] | None = None) -> SessionFiles:
         d = self.session_dir(spec)
         d.mkdir(parents=True, exist_ok=True)
         ctx = ToolContext(project_id=spec.project_id, unit_id=spec.unit_id, role=spec.role)
@@ -382,7 +399,8 @@ class ClaudeCodeRunner:
             hook_token = self.relay.register(ctx)
             tokens.append(hook_token)
             hook_cfg = d / "hook.json"
-            _write_json(hook_cfg, {"root": spec.sandbox_root, "relay": {**relay, "token": hook_token}})
+            _write_json(hook_cfg, {"root": spec.sandbox_root, "write_roots": list(write_roots or [spec.cwd or spec.sandbox_root]),
+                                   "relay": {**relay, "token": hook_token}})
             command = f'"{_fwd(self.python)}" -m sutra.workspace.hook --config "{_fwd(hook_cfg)}"'
             settings = d / "settings.json"
             _write_json(settings, {"hooks": {"PreToolUse": [

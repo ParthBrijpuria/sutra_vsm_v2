@@ -118,6 +118,13 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
   - `request_approval` → `approval_requested` (kind escalation), **non-blocking** (see question 2)
 - `fixtures/fake_cli/scripts/small.json`: replays the 6 agent calls of `fixtures/events/small.jsonl`. A test checks that the costs and turns match its `agent_call_finished` events, that the structured outputs validate against the documents, and that the tool-made events (`progress_reported`, `deliverable_submitted`) are the same.
 
+- **Sandbox false positives from the real s2-webapp run (orchestrator request 2026-12-16):** the policy is now in `docs/sandbox.md`.
+  - **Read or run anywhere**, except `.sutra/` and credential stores (`~/.ssh`, `~/.claude`, `~/.aws`, gh, ...).
+  - **Write only** in the unit's folder and the `_interfaces/<id>/` folders it provides. The runner computes these from `interface_registered` each turn and puts them in `hook.json` as `write_roots`.
+  - Shell commands are parsed with quotes respected. Assignments and `cd`/`pushd` are followed, subshells restore the cwd, and heredocs and here-strings are skipped. Only write positions (redirects, `rm`/`mkdir`/`cp` destination/`sed -i`/`Out-File`/`-Destination`/...) must be inside the write roots.
+  - Fixed: `C:\Program Files` split on a space; interpreters and home reads; `/server[.]py/` taken for a path; `../_interfaces/...` reads. Writes to the CLI scratchpad stay blocked, and the block message points to `scratch/` inside the unit's folder.
+  - Tests: `tests/workspace/test_sandbox.py`, a table with allowed or blocked and read or write, including every real case from the run's transcripts. `tests/runner/test_claude.py` checks the write roots in `hook.json`.
+
 ## In progress
 - **`check_manifest` (VSM Q16, orchestrator request 2026-12-16):**
   - A new MCP tool for the `leaf` and `s3` roles. Input `{}`, read-only (no event, no permission prompt).
