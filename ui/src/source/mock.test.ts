@@ -13,12 +13,13 @@ describe('MockSource', () => {
     const output: string[] = []
     src.subscribe('p-split', 0, { onEvents: (e) => events.push(...e), onRunOutput: (o) => output.push(o.text) })
     src.skipToEnd('p-split')
-    const runId = await src.runDeliverable('p-split', 1) // the Settlement CLI script
+    const { runId, kind } = await src.runDeliverable('p-split', 1) // the Settlement CLI script
     vi.advanceTimersByTime(4000)
     const s = foldEvents(events)
     expect(s.deliverableRuns[runId].command).toBeTruthy()
     expect(s.deliverableRuns[runId].finished?.exitCode).toBe(0)
     expect(output.length).toBeGreaterThan(3)
+    expect(kind).toBe('run')
   })
 
   it('stops a running web app with a null exit code', async () => {
@@ -27,7 +28,8 @@ describe('MockSource', () => {
     const events: SutraEvent[] = []
     src.subscribe('p-split', 0, { onEvents: (e) => events.push(...e) })
     src.skipToEnd('p-split')
-    const runId = await src.runDeliverable('p-split', 0)
+    const { runId, kind, url } = await src.runDeliverable('p-split', 0)
+    expect([kind, url]).toEqual(['run', null]) // npm run dev is a run command, not a serve one
     vi.advanceTimersByTime(4000)
     expect(foldEvents(events).deliverableRuns[runId].finished).toBeNull()
     await src.stopDeliverableRun('p-split', runId)

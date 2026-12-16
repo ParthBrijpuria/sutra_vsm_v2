@@ -102,6 +102,10 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - Checked against the real API routes and `DeliverableRunner`, wired as in `cli.py`, using a scratch server whose s1 deliverable has a run command. The DemoRunner's deliverable is a document with no run command, so Run never appears for it.
   - New live e2e test: run with live output, Stop, run to Exit 0, reload, saved log. It doesn't depend on the command, only on output lines and the exit. With a runnable deliverable: 5/5 in each of 5 runs. On `npm run e2e:live` it skips as pending until the demo deliverable can run.
   - Test fix: Playwright's `isVisible({ timeout })` checks once and ignores the timeout. The pending checks now use `waitFor`.
+- **Live deliverable e2e un-pended** (Engine 9314162):
+  - `sutra --fake`'s demo now has a runnable "Ticker", and the live test runs it: refused start, run with live output, Stop, run to Exit 0, reload, saved log. The suite has no skips left. `npm run e2e:live`: 5/5 in each of 5 runs in a row.
+  - `runDeliverable` returns `{runId, kind, url}`. While a serve item runs, its URL shows as an "Open localhost:PORT" link. The UI keeps the URL per run, because the server doesn't log it, so after a reload the card falls back to the normal Open. Checked with a scratch serve-only item; the test asserts the link's href whenever the route reports a serve URL.
+  - A refused start (409 for a multi-line command, or any other error) shows on the card with Dismiss instead of as a toast, because it stays true until the manifest changes. The test fakes the route's exact 409. The VSM manifest check already rejects multi-line commands before Ready, so in practice this 409 is a backstop.
 
 ## In progress
 
@@ -109,9 +113,7 @@ Nothing.
 
 ## Waiting on others (not blocking)
 
-- The DemoRunner's deliverable has no `run_command`, so the live Run test is pending on `sutra --fake`. It needs a command that prints for a few seconds and exits 0.
-- The run route calls `DeliverableRunner.start` without `kind`, so an item that only has a `serve_command` (a web app) gets 409 "has no run command". The UI offers Run for serve-only items.
-- On Windows, manifest commands run through `cmd.exe`, which cuts a command at its first newline.
+Nothing.
 
 ## Questions for the orchestrator
 

@@ -1,7 +1,7 @@
 import type { ProjectSummary, Settings, StreamMessage } from '@/contracts/types'
 import { API_BASE } from '@/config'
 import { parseEvent, type SutraEvent } from '@/model/events'
-import type { StreamHandlers, SutraSource, TranscriptLine } from './types'
+import type { StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
 import { ApiError } from '@/lib/toast'
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -137,8 +137,10 @@ export class LiveSource implements SutraSource {
   openDeliverable = async (p: string, i: number) =>
     (await call<{ url: string | null }>('POST', `/projects/${p}/deliverables/${i}/open`)).url
   revealDeliverable: SutraSource['revealDeliverable'] = (p, i) => call('POST', `/projects/${p}/deliverables/${i}/reveal`)
-  runDeliverable = async (p: string, i: number) =>
-    (await call<{ run_id: string }>('POST', `/projects/${p}/deliverables/${i}/run`)).run_id
+  runDeliverable = async (p: string, i: number): Promise<RunStart> => {
+    const r = await call<{ run_id: string; kind?: 'run' | 'serve'; url?: string | null }>('POST', `/projects/${p}/deliverables/${i}/run`)
+    return { runId: r.run_id, kind: r.kind ?? 'run', url: r.url ?? null }
+  }
   stopDeliverableRun: SutraSource['stopDeliverableRun'] = (p, r) => call('POST', `/projects/${p}/deliverables/runs/${r}/stop`)
   deliverableRunLog = async (p: string, r: string) =>
     (await call<{ text: string }>('GET', `/projects/${p}/deliverables/runs/${r}/log`)).text

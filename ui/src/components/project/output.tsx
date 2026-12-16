@@ -17,6 +17,8 @@ import {
 } from 'lucide-react'
 import type { DeliverableItem } from '@/contracts/types'
 import type { SutraState } from '@/model/state'
+import type { RunStart } from '@/source/types'
+import { errorText } from '@/lib/toast'
 import { getStore, useProjectEntry, useStore } from '@/store/store'
 import { navigate } from '@/hooks/use-route'
 import { BUDGET_PRESETS } from '@/lib/presets'
@@ -138,6 +140,9 @@ function Deliverables({ state, projectId }: { state: SutraState; projectId: stri
   )
 }
 
+/** What each Run click started (kind and served URL), kept across tab switches. The server doesn't log the URL. */
+const runStarts = new Map<string, RunStart>()
+
 function DeliverableCard({ item, index, state, projectId }: { item: DeliverableItem; index: number; state: SutraState; projectId: string }) {
   const Icon = TYPE_ICON[item.type]
   const web = item.type === 'web_app' || item.type === 'static_site'
@@ -150,18 +155,26 @@ function DeliverableCard({ item, index, state, projectId }: { item: DeliverableI
   const [opening, setOpening] = useState(false)
   // Between clicking Run and the server's deliverable_run_started: never leave the click unanswered.
   const [pending, setPending] = useState<{ before: number; runId: string | null; at: number } | null>(null)
+  const [runError, setRunError] = useState<string | null>(null)
   const src = getStore().source
   const waiting = pending !== null && runs.length <= pending.before
   const now = useTicker(waiting)
   const run = async () => {
     setPending({ before: runs.length, runId: null, at: Date.now() })
+    setRunError(null)
     try {
-      const runId = await src.runDeliverable(projectId, index)
-      setPending((p) => (p ? { ...p, runId } : p))
-    } catch {
-      setPending(null) // the toast says why
+      const start = await src.runDeliverable(projectId, index)
+      runStarts.set(`${projectId}/${start.runId}`, start)
+      setPending((p) => (p ? { ...p, runId: start.runId } : p))
+    } catch (err) {
+      // Shown on the card, not as a toast: it's about this deliverable (a refused command stays refused).
+      setPending(null)
+      setRunError(errorText(err))
     }
   }
+
+  const served = running ? runStarts.get(`${projectId}/${latest.runId}`) : undefined
+  const servedUrl = served?.kind === 'serve' ? served.url : null
 
   const open = async () => {
     setOpening(true)
@@ -189,7 +202,13 @@ function DeliverableCard({ item, index, state, projectId }: { item: DeliverableI
         </div>
       </div>
       <div className="flex flex-wrap gap-1.5 px-3.5 pb-3">
-        {(web || item.type === 'document') && (
+        {servedUrl ? (
+          <Button size="sm" asChild>
+            <a href={servedUrl} target="_blank" rel="noopener noreferrer" data-testid="run-open">
+              <ExternalLink /> Open <span className="font-mono text-[11.5px] opacity-80">{servedUrl.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span>
+            </a>
+          </Button>
+        ) : (web || item.type === 'document') && (
           <Button size="sm" onClick={() => void open()} disabled={opening}>
             <ExternalLink /> {web ? 'Open' : 'Open'}
           </Button>
@@ -224,6 +243,16 @@ function DeliverableCard({ item, index, state, projectId }: { item: DeliverableI
             )}
           </ol>
           <p className="text-[11px] text-faint">From {item.entry_point.split('/').slice(0, -1).join('/') || 'the workspace'} in {state.project.workspace}</p>
+        </div>
+      )}
+      {runError && (
+        <div className="flex items-start gap-2 border-t bg-failed/5 px-3.5 py-2.5 text-[12px]" role="alert" data-testid="run-error">
+          <span className="min-w-0 flex-1">
+            <span className="font-medium text-failed">Couldn't start it.</span> <span className="text-muted-foreground">{runError}</span>
+          </span>
+          <button type="button" className="shrink-0 text-[11px] text-muted-foreground underline-offset-2 hover:underline" onClick={() => setRunError(null)}>
+            Dismiss
+          </button>
         </div>
       )}
       {waiting && pending.runId && now - pending.at > 4000 && (

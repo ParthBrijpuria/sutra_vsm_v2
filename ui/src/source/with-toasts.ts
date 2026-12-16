@@ -15,7 +15,6 @@ const ACTION: Partial<Record<keyof SutraSource, string>> = {
   rollback: "Couldn't roll back",
   openDeliverable: "Couldn't open the deliverable",
   revealDeliverable: "Couldn't show the folder",
-  runDeliverable: "Couldn't start the deliverable",
   stopDeliverableRun: "Couldn't stop the run",
   report: "Couldn't load the run report",
   retryUnit: "Couldn't retry",

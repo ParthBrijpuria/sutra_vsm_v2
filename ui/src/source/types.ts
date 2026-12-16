@@ -51,7 +51,7 @@ export interface SutraSource {
   rollback(projectId: string, toCommit: string): Promise<void>
   openDeliverable(projectId: string, index: number): Promise<string | null>
   revealDeliverable(projectId: string, index: number): Promise<void>
-  runDeliverable(projectId: string, index: number): Promise<string>
+  runDeliverable(projectId: string, index: number): Promise<RunStart>
   stopDeliverableRun(projectId: string, runId: string): Promise<void>
   deliverableRunLog(projectId: string, runId: string): Promise<string>
   transcript(projectId: string, unitId: string): Promise<TranscriptLine[]>
@@ -69,3 +69,6 @@ export interface SutraSource {
 export function isMock(source: SutraSource): source is import('./mock').MockSource {
   return source.kind === 'mock'
 }
+
+/** What Run started: the item's run command, or its serve command with the localhost URL it listens on (if known). */
+export type RunStart = { runId: string; kind: 'run' | 'serve'; url: string | null }

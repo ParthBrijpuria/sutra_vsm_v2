@@ -5,7 +5,7 @@ import type {
   Settings,
 } from '@/contracts/types'
 import { type EventOf, type SutraEvent, parseJsonl } from '@/model/events'
-import type { StreamHandlers, SutraSource, TranscriptLine } from './types'
+import type { StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
 
 const raw = import.meta.glob('../../../fixtures/events/*.jsonl', {
   query: '?raw',
@@ -565,7 +565,8 @@ export class MockSource implements SutraSource {
     if (item && item.type !== 'web_app' && item.type !== 'static_site') {
       run.timers.push(setTimeout(() => this.finishRun(runId, 0), 3200))
     }
-    return runId
+    const serve = !item?.run_command && !!item?.serve_command
+    return { runId, kind: serve ? 'serve' : 'run', url: serve ? 'http://127.0.0.1:5173/' : null } satisfies RunStart
   }
 
   private finishRun(runId: string, exitCode: number | null) {
