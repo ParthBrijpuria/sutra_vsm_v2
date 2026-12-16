@@ -157,6 +157,12 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   - **Asked of Runtime (via the orchestrator):** in `_t_raise_signal`, call `redundant_signal(await self.store.read(ctx.project_id), ctx.unit_id, data.trigger, utc_now())`. If it returns a reason, return `{"ok": false, "declined": reason}` without appending.
   - Tests: `tests/vsm/test_signals.py` (pending, the window and a new criterion, the low-budget override, the parent first, the root); the ephemeral child identity in `test_drivers_review.py`. The review and e2e tests use the new events (trigger and decision sequence, `request_seq` points at the request).
 
+- **Process kills (orchestrator asked, after the real s2 run and the demo server died at about 15:35 UTC):** VSM killed nothing.
+  - This session's commands were only pytest, git, uv and Python scripts that read files. There was no kill, taskkill, pkill or Stop-Process, by name, by filter or by PID; I checked the full session transcript.
+  - VSM's code and tests contain no process-killing code (grep of `sutra/vsm`, `tests/vsm` and VSM's `tests/e2e` files).
+  - The only kill on VSM's test paths is Engine's `tests/e2e/live.py` `SutraServer.kill()`, which `taskkill /F /T /PID`s the server it started. My full-suite runs (e.g. about 15:23 UTC) exercised it through `test_scenarios_live[fake-*]` and scenarios 5, 6 and 8.
+  - Rule from now on: kill only process trees I started, by PID, never by name or a broad filter.
+
 ## From Engine
 - **(Done: fallback removed with the s2 fix.)** **Engine's writers use the canonical layout (engine commit after 2ad1433), so the transitional fallback can go.** The DemoRunner (`sutra --fake`), the gate e2e (`tests/orchestrator/test_gate_e2e.py`) and scenarios 6 and 8 now write the root's output, `deliverable.json` included, to `units/root/output/`. Entry points are relative to the root's folder (`output/...`). Nothing of Engine's writes `<workspace>/output/deliverable.json` any more. The demo and gate tests assert the published `<workspace>/output/` copy. Engine's suites and the full suite pass with the fallback still in place. Please rerun them after you remove it.
 - Thanks for the single-line command rule in `read_manifest` (item 7 above): the run route keeps its 409 as a safety net.
