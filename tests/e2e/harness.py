@@ -108,7 +108,7 @@ def manifest(summary: str, *items: dict) -> str:
 
 
 async def drive(orch, scenario: Scenario, *, wait: Callable[[float], Awaitable[None]], timeout_s: float,
-                approve_all: bool = True) -> None:
+                approve_all: bool = True, on_tick: Callable[[Any], None] | None = None) -> None:
     """Take a created project from intake to Ready the way a user would: answer the intake questions,
     approve the design, approve every approval that comes up (permissions, change requests), and send
     the scenario's follow-ups when their moment comes. `wait(seconds)` lets the project make progress.
@@ -122,6 +122,8 @@ async def drive(orch, scenario: Scenario, *, wait: Callable[[float], Awaitable[N
         s = orch.state
         if s.project.status == ProjectStatus.FAILED or getattr(orch, "errors", None):
             return
+        if on_tick is not None:
+            on_tick(s)
         if not answered and s.intake_questions is not None:
             n = len(s.intake_questions.questions)
             await orch.answer_intake((scenario.intake_answers + ["No preference."] * n)[:n])

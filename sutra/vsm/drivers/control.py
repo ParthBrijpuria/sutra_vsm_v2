@@ -22,6 +22,7 @@ from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.drivers.s2 import RESOLUTION_TAG
 from sutra.vsm.history import Tree
 from sutra.vsm.lifecycle import basefn, ready_to_integrate, rework_events
+from sutra.vsm.manifest import manifest_help
 
 S4_ADVICE_AFTER = 2  # Q38: S4 wakes after two audit failures
 
@@ -62,7 +63,8 @@ async def integrate(driver: BaseDriver, view: UnitView, runner: UnitRunner, note
         for c in view.children)
     report = await driver.decide(runner, view, "integrate", IntegrationReport, role=Role.S3, purpose="integrate",
                                  contract=render.contract(view.contract), deliveries=deliveries or "(none)",
-                                 unit_path=view.unit.path, notes=notes or "")
+                                 unit_path=view.unit.path,
+                                 notes=(notes or "") + ("\n\n" + manifest_help() if view.parent_id is None else ""))
     base = driver.base(view, view.unit.id)
     return [ev.IntegrationCompleted(**base, summary=report.summary),
             ev.DeliverableSubmitted(**driver.base(view, view.unit.id), summary=report.summary, paths=report.paths)]

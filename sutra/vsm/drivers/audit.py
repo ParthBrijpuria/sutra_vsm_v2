@@ -66,7 +66,9 @@ class AuditDriver(BaseDriver):
         )
         results = list(result.results)
         if level == "root" and manifest_problems:
-            evidence = "Sutra: " + "; ".join(manifest_problems)
+            evidence = ("Sutra checked output/deliverable.json and found:\n"
+                        + "\n".join(f"  - {p}" for p in manifest_problems)
+                        + "\n  Fix the file to match the manifest schema and example in your turn message.")
             results = [r for r in results if r.criterion_id != MANIFEST_CRITERION.id]
             results.append(CriterionResult(criterion_id=MANIFEST_CRITERION.id, passed=False, evidence=evidence))
         passed = all(r.passed for r in results)

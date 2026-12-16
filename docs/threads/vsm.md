@@ -72,6 +72,18 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
     - Route-change rule, enforced in code (`followups.fund_accepted_children`): a route to an existing child that has no budget left (Accepted or Final, so its leftover went back to the parent, or nothing available) always carries `extra_budget`. If S3 leaves it out or empty, the child gets an equal share of what remains after the budgets S3 did ask for, capped at its original contract budget. The route_change prompt now shows each child's state and budget left, and says so.
     - Every decision goes through `decide()` with a schema. The only schema-free turn is `answer_question`, whose free text is the answer.
 
+- **Real-run fix, s1 manifest guessing** (from the orchestrator's first real s1 run):
+  - `manifest.py`:
+    - `read_manifest` now reports every validation error with its field path and the bad value, for example `items.0.type: Input should be 'web_app', … (got "pdf")`. Before, it kept only pydantic's "N validation errors" header line.
+    - `manifest_help()` returns the exact DeliverableManifest JSON schema (from `schema_of`) and a minimal valid example (`EXAMPLE`, built from the model), so it can't drift.
+  - `manifest_help()` is appended to every root leaf turn's situation and to the root's integrate turn.
+  - The audit evidence for a failed `root-manifest` lists each problem on its own line and points at the schema in the turn message. The rework reason carries it.
+  - `_common.md`: `.sutra/` is Sutra's own and off-limits, and everything needed is in the turn messages or from tools.
+  - Tests:
+    - `tests/vsm/test_manifest.py`;
+    - `tests/e2e/test_manifest_rework.py`: a scripted root leaf writes a wrong manifest; the rework reason names each error; the schema and example are in the start and rework turns; the leaf fixes it; Ready.
+    - `drive()` gained an `on_tick` hook.
+
 ## In progress
 - Waiting for real transcripts from the orchestrator to tune the prompts.
 
@@ -81,3 +93,9 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
 ## Questions for the orchestrator
 Q1–Q14 answered: Q12 handed to Engine; Q13 and Q14 deferred to FUTURE_FEATURES.md (acceptable for v1).
 15. **(Fixed by Engine in 1f4d42a.) Engine session race:** `EngineUnitRunner` decides `resume` from `state.sessions` before the previous call's AgentCallFinished is applied, so two back-to-back jobs for one (unit, role) can both start the session fresh ("Session ID … already in use"). The real CLI fails the same way. Scenario 3 (two S5 child identities after a mid-work split) hits it. Suggested fix: `wait_applied` after appending AgentCallFinished. Also consider keying the session lock by the role actually called.
+16. **New MCP tool spec for Runtime: `check_manifest`** (so a unit can validate the manifest before it submits):
+    - Roles: `leaf` and `s3`. Add it to `ROLE_TOOLS` in `sutra/core/tools.py`; S3 writes the manifest in the root's integrate turn.
+    - Input: `{}`. The path is always `output/deliverable.json` in the project workspace.
+    - Behaviour: call `sutra.vsm.manifest.read_manifest(workspace)` and return `{"ok": bool, "problems": [str, ...]}`, the same checks and messages the root audit uses (schema errors with field paths, missing entry points). Read-only, so no event and no permission prompt.
+    - Once it exists, VSM adds one line to `manifest_help()`: "Call check_manifest and fix every problem before submit_deliverable."
+

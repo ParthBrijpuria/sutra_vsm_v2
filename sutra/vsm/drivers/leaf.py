@@ -24,6 +24,7 @@ from sutra.core.domain import ProjectStatus, Role, UnitKind
 from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.decisions import LeafOutcome, LeafStatus
+from sutra.vsm.manifest import manifest_help
 from sutra.vsm.situation import child_view, situation
 from sutra.vsm.structured import answer_of, schema_of
 
@@ -71,8 +72,10 @@ class LeafDriver(BaseDriver):
     async def _run(self, view: UnitView, runner: UnitRunner, turn: str, *, purpose: str, cv=None, **values) -> None:
         """One leaf turn, then up to LEAF_CONTINUES `continue` turns while the leaf reports it isn't
         finished. A turn with no readable outcome counts as finished (the leaf acted through its tools)."""
-        result = await self.act(runner, view, turn, purpose=purpose, schema=OUTCOME_SCHEMA,
-                                situation=situation(view, cv), **values)
+        here = situation(view, cv)
+        if view.parent_id is None:  # the root does the work itself: it also writes the deliverable manifest
+            here += "\n\n" + manifest_help()
+        result = await self.act(runner, view, turn, purpose=purpose, schema=OUTCOME_SCHEMA, situation=here, **values)
         for _ in range(LEAF_CONTINUES):
             outcome = _outcome(result)
             if outcome is None or outcome.status != LeafStatus.NEEDS_MORE_TURNS:
