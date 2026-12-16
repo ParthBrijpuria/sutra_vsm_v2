@@ -73,6 +73,12 @@ def root_contract(view: UnitView, structure: FirstStructure) -> Contract:
     )
 
 
+def intake_notes(view: UnitView) -> str:
+    """The user's free "Anything else?" notes with their intake answers (the view's, else IntakeAnswered.notes)."""
+    return (getattr(view, "intake_notes", "") or next(
+        (getattr(e, "notes", "") or "" for e in reversed(view.history) if isinstance(e, ev.IntakeAnswered)), ""))
+
+
 def _parent_of(event, state) -> str | None:
     unit = state.units.get(event.unit_id) if event.unit_id else None
     return unit.parent_id if unit else None
@@ -94,9 +100,11 @@ class S5Driver(BaseDriver):
             case ev.UnitCreated(parent_id=None) if intake and event.unit_id == view.unit.id:
                 return await self.ask_questions(view, runner)
             case ev.IntakeAnswered() if intake:
-                return await self.form_identity(view, runner, answers=list(event.answers))
+                return await self.form_identity(view, runner, answers=list(event.answers),
+                                                notes=getattr(event, "notes", "") or "")
             case ev.DesignDecided(approved=False, edit_notes=notes) if intake and notes.strip():
-                return await self.form_identity(view, runner, answers=list(view.intake_answers), edit_notes=notes)
+                return await self.form_identity(view, runner, answers=list(view.intake_answers), edit_notes=notes,
+                                                notes=intake_notes(view))
             case ev.ContractSigned(contract=contract) if event.unit_id != view.unit.id:
                 if any(c.id == event.unit_id for c in view.children) and not has_child_identity(
                         view.history, event.unit_id):
@@ -122,11 +130,14 @@ class S5Driver(BaseDriver):
         return out
 
     async def form_identity(self, view: UnitView, runner: UnitRunner, *, answers: list[str],
-                            edit_notes: str = "", questions: IntakeQuestions | None = None) -> list:
+                            edit_notes: str = "", questions: IntakeQuestions | None = None, notes: str = "") -> list:
         qs = questions if questions is not None else intake_questions(view.history)
-        notes = f"\nThe user asked for a redesign with these notes; follow them:\n{edit_notes}" if edit_notes else ""
+        redesign = f"\nThe user asked for a redesign with these notes; follow them:\n{edit_notes}" if edit_notes else ""
         identity = await self.decide(runner, view, "identity", IdentityStatement, purpose="identity",
-                                     answers=render.qa(qs, answers), edit_notes=notes, **self._policy_values(view))
+                                     answers=render.qa(qs, answers), notes=notes.strip() or "(none)",
+                                     edit_notes=redesign, **self._policy_values(view))
+        if not identity.summary.strip():
+            identity = identity.model_copy(update={"summary": render.first_sentence(identity.statement)})
         return [ev.IdentityProposed(**self.base(view, view.unit.id), identity=identity)]
 
     async def write_child_identity(self, view: UnitView, runner: UnitRunner, child_id: str,

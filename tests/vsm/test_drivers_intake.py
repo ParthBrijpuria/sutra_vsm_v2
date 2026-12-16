@@ -18,6 +18,7 @@ IDENTITY = IdentityStatement(
     tascoi=Tascoi(transformation="Expense chaos into settled balances", actors=["Sutra units"], suppliers=["User"],
                   customers=["Students"], owners=["User"], interveners=["Organisation policy"]),
     statement="Transforms shared student expenses into fair settlements for students, without spending money.",
+    summary="Fair expense settlements for students.",
 )
 ANALYSIS = S4Analysis(activities=[Activity(name="Backend", description="API"), Activity(name="Frontend", description="UI")],
                       drivers=[ComplexityDriver.TECHNOLOGY], notes="Frontend depends on the API")

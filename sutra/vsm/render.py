@@ -85,8 +85,20 @@ def qa(questions: IntakeQuestions | None, answers: list[str]) -> str:
         return "(no questions were needed)"
     out = []
     for i, q in enumerate(qs):
-        a = answers[i] if i < len(answers) else "(no answer)"
+        a = answers[i].strip() if i < len(answers) else ""
+        if not a:  # skipped ("Skip, use defaults", or one left blank): the question's default stands
+            a = f"(skipped: use the default: {q.default})" if q.default else "(skipped: no default; assume sensibly)"
         out.append(f"Q: {q.question}\nA: {a}")
     for a in answers[len(qs):]:
         out.append(f"A: {a}")
     return "\n\n".join(out)
+
+
+def first_sentence(text: str, words: int = 20) -> str:
+    """A short line for people when a model left the short field empty (old data, or a slip)."""
+    import re
+    text = " ".join(text.split())
+    m = re.match(r"(.+?[.!?])(?:\s|$)", text)
+    line = m.group(1) if m else text
+    parts = line.split()
+    return line if len(parts) <= words else " ".join(parts[:words]).rstrip(",;:") + "…"
