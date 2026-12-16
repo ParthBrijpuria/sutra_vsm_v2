@@ -86,6 +86,12 @@ async def test_propose_split(env):
     await h.call(ctx(), "report_progress", {"text": "started"})
     await h.call(ctx(), "propose_split", {"reason": "big", "driver": "market", "children": [child("x"), child("y")]})
     assert store.all(P)[-1].mid_work
+    iface = {"id": "i-api", "name": "API", "description": "d", "path": "units/root/_interfaces/i-api/api.json",
+             "provider": "be", "consumers": ["fe"]}
+    if "interfaces" in TOOL_INPUTS["propose_split"].model_fields:
+        await h.call(ctx(), "propose_split", {"reason": "big", "driver": "market", "children": [child("x"), child("y")],
+                                              "interfaces": [iface]})
+        assert store.all(P)[-1].proposal.interfaces[0].id == "i-api"
     with pytest.raises(ToolError, match="driver"):
         await h.call(ctx(), "propose_split", {"reason": "big", "driver": "vibes", "children": [child("x"), child("y")]})
     with pytest.raises(ToolError):

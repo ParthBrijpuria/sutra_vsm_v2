@@ -3,6 +3,30 @@
 Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scripts/`, `tests/runner|mcp|workspace/`.
 
 ## Done
+- **Milestone 3 (2026-12-16): workspace manager + git snapshots + deliverables.**
+  - `sutra/workspace/manager.py`, `GitWorkspaceManager(workspace, project_id)` implements `WorkspaceManager`.
+    - `unit_path(id, ancestry)` gives `units/root/...`, matching the fixtures. `ensure_layout()` creates `.sutra/`, `units/root/` and `output/`.
+    - **Snapshots use git plumbing with Sutra's own index file (`.sutra/git-index`) on the branch `refs/heads/sutra/<project id>`.** In a repo the user already has (even when the workspace is a subfolder of it), their HEAD, index, branches and files are never touched; tests check this. Without a repo, one is created with the Sutra branch checked out.
+    - Snapshots leave out `.sutra/`, `node_modules`, `.venv`, `__pycache__`, `dist` and `build`. An unchanged tree returns the previous commit.
+    - `diff()` gives paths relative to the workspace.
+    - `rollback()` takes a safety snapshot first (so a rollback can be undone), deletes files added since the target, restores everything else, and never touches `.sutra/`.
+    - It writes no events. The engine records `workspace_snapshotted` / `workspace_rolled_back` with the commit it gets back.
+  - **File ownership, for S2:**
+    - `owner_of(path, unit_paths, interface_providers)`: `<folder>/_interfaces/<id>/…` belongs to that interface's **provider** (ADR 0002 layout). Any other path belongs to the deepest unit folder that holds it, and `output/` has no owner.
+    - `interface_path(parent_folder, id, file)` builds the interface path, and `load_unit_paths(events)` / `load_interface_providers(events)` build the maps.
+    - The sandbox lets any unit write and read anywhere in the workspace except `.sutra/`. So providers can publish to `_interfaces/` and consumers can read it (tested). Ownership is information for S2, not enforced by the hook.
+  - `sutra/workspace/deliverables.py`:
+    - `read_manifest()` validates `output/deliverable.json`, giving clear `ManifestError`s. Entry points must stay inside the workspace.
+    - `DeliverableHosting.host()` serves static and web deliverables that have an HTML entry point on a `127.0.0.1` link and runs nothing the agents wrote. A `serve_command` only runs through the Run button.
+    - `show_in_folder()` uses `explorer /select,` / `open -R` / `xdg-open`.
+    - `DeliverableRunner.start(..., user_initiated=True, kind="run"|"serve")` runs the setup steps, then the command, in the workspace. It streams merged output lines through `handle.lines()` and stops at the first failing step. `cancel()` kills the process tree. **It raises `PermissionError` unless `user_initiated=True`** (Q65), and only the Run-button API route should pass that.
+  - `sutra/runner/procs.py`: process-group start and tree kill, shared by the runner and the Run button.
+- **Orchestrator follow-ups (2026-12-16):**
+  - `propose_split` passes the new `interfaces` field through.
+  - The MCP server's signature builder no longer breaks on fields that have both a `default_factory` and a description. That crash ("Connection closed") was the cause of the `test_real_mcp_server_process` failures. The test now shows the server's stderr if it fails, and a new in-process test builds the server for every role, so contract drift fails deterministically. The whole repo suite passes twice in a row.
+  - `small.json` now has the S3 "first structure" step (c4). Its structured output is `{"contract": Contract, "structure": SplitProposal | null}`, mirroring `design_proposed`. **VSM:** if your S3 schema differs, tell me and I'll match it.
+  - `FakeRunner` matches `purpose` exactly against `AgentTurn.purpose` when it is set, and falls back to a prompt substring when it is empty.
+  - Delegated to agy: nothing. The milestone 3 work was logic (git semantics, process control, hosting), and the small explicit-case tests weren't worth a handoff.
 - **Milestone 2 (2026-12-16): `ClaudeCodeRunner`, MCP server, permission bridge, sandbox hook.** Verified against the real CLI (6 smoke tests, Haiku, about $0.01 for the whole file).
   - **How it fits together.** The engine constructs `ClaudeCodeRunner(store)` and nothing else. The runner starts a loopback `ToolRelay` (`sutra/mcp/relay.py`) inside the engine process. The CLI-spawned helpers (the MCP server `python -m sutra.mcp.server` and the hook `python -m sutra.workspace.hook`) forward over 127.0.0.1 to that relay, so **every event is written by the engine's own `EventStore`** (one writer, live subscriptions work). Each session gets a random token registered to its (project, unit, role); calls are attributed by token, never by what the model says.
   - `sutra/runner/claude.py`, `ClaudeCodeRunner`:
@@ -55,14 +79,12 @@ Owns `sutra/runner/`, `sutra/mcp/`, `sutra/workspace/`, `fixtures/fake_cli/scrip
 - `fixtures/fake_cli/scripts/small.json`: replays the 6 agent calls of `fixtures/events/small.jsonl`. A test checks that the costs and turns match its `agent_call_finished` events, that the structured outputs validate against the documents, and that the tool-made events (`progress_reported`, `deliverable_submitted`) are the same.
 
 ## In progress
-- Milestone 3: the workspace manager (layout, file ownership, git snapshots, diff and rollback on a separate branch when the user already has a repo) and deliverables (manifest, localhost hosting, Show in folder, Run with streamed output).
+- All three milestones are done. Waiting for Phase 1 review and integration requests.
 
 ## Blocked on
 - Nothing.
 
 ## Questions for the orchestrator
-1. **`AgentTurn` has no `purpose` field**, but the fake-CLI README matches on `purpose`, and `AgentCallStarted.purpose` exists. Could you add `purpose: str = ""` to `AgentTurn`? `FakeRunner` already uses `turn.purpose` when it is there. Until then, `purpose` matches as a case-insensitive substring of the prompt, which is fragile.
-2. **`request_approval` (S3/S5) doesn't block:** it writes `approval_requested` and returns `{approval_id, status: pending}`, and the decision reaches the role in a later turn (event driven, Q38). The `permission_prompt` bridge *does* block, because the CLI is waiting on it. Is that OK?
-4. **`AgentSessionSpec.builtin_tools`:** I read `["default"]` as "keep the CLI's full built-in set" (the leaf, per `ROLE_BUILTIN_TOOLS[LEAF] == "default"`), `[]` as none (`--tools ""`), and anything else as that exact list. Please confirm, or add an explicit field.
-5. Please add the permission-tool finding above to `docs/cli-facts.md`, along with these verified facts: prompt on stdin, `--append-system-prompt-file`, and calling `bin/claude.exe` directly.
-3. `small.jsonl` has no S3 agent call before `contract_signed` (the root contract appears without an S3 turn), so `small.json` has none either. If VSM's drivers call S3 there, the script needs a step added. I'll add it once VSM settles that.
+- Answered in 0e7898c: `purpose` was added; a non-blocking `request_approval` is OK; `builtin_tools` semantics confirmed; cli-facts updated; the S3 step has been added to `small.json`.
+- **For Engine (Q-E2):** no internal HTTP endpoints are needed. `ClaudeCodeRunner(store)` runs the `ToolRelay` inside the engine process, and the CLI-spawned MCP server and hook forward to it over localhost with per-session tokens. So events are written by the engine's own store and live subscriptions see them. The permission bridge waits on `store.subscribe` / `store.read(after_seq=…)` for `approval_resolved`.
+- For the API: the Run button route must call `DeliverableRunner.start(..., user_initiated=True)` and stream `handle.lines()` over the WebSocket. Hosting uses `DeliverableHosting.host()`, and Show in folder uses `show_in_folder()`.

@@ -122,6 +122,7 @@ class SutraToolHandlers:
                 reason=data.reason,
                 driver=data.driver,
                 children=data.children,
+                interfaces=getattr(data, "interfaces", []),
                 keep_completed_work=data.keep_completed_work,
             )
         except ValidationError as exc:

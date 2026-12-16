@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
+from pydantic import Field
 from mcp.server.mcpserver.exceptions import ToolError as McpToolError
 
 from sutra.core.tools import PERMISSION_TOOL, TOOL_INPUTS
@@ -55,7 +56,12 @@ def _make_tool(name: str, client: RelayClient):
 
     params = []
     for field_name, field in model.model_fields.items():
-        annotation = Annotated[field.annotation, field] if field.metadata or field.description else field.annotation
+        # Keep constraints and descriptions, but never the field's own default: the
+        # parameter carries it (a FieldInfo default plus a parameter default is an error).
+        extras = [*field.metadata]
+        if field.description:
+            extras.append(Field(description=field.description))
+        annotation = Annotated[(field.annotation, *extras)] if extras else field.annotation
         if field.is_required():
             default = inspect.Parameter.empty
         elif field.default_factory is not None:

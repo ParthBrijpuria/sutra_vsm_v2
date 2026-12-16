@@ -19,8 +19,6 @@ import json
 import os
 import re
 import shutil
-import signal
-import subprocess
 import sys
 import tempfile
 import time
@@ -35,9 +33,9 @@ from sutra.mcp.handlers import SutraToolHandlers, ToolContext
 from sutra.mcp.permissions import PermissionBridge
 from sutra.mcp.relay import ToolRelay
 from sutra.runner.parse import parse_cli_output, parse_init_line
+from sutra.runner.procs import kill_process_tree, new_group_kwargs
 from sutra.workspace.sandbox import HOOK_MATCHER
 
-IS_WINDOWS = os.name == "nt"
 DEFAULT_TOOLS = "default"  # builtin_tools == ["default"] keeps the CLI's full built-in set
 SUTRA_SERVER = "sutra"
 # MCP tool calls (a permission prompt waiting for the user) must not time out. Value in ms.
@@ -143,7 +141,7 @@ class ClaudeCodeRunner:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=self._env(),
-                **_new_group_kwargs(),
+                **new_group_kwargs(),
             )
         except OSError as exc:
             self._forget_tokens(files)
@@ -180,7 +178,7 @@ class ClaudeCodeRunner:
         ]
         proc = await asyncio.create_subprocess_exec(
             *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL, cwd=tempfile.gettempdir(), env=self._env(), **_new_group_kwargs(),
+            stderr=asyncio.subprocess.DEVNULL, cwd=tempfile.gettempdir(), env=self._env(), **new_group_kwargs(),
         )
         try:
             assert proc.stdin is not None and proc.stdout is not None
@@ -299,31 +297,3 @@ def _package_root() -> Path:
 
 def _write_json(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-
-
-def _new_group_kwargs() -> dict[str, Any]:
-    if IS_WINDOWS:
-        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-    return {"start_new_session": True}
-
-
-async def kill_process_tree(proc: asyncio.subprocess.Process) -> None:
-    """Kill a CLI process and everything it started (MCP server, hooks, shells)."""
-    if proc.returncode is not None:
-        return
-    try:
-        if IS_WINDOWS:
-            killer = await asyncio.create_subprocess_exec(
-                "taskkill", "/PID", str(proc.pid), "/T", "/F",
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-            )
-            await killer.wait()
-        else:
-            os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, OSError):
-        pass
-    try:
-        async with asyncio.timeout(10):
-            await proc.wait()
-    except TimeoutError:
-        proc.kill()

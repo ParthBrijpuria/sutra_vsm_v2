@@ -45,7 +45,7 @@ async def test_small_script_reproduces_small_fixture():
     store = InMemoryEventStore()
     await seed_small(store)
     runner = FakeRunner("small", tool_handlers=SutraToolHandlers(store, clock=fixed_clock))
-    s5, s4, leaf, s3s = (make_spec(r) for r in (Role.S5, Role.S4, Role.LEAF, Role.S3_STAR))
+    s5, s4, s3, leaf, s3s = (make_spec(r) for r in (Role.S5, Role.S4, Role.S3, Role.LEAF, Role.S3_STAR))
     schema = {"type": "object"}
 
     r1 = await runner.run_turn(s5, AgentTurn(prompt="Ask the intake questions for this goal.", json_schema=schema), resume=False)
@@ -54,6 +54,9 @@ async def test_small_script_reproduces_small_fixture():
     d.IdentityStatement.model_validate(r2.structured)
     r3 = await runner.run_turn(s4, AgentTurn(prompt="List activities and complexity drivers.", json_schema=schema), resume=False)
     d.S4Analysis.model_validate(r3.structured)
+    rs3 = await runner.run_turn(s3, AgentTurn(prompt="Propose the first structure.", purpose="first structure", json_schema=schema), resume=False)
+    d.Contract.model_validate(rs3.structured["contract"])
+    assert rs3.structured["structure"] is None
     r4 = await runner.run_turn(leaf, AgentTurn(prompt="Do the work in your contract."), resume=False)
     r5 = await runner.run_turn(leaf, AgentTurn(prompt="Continue the work."), resume=True)
     r6 = await runner.run_turn(s3s, AgentTurn(prompt="Audit the deliverable.", json_schema=schema), resume=False)
@@ -63,7 +66,7 @@ async def test_small_script_reproduces_small_fixture():
     # Costs and turns match the agent_call_finished events of the fixture, in order.
     fixture = [ev.parse_event(l) for l in SMALL_EVENTS.read_text(encoding="utf-8").splitlines()]
     finished = [e for e in fixture if e.type == "agent_call_finished"]
-    results = [r1, r2, r3, r4, r5, r6]
+    results = [r1, r2, r3, rs3, r4, r5, r6]
     assert [(r.cost_usd, r.turns) for r in results] == [(e.cost_usd, e.turns) for e in finished]
     assert all(r.ok for r in results)
     assert r4.session_id == leaf.session_id
@@ -75,7 +78,7 @@ async def test_small_script_reproduces_small_fixture():
     strip = lambda e: e.model_dump(exclude={"seq", "ts"})
     assert [strip(e) for e in made] == [strip(e) for e in expected]
     # read_contract returned the signed contract.
-    assert runner.calls[3].tool_results[0]["contract"]["id"] == "k-root"
+    assert runner.calls[4].tool_results[0]["contract"]["id"] == "k-root"
 
 
 async def test_unmatched_turn_raises_clearly():
@@ -166,3 +169,15 @@ async def test_discover_connectors():
 def test_bad_scripts_fail_at_load(bad):
     with pytest.raises(ScriptError):
         load_script([bad])
+
+
+async def test_purpose_matches_turn_purpose_exactly_when_set():
+    if "purpose" not in AgentTurn.model_fields:
+        pytest.skip("AgentTurn.purpose not in the contract yet")
+    runner = FakeRunner([
+        {"match": {"purpose": "identity"}, "result": {"text": "id"}},
+        {"match": {"purpose": "judge split"}, "result": {"text": "judge"}},
+    ], check_sessions=False)
+    # The prompt mentions "identity", but the declared purpose wins.
+    r = await runner.run_turn(make_spec(), AgentTurn(prompt="check identity fit", purpose="judge split"), resume=False)
+    assert r.text == "judge"

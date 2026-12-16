@@ -30,6 +30,16 @@ async def relay():
     await r.stop()
 
 
+@pytest.mark.parametrize("role", list(Role))
+async def test_server_builds_for_every_role(role):
+    """In-process: every role's tool signatures build from the contracts (catches contract drift)."""
+    from sutra.mcp.server import build_server
+
+    server = build_server([*ROLE_TOOLS[role], "permission_prompt"], RelayClient("127.0.0.1", 1, "t"))
+    names = {t.name for t in await server.list_tools()}
+    assert names == set(ROLE_TOOLS[role]) | {"permission_prompt"}
+
+
 async def test_tool_call_attributed_by_token(relay):
     r, store = relay
     token = r.register(ToolContext(P, "u-a", Role.LEAF))
@@ -72,8 +82,18 @@ async def test_real_mcp_server_process(relay, tmp_path):
         "permission_prompts": True, "relay": {"host": r.host, "port": r.port, "token": token},
     }))
     params = StdioServerParameters(command=sys.executable, args=["-m", "sutra.mcp.server", "--config", str(cfg)])
-    async with stdio_client(params) as (read, write):
-        async with ClientSession(read, write) as session:
+    errlog_path = tmp_path / "server-stderr.txt"
+    with errlog_path.open("w", encoding="utf-8") as errlog:
+        try:
+            await _exercise_server(params, errlog, store)
+        except BaseException as exc:
+            errlog.flush()
+            raise AssertionError(f"MCP server failed; its stderr:\n{errlog_path.read_text(encoding='utf-8')}") from exc
+
+
+async def _exercise_server(params, errlog, store):
+    async with stdio_client(params, errlog=errlog) as (read, write):
+        async with ClientSession(read, write, read_timeout_seconds=60) as session:
             await session.initialize()
             names = {t.name for t in (await session.list_tools()).tools}
             assert names == set(ROLE_TOOLS[Role.LEAF]) | {"permission_prompt"}
