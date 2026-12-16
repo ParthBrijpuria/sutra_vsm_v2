@@ -105,9 +105,9 @@ def test_scenario_5_permission_allow_for_run(live):
     try:
         srv = live.server(fake_script=fake_script())
         ws = live.workspace()
-        if not live.real:  # what the scripted leaf "wrote"
-            write_files(ws, {"output/report.md": "# Report\n\nTests catch regressions.\n\nSources: a, b, c\n",
-                             "output/deliverable.json": manifest("output/report.md")})
+        if not live.real:  # what the scripted leaf "wrote", in its folder (the root's working directory)
+            write_files(ws, {"units/root/output/report.md": "# Report\n\nTests catch regressions.\n\nSources: a, b, c\n",
+                             "units/root/output/deliverable.json": manifest("output/report.md")})
         srv.start()
         approver = Approver(permission_scope="run")
         p = live.create_project(srv, goal=GOAL.format(url=url), brief=BRIEF, approver=approver,
@@ -121,6 +121,9 @@ def test_scenario_5_permission_allow_for_run(live):
         resolved = [ev for ev in p.of_type(e.ApprovalResolved) if ev.approval_id == asked[0].approval_id]
         assert resolved and resolved[0].approved and resolved[0].scope == e.ApprovalScope.RUN
         assert [aid for aid, _ in approver.decided if aid == asked[0].approval_id], "the Approver answered it"
+
+        # the root's output/ was published to <workspace>/output/ when it passed
+        assert (ws / "output" / "deliverable.json").is_file() and (ws / "output" / "report.md").is_file()
 
         finished = p.of_type(e.AgentCallFinished)
         assert finished and all(ev.ok for ev in finished), [ev.error for ev in finished if not ev.ok]

@@ -151,9 +151,10 @@ async def test_check_manifest_valid(env, tmp_path):
 
     store, h = env
     await _with_workspace(store, tmp_path)
-    (tmp_path / "output").mkdir()
-    (tmp_path / "output" / "report.md").write_text("# r\n", encoding="utf-8")
-    (tmp_path / "output" / "deliverable.json").write_text(json.dumps({"summary": "A report", "items": [
+    out = tmp_path / "units" / "root" / "output"  # the root's folder holds its output (VSM 2ad1433)
+    out.mkdir(parents=True)
+    (out / "report.md").write_text("# r\n", encoding="utf-8")
+    (out / "deliverable.json").write_text(json.dumps({"summary": "A report", "items": [
         {"name": "Report", "type": "document", "entry_point": "output/report.md"}]}), encoding="utf-8")
     before = len(store.all(P))
     for role, unit in ((Role.LEAF, "u-a"), (Role.S3, "u-root")):
@@ -169,8 +170,9 @@ async def test_check_manifest_reports_problems(env, tmp_path):
     missing = await h.call(ctx(), "check_manifest", {})
     assert missing["ok"] is False and "does not exist" in missing["problems"][0]
 
-    (tmp_path / "output").mkdir()
-    man = tmp_path / "output" / "deliverable.json"
+    out = tmp_path / "units" / "root" / "output"
+    out.mkdir(parents=True)
+    man = out / "deliverable.json"
     man.write_text("{not json", encoding="utf-8")
     bad = await h.call(ctx(), "check_manifest", {})
     assert bad["ok"] is False and "not valid JSON" in bad["problems"][0]
@@ -179,6 +181,12 @@ async def test_check_manifest_reports_problems(env, tmp_path):
         {"name": "Report", "type": "document", "entry_point": "output/nowhere.md"}]}), encoding="utf-8")
     gone = await h.call(ctx(), "check_manifest", {})
     assert gone == {"ok": False, "problems": ["entry point of 'Report' not found: output/nowhere.md"]}
+
+    (tmp_path / "units" / "root" / "notes.md").write_text("x", encoding="utf-8")
+    man.write_text(json.dumps({"summary": "A report", "items": [
+        {"name": "Report", "type": "document", "entry_point": "notes.md"}]}), encoding="utf-8")
+    outside = await h.call(ctx(), "check_manifest", {})
+    assert outside["ok"] is False and "must be inside output/" in outside["problems"][0]
 
     man.write_text(json.dumps({"items": "nope"}), encoding="utf-8")
     shape = await h.call(ctx(), "check_manifest", {})
