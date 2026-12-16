@@ -25,12 +25,14 @@ from sutra.core.documents import (
     FailureAnalysis,
     FollowUpClassification,
     IdentityStatement,
+    DesignWarning,
     IntakeQuestions,
     InterfaceSpec,
     Policy,
     RubricVerdict,
     S4Analysis,
     SplitProposal,
+    StructureEdit,
 )
 from sutra.core.domain import BudgetBundle, CheckLevel, Model, ProjectStatus, Role, UnitKind, UnitState
 
@@ -81,7 +83,8 @@ class IntakeQuestionsAsked(EventBase):
 
 class IntakeAnswered(EventBase):
     type: Literal["intake_answered"] = "intake_answered"
-    answers: list[str]
+    answers: list[str] = Field(description="One per question; the engine fills a skipped one with its default")
+    notes: str = Field(default="", description="The user's free notes ('Anything else?')")
 
 
 class IdentityProposed(EventBase):
@@ -103,12 +106,30 @@ class DesignProposed(EventBase):
         description="Root S3's first structure. None = the root stays a leaf unit and does the work itself. "
         "On approval the engine applies the split only when this is set.",
     )
+    warnings: list[DesignWarning] = Field(default_factory=list,
+                                          description="Feasibility warnings on the user's structure, with quick fixes")
 
 
 class DesignDecided(EventBase):
     type: Literal["design_decided"] = "design_decided"
     approved: bool
     edit_notes: str = Field(default="", description="When the user chose 'edit and redesign'")
+    structure: StructureEdit | None = Field(
+        default=None,
+        description="Set on approval when the user changed the structure. split=False: the root does the work and "
+        "starts at once. split=True: root S3 writes the contracts (StructureWritten), then the split is applied.",
+    )
+    budget: BudgetBundle | None = Field(default=None, description="The new project total after 'raise the budget'")
+    sutra_decides: bool = Field(default=False, description="A redesign where S3 is not bound by the user's structure")
+
+
+class StructureWritten(EventBase):
+    """Root S3's contracts for the user's edited structure (decision 10). The engine signs the root contract
+    (this one, or the design's when None) and applies the split. No second approval."""
+
+    type: Literal["structure_written"] = "structure_written"
+    structure: SplitProposal
+    contract: Contract | None = None
 
 
 # ---------------------------------------------------------------- organisation
@@ -542,7 +563,7 @@ class RunReportWritten(EventBase):
 Event = Annotated[
     Union[
         ProjectCreated, ProjectStatusChanged, ProjectPaused, ProjectResumed, ProjectCancelled,
-        IntakeQuestionsAsked, IntakeAnswered, IdentityProposed, DesignProposed, DesignDecided,
+        IntakeQuestionsAsked, IntakeAnswered, IdentityProposed, DesignProposed, DesignDecided, StructureWritten,
         UnitCreated, ChildIdentityWritten, UnitKindChanged, ContractSigned, ContractReviewRequested, ContractReviewed, UnitHeld, UnitReleased, AnalysisRecorded, SplitProposed, SplitDecided,
         UnitStateChanged, CheckRecorded,
         InterfaceRegistered, InterfacePublished, UnitBlocked, UnitUnblocked, BoardDecisionPosted,

@@ -318,3 +318,37 @@ class FailureAnalysis(Model):
     cause: str
     completed_unit_ids: list[UnitId]
     suggestions: list[SuggestedFix]
+
+
+# ---------------------------------------------------------------- design approval (docs/intake-redesign.md)
+class UnitEdit(Model):
+    title: str
+    goal: str = Field(default="", description="The unit's one-line goal")
+
+
+class StructureEdit(Model):
+    """The user's edited structure at the design approval (decision 8)."""
+
+    split: bool = Field(description="False: the root does the work itself")
+    units: list[UnitEdit] = Field(default_factory=list, description="The child units when split is true")
+
+
+class QuickFixKind(StrEnum):
+    RAISE_BUDGET = "raise_budget"
+    USE_UNITS = "use_units"
+    SUTRA_DECIDES = "sutra_decides"
+
+
+class QuickFix(Model):
+    kind: QuickFixKind
+    label: str = Field(description="Short, e.g. 'Raise the budget to $8'")
+    budget: BudgetBundle | None = Field(default=None, description="raise_budget: the new project total")
+    units: int | None = Field(default=None, description="use_units: how many units")
+
+
+class DesignWarning(Model):
+    """A user structure that can't be done as stated (decision 11), with its quick fixes."""
+
+    code: str = Field(description="too_few_units | too_deep | budget_per_unit | scaled")
+    text: str
+    fixes: list[QuickFix] = Field(default_factory=list)

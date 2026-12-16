@@ -60,6 +60,7 @@ class UnitView(Model):
     )
     identity: IdentityStatement | None = Field(default=None, description="The project's identity statement")
     intake_answers: list[str] = Field(default_factory=list)
+    intake_notes: str = Field(default="", description="The user's free notes at intake ('Anything else?')")
     analysis: S4Analysis | None = Field(default=None, description="Latest S4 analysis recorded on this unit")
     budget: UnitBudget
     budget_total: BudgetBundle = Field(description="Allocated total, for fractions")
