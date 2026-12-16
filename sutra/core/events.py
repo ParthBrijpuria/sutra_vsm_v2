@@ -95,6 +95,11 @@ class DesignProposed(EventBase):
     type: Literal["design_proposed"] = "design_proposed"
     analysis: S4Analysis
     structure: SplitProposal
+    contract: Contract | None = Field(
+        default=None,
+        description="The root contract proposed by root S3 (incl. run report and manifest requirements). "
+        "On approval the engine emits ContractSigned(u-root) with it.",
+    )
 
 
 class DesignDecided(EventBase):
@@ -111,6 +116,17 @@ class UnitCreated(EventBase):
     title: str
     path: str
     policy: Policy
+
+
+class ChildIdentityWritten(EventBase):
+    """The parent's S5 wrote a child's identity (Q11). unit_id is the child.
+
+    The engine replaces the child's provisional policy with this one after re-checking
+    `policy.narrows(parent policy)`, and gates the child's first leaf turn on this event."""
+
+    type: Literal["child_identity_written"] = "child_identity_written"
+    policy: Policy
+    written_by: str = Field(description="The parent unit whose S5 wrote it")
 
 
 class UnitKindChanged(EventBase):
@@ -446,7 +462,7 @@ Event = Annotated[
     Union[
         ProjectCreated, ProjectStatusChanged, ProjectPaused, ProjectResumed, ProjectCancelled,
         IntakeQuestionsAsked, IntakeAnswered, IdentityProposed, DesignProposed, DesignDecided,
-        UnitCreated, UnitKindChanged, ContractSigned, AnalysisRecorded, SplitProposed, SplitDecided,
+        UnitCreated, ChildIdentityWritten, UnitKindChanged, ContractSigned, AnalysisRecorded, SplitProposed, SplitDecided,
         UnitStateChanged, CheckRecorded,
         InterfaceRegistered, InterfacePublished, UnitBlocked, UnitUnblocked, BoardDecisionPosted,
         S2MessagePosted, ConflictRaised, ConflictResolved,

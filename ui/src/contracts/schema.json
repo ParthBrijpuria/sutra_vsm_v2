@@ -1418,6 +1418,61 @@
       "title": "CheckRecorded",
       "type": "object"
     },
+    "ChildIdentityWritten": {
+      "additionalProperties": false,
+      "description": "The parent's S5 wrote a child's identity (Q11). unit_id is the child.\n\nThe engine replaces the child's provisional policy with this one after re-checking\n`policy.narrows(parent policy)`, and gates the child's first leaf turn on this event.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "child_identity_written",
+          "default": "child_identity_written",
+          "title": "Type",
+          "type": "string"
+        },
+        "policy": {
+          "$ref": "#/$defs/Policy"
+        },
+        "written_by": {
+          "description": "The parent unit whose S5 wrote it",
+          "title": "Written By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "policy",
+        "written_by"
+      ],
+      "title": "ChildIdentityWritten",
+      "type": "object"
+    },
     "ComplexityDriver": {
       "enum": [
         "technology",
@@ -2048,6 +2103,18 @@
         },
         "structure": {
           "$ref": "#/$defs/SplitProposal"
+        },
+        "contract": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Contract"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The root contract proposed by root S3 (incl. run report and manifest requirements). On approval the engine emits ContractSigned(u-root) with it."
         }
       },
       "required": [
@@ -4138,6 +4205,7 @@
                   "change_request_withdrawn": "#/$defs/ChangeRequestWithdrawn",
                   "change_routed": "#/$defs/ChangeRouted",
                   "check_recorded": "#/$defs/CheckRecorded",
+                  "child_identity_written": "#/$defs/ChildIdentityWritten",
                   "conflict_raised": "#/$defs/ConflictRaised",
                   "conflict_resolved": "#/$defs/ConflictResolved",
                   "contract_signed": "#/$defs/ContractSigned",
@@ -4213,6 +4281,9 @@
                 },
                 {
                   "$ref": "#/$defs/UnitCreated"
+                },
+                {
+                  "$ref": "#/$defs/ChildIdentityWritten"
                 },
                 {
                   "$ref": "#/$defs/UnitKindChanged"
@@ -4876,6 +4947,7 @@
           "change_request_withdrawn": "#/$defs/ChangeRequestWithdrawn",
           "change_routed": "#/$defs/ChangeRouted",
           "check_recorded": "#/$defs/CheckRecorded",
+          "child_identity_written": "#/$defs/ChildIdentityWritten",
           "conflict_raised": "#/$defs/ConflictRaised",
           "conflict_resolved": "#/$defs/ConflictResolved",
           "contract_signed": "#/$defs/ContractSigned",
@@ -4951,6 +5023,9 @@
         },
         {
           "$ref": "#/$defs/UnitCreated"
+        },
+        {
+          "$ref": "#/$defs/ChildIdentityWritten"
         },
         {
           "$ref": "#/$defs/UnitKindChanged"
