@@ -687,30 +687,39 @@ async def test_agent_raised_signal_gets_an_approval_and_parks_the_unit(make_engi
 
 # ------------------------------------------------------------------ approvals and permissions (Q33)
 async def test_permission_scopes(make_engine, new_project):
+    """Scopes as the engine records them, asked through Runtime's PermissionBridge (the only asker)."""
+    from sutra.mcp.handlers import ToolContext
+    from sutra.mcp.permissions import PermissionBridge
+
     engine = make_engine()
     orch = await new_project(engine)
     a, b = await spawn_children(orch, 2)
+    bridge = PermissionBridge(orch.store, recheck_seconds=0.05)
+
+    def ask(unit_id: str, command: str):
+        return bridge.decide(ToolContext(project_id=orch.project_id, unit_id=unit_id, role=Role.LEAF),
+                             {"tool_name": "Bash", "input": {"command": command}})
 
     async def answer(scope):
         while not orch.state.pending_approvals():
-            await asyncio.sleep(0)
+            await asyncio.sleep(0.001)
         [ap] = orch.state.pending_approvals()
         await orch.resolve_approval(ap.id, approved=True, scope=scope)
 
+    def asked() -> int:
+        return sum(ap.request.kind == e.ApprovalKind.PERMISSION for ap in orch.state.approvals.values())
+
     # once: asked again next time
-    res, _ = await asyncio.gather(orch.request_permission(a, "Bash", {"command": "npm i"}),
-                                  answer(e.ApprovalScope.ONCE))
-    assert res.approved and res.scope == e.ApprovalScope.ONCE
-    assert not orch.state.has_grant("Bash", a)
+    res, _ = await asyncio.gather(ask(a, "git push"), answer(e.ApprovalScope.ONCE))
+    assert res["behavior"] == "allow" and not orch.state.has_grant("Bash", a)
     # unit: covers this unit only
-    await asyncio.gather(orch.request_permission(a, "Bash", {"command": "npm i"}), answer(e.ApprovalScope.UNIT))
-    again = await orch.request_permission(a, "Bash", {"command": "npm test"})
-    assert again.approval_id == "standing-grant"
+    await asyncio.gather(ask(a, "git push"), answer(e.ApprovalScope.UNIT))
+    assert (await ask(a, "git push --tags"))["behavior"] == "allow" and asked() == 2
     assert not orch.state.has_grant("Bash", b)
     # run: covers every unit
-    await asyncio.gather(orch.request_permission(b, "WebFetch", {"url": "x"}), answer(e.ApprovalScope.RUN))
-    assert (await orch.request_permission(a, "WebFetch", {"url": "y"})).approved
-    assert [ap.request.detail for ap in orch.state.approvals.values()][0] == "npm i"
+    await asyncio.gather(ask(b, "git push"), answer(e.ApprovalScope.RUN))
+    assert (await ask(a, "curl -X POST https://example.com"))["behavior"] == "allow" and asked() == 3
+    assert orch.state.has_grant("Bash", b) and orch.state.has_grant("Bash", "u-other")
 
 
 async def test_resolving_unknown_or_resolved_approval_is_refused(make_engine, new_project):
@@ -1412,3 +1421,39 @@ async def test_an_audit_waits_for_the_units_call_in_flight_and_then_sees_its_tur
     status = [x for x in s.history if x.type == "project_status_changed"][-1]
     assert (status.status, status.reason) == (ProjectStatus.FAILED, "Out of budget: Root (no turns left)")
     assert any(x.type == "progress_reported" and x.text == "audited ok=False" for x in s.history)
+
+
+async def test_a_change_requests_top_up_survives_a_restart(tmp_path, clock, workspace, new_project):
+    """Q-E5: the top-up sent with a follow-up is in its event, so a restart before the change request is
+    approved still tops up by that amount (not the Small preset)."""
+    engine1 = Engine(runner=ScriptedRunner(), drivers=[FnDriver(Role.S5, ["follow_up_received"], _classify)],
+                     clock=clock, workspace_factory=lambda p, pid: workspace)
+    orch = await new_project(engine1)
+    await orch.append(e.ContractSigned(ts=orch.now(), project_id="p-test", unit_id="u-root", contract=d.Contract(
+        id="k-root", unit_id="u-root", goal="g", acceptance=[d.AcceptanceCriterion(id="a", description="a")],
+        budget=BudgetBundle(cost_usd=10, turns=600, seconds=7200))))
+    await running(orch)
+    await orch.control("cancel")
+    await orch.idle()
+    top_up = BudgetBundle(cost_usd=2.5, turns=150, seconds=2400)
+    fid = await orch.follow_up("Redo it smaller", budget=top_up)
+    await orch.idle()
+    assert [a for a in orch.state.pending_approvals() if a.request.kind == e.ApprovalKind.CHANGE_REQUEST]
+    await engine1.close()
+
+    engine2 = Engine(runner=ScriptedRunner(), drivers=[], clock=clock, workspace_factory=lambda p, pid: workspace)
+    try:
+        orch2 = await engine2.open_project(str(tmp_path / "p-test"), "p-test")
+        await orch2.idle()
+        s = orch2.state
+        assert s.follow_ups[fid].budget == top_up
+        [ap] = [a for a in s.pending_approvals() if a.request.kind == e.ApprovalKind.CHANGE_REQUEST]
+        before = s.budgets["u-root"].allocated
+        await orch2.resolve_approval(ap.id, approved=True)
+        await orch2.idle()
+        [topped] = [x for x in s.history if x.type == "budget_topped_up"]
+        assert (topped.amount, topped.change_request_id) == (top_up, f"cr-{fid}")
+        assert s.budgets["u-root"].allocated == before + top_up
+        assert s.project.status == ProjectStatus.RUNNING
+    finally:
+        await engine2.close()

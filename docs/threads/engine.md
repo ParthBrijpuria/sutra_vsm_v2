@@ -437,6 +437,13 @@ startup check for the Claude CLI.
   or `curl -X POST` reaches the PermissionBridge like any other role's. The bridge still lets ordinary commands
   (tests, builds) through without asking. Tests: no role's spec pre-approves a shell tool; an S3* `uv run pytest`
   is allowed at once and an S3* `git push` asks and can be denied.
+- **Q-E5 done: a follow-up's top-up is durable.** Core `FollowUpReceived.budget: BudgetBundle | None = None` (the
+  orchestrator allowed this core edit); the projection keeps it on `FollowUpView.budget`, and approving the change
+  request tops up by it (the Small preset only when none was sent). The in-memory `_top_ups` is gone. Restart test:
+  follow-up with a top-up, restart before the approval, approve → that exact top-up. `fixtures/events/split.jsonl`
+  gained `"budget": null` on its two `follow_up_received` lines so the core round-trip test still passes.
+- **`Engine.request_permission` removed** (runtime.md): Runtime's PermissionBridge is the only asker. The scope test
+  now asks through the bridge (once / unit / run).
 
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
@@ -519,7 +526,7 @@ Alternative if you prefer: the MCP server runs in-process in the engine (HTTP/SS
 catalog has no event for either. Proposal: `ChangeRequestEdited(change_request_id, text)` and
 `ChangeRequestWithdrawn(change_request_id)`. Until then I'll return 501 from those two routes.
 
-### Q-E5: a change request's budget top-up is not in the event log
+### Q-E5 (done: `FollowUpReceived.budget`, see Done): a change request's budget top-up is not in the event log
 `FollowUpRequest.budget` (the top-up, Q59) arrives with the follow-up, but `FollowUpReceived` has no field for it,
 so the engine keeps it in memory until the change request is approved; after a restart it falls back to the Small
 preset. Proposal: add `budget: BudgetBundle | None = None` to `FollowUpReceived`.

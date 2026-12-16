@@ -445,6 +445,7 @@ class FollowUpReceived(EventBase):
     type: Literal["follow_up_received"] = "follow_up_received"
     follow_up_id: str
     text: str
+    budget: BudgetBundle | None = None  # the top-up sent with it (Q59); used if it becomes an approved change request
 
 
 class FollowUpClassified(EventBase):

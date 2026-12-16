@@ -94,6 +94,7 @@ class FollowUpView(View):
     id: str
     text: str
     received_seq: int
+    budget: BudgetBundle | None = None  # the top-up sent with it, for a change request
     kind: FollowUpKind | None = None
     reason: str = ""
     overridden_by_user: bool = False
@@ -582,7 +583,8 @@ class ProjectState:
         self.driver_failures.pop(ev.failure_seq, None)
 
     def _on_follow_up_received(self, ev: e.FollowUpReceived) -> None:
-        self.follow_ups[ev.follow_up_id] = FollowUpView(id=ev.follow_up_id, text=ev.text, received_seq=ev.seq)
+        self.follow_ups[ev.follow_up_id] = FollowUpView(id=ev.follow_up_id, text=ev.text, received_seq=ev.seq,
+                                                      budget=ev.budget)
 
     def _on_follow_up_classified(self, ev: e.FollowUpClassified) -> None:
         f = self.follow_ups[ev.follow_up_id]

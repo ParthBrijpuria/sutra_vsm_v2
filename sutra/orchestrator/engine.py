@@ -56,7 +56,6 @@ RUNAWAY_SECONDS = 10.0
 # Events whose jobs run whatever the unit's state: follow-ups are answered at any time (Q62),
 # and the failure analysis must run after a stop.
 ANY_TIME_EVENTS = frozenset({"follow_up_received", "follow_up_classified", "project_status_changed"})
-PERMISSION_OPTIONS = ["once", "unit", "run", "deny"]
 
 
 class EngineError(Exception):
@@ -270,7 +269,6 @@ class ProjectOrchestrator:
         self._paired_signals: set[str] = set()  # signals appended together with their approval
         self._burst: deque[tuple[float, str, str | None]] = deque()  # events since the last agent call
         self._last_signal: dict[tuple[str | None, e.AlgedonicTrigger], str] = {}  # (unit, trigger) -> signal id
-        self._top_ups: dict[str, BudgetBundle] = {}  # follow_up_id -> change-request budget (see Q-E5)
         self.errors: list[str] = []
 
     @property
@@ -693,7 +691,8 @@ class ProjectOrchestrator:
             cr = next((c for c in s.change_requests.values() if change_request_approval_id(c.id) == ev.approval_id),
                       None)
             if cr is not None and ev.approved and cr.status == ChangeRequestStatus.QUEUED:
-                top_up = self._top_ups.pop(cr.follow_up_id, None) or BUDGET_PRESETS["small"]
+                f = s.follow_ups.get(cr.follow_up_id)
+                top_up = (f.budget if f is not None else None) or BUDGET_PRESETS["small"]
                 out.append(e.BudgetToppedUp(ts=now, project_id=self.project_id, unit_id=s.project.root_unit_id,
                                             amount=top_up, change_request_id=cr.id))
                 out += await self._snapshot(f"change request {cr.id} start")
@@ -811,9 +810,8 @@ class ProjectOrchestrator:
 
     async def follow_up(self, text: str, budget: BudgetBundle | None = None) -> str:
         fid = f"f-{uuid.uuid4().hex[:8]}"
-        if budget is not None:
-            self._top_ups[fid] = budget
-        await self.append(e.FollowUpReceived(ts=self.now(), project_id=self.project_id, follow_up_id=fid, text=text))
+        await self.append(e.FollowUpReceived(ts=self.now(), project_id=self.project_id, follow_up_id=fid, text=text,
+                                             budget=budget))
         return fid
 
     async def reclassify(self, follow_up_id: str, kind: FollowUpKind) -> None:
@@ -931,29 +929,6 @@ class ProjectOrchestrator:
                                              approval_id=approval_id, approved=approved, scope=scope, choice=choice,
                                              note=note))
 
-    # ------------------------------------------------------------ permission bridge support (Q33)
-    async def request_permission(self, unit_id: str, tool_name: str, tool_input: dict,
-                                 detail: str = "") -> e.ApprovalResolved:
-        """Allow at once if a unit or run grant covers the tool; otherwise ask and wait. Only this unit waits."""
-        if self.state.has_grant(tool_name, unit_id):
-            return e.ApprovalResolved(ts=self.now(), project_id=self.project_id, unit_id=unit_id,
-                                      approval_id="standing-grant", approved=True, choice="granted earlier")
-        aid = f"ap-perm-{uuid.uuid4().hex[:8]}"
-        stored = await self.append(e.ApprovalRequested(
-            ts=self.now(), project_id=self.project_id, unit_id=unit_id, approval_id=aid,
-            kind=e.ApprovalKind.PERMISSION, title=f"Allow {tool_name}?", detail=detail or _brief(tool_input),
-            tool_name=tool_name, tool_input=tool_input, options=PERMISSION_OPTIONS))
-        await self.wait_applied(stored[-1].seq)
-        return await self.wait_for_approval(aid)
-
-    async def wait_for_approval(self, approval_id: str) -> e.ApprovalResolved:
-        async with self._cond:
-            await self._cond.wait_for(lambda: self.closed or (
-                approval_id in self.state.approvals and not self.state.approvals[approval_id].pending))
-        if self.closed:
-            raise EngineError("project closed")
-        return self.state.approvals[approval_id].resolution
-
 
 def _title(trigger: e.AlgedonicTrigger) -> str:
     return {
@@ -963,10 +938,3 @@ def _title(trigger: e.AlgedonicTrigger) -> str:
         e.AlgedonicTrigger.S3_S4_DEADLOCK: "Control and intelligence are deadlocked",
         e.AlgedonicTrigger.LIMIT_EXCEEDED: "A limit would be exceeded",
     }[trigger]
-
-
-def _brief(tool_input: dict) -> str:
-    for key in ("command", "file_path", "url", "path"):
-        if key in tool_input:
-            return str(tool_input[key])[:200]
-    return str(tool_input)[:200]
