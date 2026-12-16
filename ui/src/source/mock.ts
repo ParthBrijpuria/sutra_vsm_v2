@@ -592,6 +592,23 @@ export class MockSource implements SutraSource {
     p.emit({ type: 'driver_retried', unit_id: unitId, role: f.role, failure_seq: failureSeq, ts: new Date().toISOString() } as SutraEvent)
   }
 
+  /** Mirrors the API (routes pending in Engine): only a held unit takes a note or a stop. */
+  private releaseHeld(projectId: string, unitId: string, release: { by: 'note' | 'stop'; note?: string }) {
+    const p = this.player(projectId)
+    const last = [...p.emitted].reverse().find((e) => e.unit_id === unitId && (e.type === 'unit_held' || e.type === 'unit_released'))
+    if (last?.type !== 'unit_held') throw new Error(`${unitId} isn't waiting for a note`)
+    p.emit({ type: 'unit_released', unit_id: unitId, note: '', ...release, ts: new Date().toISOString() } as SutraEvent)
+  }
+
+  async sendUnitNote(projectId: string, unitId: string, note: string) {
+    if (!note.trim()) throw new Error('The note is empty')
+    this.releaseHeld(projectId, unitId, { by: 'note', note: note.trim() })
+  }
+
+  async stopUnit(projectId: string, unitId: string) {
+    this.releaseHeld(projectId, unitId, { by: 'stop' })
+  }
+
   async transcript(projectId: string, unitId: string): Promise<TranscriptLine[]> {
     const p = this.player(projectId)
     const lines: TranscriptLine[] = []

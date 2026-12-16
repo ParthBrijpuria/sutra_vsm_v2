@@ -3,7 +3,7 @@ import type { SutraState } from '@/model/state'
 import { navigate } from '@/hooks/use-route'
 import { cn } from '@/lib/utils'
 import { UnitDetail } from './unit-detail'
-import { ApprovalsPanel, pendingApprovals } from './approvals'
+import { ApprovalsPanel, heldUnits, pendingApprovals } from './approvals'
 import { Timeline } from './timeline'
 import { ChatThread, Composer } from './chat'
 import { OutputPanel } from './output'
@@ -20,7 +20,7 @@ export type RailTab = (typeof TABS)[number]['key']
 export function RightRail({ state, projectId, unitId, view }: { state: SutraState; projectId: string; unitId: string | null; view: string | null }) {
   const unit = unitId ? state.units[unitId] : null
   const tab = (TABS.find((t) => t.key === view)?.key ?? null) as RailTab
-  const pending = pendingApprovals(state).length
+  const pending = pendingApprovals(state).length + heldUnits(state).length
   const go = (key: RailTab) => navigate({ name: 'project', projectId, unitId: null, view: key })
 
   return (

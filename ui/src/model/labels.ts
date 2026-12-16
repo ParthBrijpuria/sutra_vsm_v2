@@ -154,6 +154,14 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
         ? { text: `Contract revised with ${name(id)}: ${e.contract.goal}`, tone: 'info' }
         : { text: `Contract signed with ${name(id)}: ${e.contract.goal}`, tone: 'neutral' }
     }
+    case 'unit_held':
+      return { text: `${name(e.unit_id)} is waiting for your note: ${e.reason}`, tone: 'warn' }
+    case 'unit_released':
+      return e.by === 'note'
+        ? { text: `You sent ${name(e.unit_id)} a note${e.note ? `: ${e.note}` : ''}`, tone: 'info' }
+        : e.by === 'stop'
+          ? { text: `You stopped ${name(e.unit_id)}`, tone: 'bad' }
+          : { text: `${name(e.unit_id)} picked up new work and carries on`, tone: 'info' }
     case 'contract_review_requested':
       return {
         text: `${name(e.parent_unit_id)} reviewing ${e.criterion_id ? `criterion ${e.criterion_id}` : 'the contract'} of ${name(e.unit_id)} (${REVIEW_TRIGGER_LABEL[e.trigger].toLowerCase()}): ${e.reason}`,
@@ -316,6 +324,10 @@ export function milestoneOf(e: SutraEvent): { tone: EventTone; label: string } |
       return e.result.passed ? null : { tone: 'bad', label: parseAuditSummary(e.result.summary).codeChecks ? 'Code checks failed' : 'Audit rejected' }
     case 'contract_review_requested':
       return { tone: 'warn', label: 'Contract review' }
+    case 'unit_held':
+      return { tone: 'warn', label: 'Waiting for your note' }
+    case 'unit_released':
+      return e.by === 'stop' ? { tone: 'bad', label: 'Unit stopped' } : null
     case 'contract_reviewed':
       return { tone: e.decision === 'escalate' ? 'bad' : 'info', label: `Contract ${REVIEW_DECISION_LABEL[e.decision].toLowerCase()}` }
     case 'conflict_raised':

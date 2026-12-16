@@ -106,6 +106,8 @@ export interface UnitModel {
   activeCalls: Record<string, ActiveCall>
   /** The unit's most recent failed call, until a later call of the same role succeeds. */
   lastFailure: { role: Role; purpose: string; error: string; seq: number; ts: string } | null
+  /** Held: waiting on the user's note or Stop, with no approval open (unit_held until unit_released). */
+  held: { seq: number; ts: string; reason: string } | null
   /** Roles that gave up (driver_failed) and wait for the user's Retry; retried ones are dropped. */
   driverFailures: DriverFailureModel[]
   /** Last seq each meta-system role (or the leaf) was active. Drives the S2–S5 dots. */

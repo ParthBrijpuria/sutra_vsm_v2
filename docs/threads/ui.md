@@ -134,6 +134,16 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - Checked in light and dark. 45 vitest tests; mock e2e 5/5, live e2e 5/5.
   - Core 92d87d0 (entry_point is relative to the root unit's folder until publish) needs no UI change: the card shows the workspace path after publish, and Open and Show in folder resolve on the server.
   - Process note: a TaskStop of a background `npx vite preview` left node.exe orphaned (Windows doesn't stop grandchildren). I killed it by the exact PID after checking its command line (`vite preview --port 5294`). The rule stands: only own PIDs, checked first.
+- **Held units** (core a941f96): `unit_held` sets `UnitModel.held` and `unit_released` clears it.
+  - A held unit counts as needing the user: sidebar badge, the Approvals tab count, and a waiting chip "Backend is waiting for your note". The chip's Write button opens the unit with the note box focused.
+  - Graph card: amber tint and a "needs your note" badge, with the reason in its tooltip.
+  - `HeldCard` (unit detail Overview, plus the top of the Approvals tab's "Waiting for you"):
+    - "Waiting for your note", the reason, and a note box. Send note stays disabled until the note has text; Ctrl/Cmd+Enter sends.
+    - Stop asks for confirmation first.
+    - Both are disabled while replaying.
+  - Timeline: "Backend is waiting for your note: …", then "You sent Backend a note: …", "You stopped Backend" or "Backend picked up new work and carries on". Scrubber markers "Waiting for your note" and "Unit stopped".
+  - Source: `sendUnitNote` → `POST /units/{uid}/note {note}` and `stopUnit` → `POST /units/{uid}/stop`, with toasts on failure. Engine's routes are pending; the mock emits `unit_released` and refuses an empty note or a unit that isn't held.
+  - 48 vitest tests; mock e2e 5/5, live e2e 5/5. Checked in light and dark. The screenshot script spawned `vite preview` itself and killed that child.
 
 ## In progress
 
@@ -141,7 +151,7 @@ Nothing.
 
 ## Waiting on others (not blocking)
 
-Nothing.
+- Engine: `POST /api/projects/{id}/units/{uid}/note {note}` and `.../stop` for held units. The UI calls them already; the mock stands in until they land.
 
 ## Questions for the orchestrator
 

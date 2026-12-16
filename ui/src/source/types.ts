@@ -56,6 +56,10 @@ export interface SutraSource {
   deliverableRunLog(projectId: string, runId: string): Promise<string>
   transcript(projectId: string, unitId: string): Promise<TranscriptLine[]>
   /** Re-run a role that gave up (driver_failed). */
+  /** Release a held unit with the user's note (non-empty). */
+  sendUnitNote(projectId: string, unitId: string, note: string): Promise<void>
+  /** Stop a held unit. */
+  stopUnit(projectId: string, unitId: string): Promise<void>
   retryUnit(projectId: string, unitId: string, failureSeq: number): Promise<unknown>
   report(projectId: string): Promise<string>
 

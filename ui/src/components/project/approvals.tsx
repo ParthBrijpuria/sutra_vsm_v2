@@ -10,6 +10,14 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Empty, Section } from '@/components/common/bits'
+import { HeldCard } from './held'
+
+/** Units on hold, waiting for the user's note or Stop (oldest hold first). */
+export function heldUnits(s: SutraState) {
+  return Object.values(s.units)
+    .filter((u) => u.held)
+    .sort((a, b) => a.held!.seq - b.held!.seq)
+}
 
 export function pendingApprovals(s: SutraState): ApprovalModel[] {
   return s.approvalOrder.map((id) => s.approvals[id]).filter((a) => a.status === 'pending')
@@ -24,6 +32,7 @@ export function optionApproves(option: string) {
 
 export function ApprovalsPanel({ state, projectId }: { state: SutraState; projectId: string }) {
   const pending = pendingApprovals(state)
+  const held = heldUnits(state)
   const resolved = state.approvalOrder
     .map((id) => state.approvals[id])
     .filter((a) => a.status !== 'pending')
@@ -40,6 +49,18 @@ export function ApprovalsPanel({ state, projectId }: { state: SutraState; projec
       )}
       <Section title="Waiting for you">
         <AnimatePresence initial={false}>
+          {held.map((u) => (
+            <motion.div
+              key={`held-${u.id}`}
+              layout
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, height: 0, marginTop: 0 }}
+              transition={{ duration: 0.2 }}
+            >
+              <HeldCard unit={u} projectId={projectId} showUnit />
+            </motion.div>
+          ))}
           {pending.map((a) => (
             <motion.div
               key={a.id}
@@ -53,7 +74,7 @@ export function ApprovalsPanel({ state, projectId }: { state: SutraState; projec
             </motion.div>
           ))}
         </AnimatePresence>
-        {pending.length === 0 && <Empty className="py-6">Nothing needs your approval.</Empty>}
+        {pending.length === 0 && held.length === 0 && <Empty className="py-6">Nothing needs you right now.</Empty>}
       </Section>
       {resolved.length > 0 && (
         <Section title="Decided">

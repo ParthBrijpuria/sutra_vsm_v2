@@ -24,6 +24,7 @@ function newUnit(id: string, seq: number, ts: string): UnitModel {
     contract: null,
     contractVersions: [],
     contractReviews: [],
+    held: null,
     analysis: null,
     createdSeq: seq,
     createdTs: ts,
@@ -199,6 +200,16 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       u.contractVersions.push({ seq: e.seq, ts: e.ts, contract: e.contract })
       touch(s, id, e)
       if (e.unit_id) markActive(s, s.units[id].parentId ?? id, 's3', e.seq)
+      break
+    }
+    case 'unit_held': {
+      unit(s, e.unit_id!, e).held = { seq: e.seq, ts: e.ts, reason: e.reason }
+      touch(s, e.unit_id, e)
+      break
+    }
+    case 'unit_released': {
+      unit(s, e.unit_id!, e).held = null
+      touch(s, e.unit_id, e)
       break
     }
     case 'contract_review_requested': {

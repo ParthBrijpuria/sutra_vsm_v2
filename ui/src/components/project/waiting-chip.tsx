@@ -7,7 +7,7 @@ import { designReady, getStore, pendingForUser } from '@/store/store'
 import { plural } from '@/lib/format'
 
 /** What the project is waiting on from the user, if anything. */
-export function waitingOn(s: SutraState, id = s.project.id): { kind: 'failure' | 'answer' | 'design' | 'approvals'; text: string; action: string; go: () => void } | null {
+export function waitingOn(s: SutraState, id = s.project.id): { kind: 'failure' | 'held' | 'answer' | 'design' | 'approvals'; text: string; action: string; go: () => void } | null {
   if (pendingForUser(s) === 0) return null
 
   const failed = Object.values(s.units).find((u) => u.driverFailures.length > 0)
@@ -20,6 +20,20 @@ export function waitingOn(s: SutraState, id = s.project.id): { kind: 'failure' |
       go: () => {
         if (document.querySelector('[data-testid=intake]')) focusSoon('[data-testid=call-failure] button')
         else navigate({ name: 'project', projectId: id, unitId: failed.id, view: null })
+      },
+    }
+  }
+  const held = Object.values(s.units)
+    .filter((u) => u.held)
+    .sort((a, b) => a.held!.seq - b.held!.seq)[0]
+  if (held) {
+    return {
+      kind: 'held',
+      text: `${held.title} is waiting for your note`,
+      action: 'Write',
+      go: () => {
+        navigate({ name: 'project', projectId: id, unitId: held.id, view: null })
+        setTimeout(() => focusSoon(`[data-testid=held-${held.id}] textarea`), 250)
       },
     }
   }

@@ -245,6 +245,7 @@ function nodeData(
       const st = stallOf(u)
       return st ? `${st.failure.role.toUpperCase()}: ${st.failure.error}` : null
     })(),
+    held: u.held?.reason ?? null,
     activeRole: calls[0]?.role ?? null,
     budgetUsed: used,
     budgetLabel: budgetLabel(used, spent.cost_usd, total.cost, spent.turns, total.turns, total.secs),

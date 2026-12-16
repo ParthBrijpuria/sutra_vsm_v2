@@ -2,7 +2,7 @@ import { memo, useContext, useEffect, useState } from 'react'
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { motion } from 'motion/react'
 import { STATE_COLOR } from './colors'
-import { Check, CircleAlert, Pause, X, Lock } from 'lucide-react'
+import { Check, CircleAlert, Hand, Pause, X, Lock } from 'lucide-react'
 import type { CheckLevel, Role, UnitState } from '@/contracts/types'
 import { cn } from '@/lib/utils'
 import { STATE_LABEL, ROLE_LABEL } from '@/model/labels'
@@ -29,6 +29,8 @@ export interface UnitNodeData extends Record<string, unknown> {
   purpose: string | null
   /** The last call failed and nothing is running: shown as a quiet warning on the card. */
   callFailed: string | null
+  /** Held: waiting on the user's note or Stop (the reason, for the tooltip). */
+  held: string | null
   activeRole: Role | null
   budgetUsed: number
   budgetLabel: string
@@ -123,6 +125,7 @@ export const UnitNode = memo(function UnitNode({ data }: NodeProps<UnitNodeType>
           data.failed && 'border-failed/70 bg-[color-mix(in_oklch,var(--panel),var(--state-failed)_6%)]',
           data.signal && !data.failed && 'border-failed/60',
           data.blocked && !data.failed && 'border-dashed border-blocked/70',
+          data.held && !data.failed && 'border-blocked/70 bg-[color-mix(in_oklch,var(--panel),var(--state-blocked)_5%)]',
         )}
       >
         {tier === 'far' ? (
@@ -160,6 +163,12 @@ export const UnitNode = memo(function UnitNode({ data }: NodeProps<UnitNodeType>
                 <span className="flex shrink-0 items-center gap-1 text-failed" title={data.callFailed}>
                   <CircleAlert className="size-3" />
                   <span className="text-[10.5px]">call failed</span>
+                </span>
+              )}
+              {data.held && (
+                <span className="flex shrink-0 items-center gap-1 font-medium text-blocked" title={data.held} data-testid="held-badge">
+                  <Hand className="size-3" />
+                  <span className="text-[10.5px]">needs your note</span>
                 </span>
               )}
               {data.paused && <Pause className="size-3 shrink-0 text-blocked" />}

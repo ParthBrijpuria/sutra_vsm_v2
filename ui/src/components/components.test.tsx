@@ -252,6 +252,39 @@ describe('Contract reviews', () => {
   })
 })
 
+describe('Held unit', () => {
+  it('asks for a note, sends it only when non-empty, and confirms Stop', async () => {
+    const { source } = quietStore()
+    const note = vi.spyOn(source, 'sendUnitNote').mockResolvedValue(undefined)
+    const stop = vi.spyOn(source, 'stopUnit').mockResolvedValue(undefined)
+    const s = foldUntil('split')
+    const last = FIXTURES.split.at(-1)!
+    applyEvent(s, { ...last, seq: last.seq + 1, unit_id: 'u-be', type: 'unit_held', reason: 'Audits keep failing on c1.', needs: 'note_or_stop' } as SutraEvent)
+    render(
+      <TooltipProvider>
+        <ApprovalsPanel state={s} projectId="p-split" />
+      </TooltipProvider>,
+    )
+    const card = screen.getByTestId('held-u-be')
+    expect(card).toHaveTextContent('Waiting for your note')
+    expect(card).toHaveTextContent('Backend')
+    expect(card).toHaveTextContent('Audits keep failing on c1.')
+    const send = within(card).getByRole('button', { name: /Send note/ })
+    expect(send).toBeDisabled()
+    const user = userEvent.setup()
+    await user.type(within(card).getByRole('textbox', { name: 'Note for Backend' }), '   ')
+    expect(send).toBeDisabled()
+    await user.type(within(card).getByRole('textbox', { name: 'Note for Backend' }), 'Use integer paise')
+    await user.click(send)
+    expect(note).toHaveBeenLastCalledWith('p-split', 'u-be', 'Use integer paise')
+    await user.click(within(card).getByRole('button', { name: /Stop Backend/ }))
+    expect(stop).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(stop).toHaveBeenLastCalledWith('p-split', 'u-be')
+    expect(screen.queryByText('Nothing needs you right now.')).toBeNull()
+  })
+})
+
 describe('Intake', () => {
   it('collects answers and sends them', async () => {
     const { source } = quietStore()

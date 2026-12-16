@@ -239,7 +239,8 @@ export interface SidebarItem {
 export function pendingForUser(s: SutraState): number {
   let n = s.approvalOrder.filter((id) => s.approvals[id].status === 'pending').length
   // A role that gave up waits for the user's Retry (or a change request), like an approval.
-  for (const u of Object.values(s.units)) n += u.driverFailures.length
+  // So does a held unit: it waits for the user's note or Stop.
+  for (const u of Object.values(s.units)) n += u.driverFailures.length + (u.held ? 1 : 0)
   if (s.project.status === 'intake' && !s.project.cancelled) {
     if (s.intake.questions.length > 0 && !s.intake.answers) n += 1
     const designApproval = s.approvalOrder.some((id) => s.approvals[id].kind === 'design')

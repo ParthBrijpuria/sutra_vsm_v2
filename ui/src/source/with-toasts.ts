@@ -18,6 +18,8 @@ const ACTION: Partial<Record<keyof SutraSource, string>> = {
   stopDeliverableRun: "Couldn't stop the run",
   report: "Couldn't load the run report",
   retryUnit: "Couldn't retry",
+  sendUnitNote: "Couldn't send your note",
+  stopUnit: "Couldn't stop the unit",
 }
 
 /**

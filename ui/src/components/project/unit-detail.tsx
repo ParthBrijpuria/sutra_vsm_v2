@@ -12,6 +12,7 @@ import { BudgetTable, CallFailure, Chip, Empty, Mono, Section } from '@/componen
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { STATE_COLOR } from '@/components/graph/colors'
 import { Timeline } from './timeline'
+import { HeldCard } from './held'
 import { AuditBody, ContractChanges, ContractReviews, RevisedBadge, openReviewOf } from './contract-parts'
 
 const TABS = ['Overview', 'Events', 'Outputs', 'Transcript'] as const
@@ -131,6 +132,7 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
   return (
     <div className="space-y-6 p-4">
       <CallFailure unit={unit} projectId={projectId} />
+      <HeldCard unit={unit} projectId={projectId} />
       {calls.length > 0 && (
         <Section title="Working now">
           {calls.map((call) => (
