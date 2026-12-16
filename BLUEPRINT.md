@@ -56,6 +56,7 @@ sutra_vsm_2/
 8. **Nothing from FUTURE_FEATURES.md.** If something seems necessary, raise it instead.
 9. **Saving Claude usage:** purely mechanical work may go to the Antigravity CLI (`agy`) under the rules in [docs/agy.md](docs/agy.md). **All logical work is done by Opus** (the user's rule), and every line agy writes is reviewed and committed by the thread itself.
 10. **Never `git stash`, `git reset` or `git checkout -- .`** in this shared folder: it would take other threads' uncommitted work with it.
+11. **Check before you Write a new file, and commit new files early.** Untracked files are not in git, so overwriting another thread's new file destroys it.
 
 ---
 
