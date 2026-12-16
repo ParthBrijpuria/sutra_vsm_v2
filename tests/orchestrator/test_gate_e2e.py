@@ -4,7 +4,7 @@ and Runtime's scripted `FakeRunner` (no real CLI). Tool calls in the script run 
 
 The run: intake -> design approval -> split into two children -> child identities -> S2 blocking
 -> leaf work, interface publish, unblock -> both deliverables submitted -> each child's S3* audit
--> root S3 integrates -> root S3* audit (with output/deliverable.json) -> everything Final -> Ready.
+-> root S3 integrates -> root S3* audit (with units/root/output/deliverable.json) -> everything Final -> Ready.
 The rework path: the first root audit fails and blames the frontend; root S3 routes the rework;
 the frontend fixes and resubmits; it is audited again, re-integrated, and the root passes.
 """
@@ -133,8 +133,10 @@ def write_workspace(ws) -> None:
         API_PATH: json.dumps({"openapi": "3.1.0", "paths": {}}),
         "units/root/backend/server.py": "print('api')\n",
         "units/root/frontend/index.html": "<h1>Expenses</h1>\n",
-        "output/deliverable.json": json.dumps({"summary": "An expense-sharing app", "items": [
-            {"name": "Expense app", "type": "static_site", "entry_point": "units/root/frontend/index.html"}]}),
+        # the root's output (entry points relative to its folder), published to <workspace>/output/ on Final
+        "units/root/output/index.html": "<h1>Expenses</h1>\n",
+        "units/root/output/deliverable.json": json.dumps({"summary": "An expense-sharing app", "items": [
+            {"name": "Expense app", "type": "static_site", "entry_point": "output/index.html"}]}),
     }
     for rel, text in files.items():
         f = ws / rel
@@ -223,7 +225,9 @@ async def test_gate_audits_integration_ready(make_engine, new_project, tmp_path,
         mine = [st for u, st in states if u == child]
         assert mine[-3:] == [UnitState.DELIVERED, UnitState.ACCEPTED, UnitState.FINAL]
     assert workspace.labels == ["intake approved", "final"]
-    assert s.manifest is not None and s.manifest.items[0].entry_point == "units/root/frontend/index.html"
+    assert s.manifest is not None and s.manifest.items[0].entry_point == "output/index.html"
+    out = tmp_path / "p-test" / "output"  # the root's output folder is published to the workspace on Final
+    assert (out / "index.html").is_file() and (out / "deliverable.json").is_file()
     assert s.run_report_path and (tmp_path / "p-test" / s.run_report_path).is_file()
     # accepted children returned their leftovers to the root
     for child in (BACKEND, FRONTEND):

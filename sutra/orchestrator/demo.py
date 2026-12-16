@@ -12,7 +12,8 @@ deliverable manifest, plus questions, change requests, rework and failure analys
 - Leaf turns act through the same Sutra tool handlers a real session uses. The leaf writes its
   file, publishes the interfaces it provides (after writing them) and submits. A consumer whose
   input isn't published yet only reports progress and waits for "inputs available".
-- Root integration writes `output/result.md` and `output/deliverable.json`.
+- Root integration writes `output/result.md` and `output/deliverable.json` in the root's folder
+  (`units/root/output/`); VSM publishes that folder to `<workspace>/output/` when the root passes.
 
 Each turn costs `cost_usd` and one turn, and takes `delay_s`, so the UI shows work happening.
 It is for UI development and demos only; nothing here decides anything for a real project.
@@ -32,12 +33,14 @@ from sutra.core.documents import RubricFactor
 from sutra.core.domain import Role
 from sutra.core.protocols import AgentResult, AgentSessionSpec, AgentTurn, EventStore
 from sutra.mcp.handlers import SutraToolHandlers, ToolContext
+from sutra.orchestrator.engine import ROOT_PATH
 
 INTERFACE_ID = "i-notes"
 CHILD_SHARE = 0.3  # of the root's allocation, per child (two children fit in the 85% outside the reserve)
 
 
-TICKER = "output/ticker.py"
+OUTPUT_DIR = "output"
+TICKER = f"{OUTPUT_DIR}/ticker.py"
 TICKER_CODE = "import time; [(print('tick', i, flush=True), time.sleep(0.25)) for i in range(40)]"
 
 
@@ -158,9 +161,10 @@ class DemoRunner:
         if waiting and purpose != "inputs available":
             await self.tools.call(ctx, "report_progress", {"text": f"Waiting for {', '.join(waiting)}"})
             return json.dumps({"status": "waiting_for_inputs", "note": "waiting for inputs"})
-        unit_path = f.unit_paths.get(spec.unit_id, "units/root")
+        unit_path = f.unit_paths.get(spec.unit_id, ROOT_PATH)
         title = f.titles.get(spec.unit_id, spec.unit_id)
-        rel = f"{unit_path}/{slug(title) or 'work'}.md"
+        is_root = f.parents.get(spec.unit_id) is None  # the root does the work itself: its file is the output
+        rel = f"{unit_path}/{OUTPUT_DIR + '/' if is_root else ''}{slug(title) or 'work'}.md"
         write(ws / rel, f"# {title}\n\nDemo output for: {f.contract_goal(spec.unit_id) or f.goal}\n\n"
                         f"Turn: {purpose or 'work'}\n")
         for spec_ in f.provides(spec.unit_id):
@@ -168,8 +172,8 @@ class DemoRunner:
                   else f"Notes from {title}\n")
             await self.tools.call(ctx, "publish_interface", {"interface_id": spec_["id"], "path": spec_["path"]})
         paths = [rel]
-        if f.parents.get(spec.unit_id) is None:  # the root does the work itself: it writes the manifest too
-            paths += self._manifest(ws, rel)
+        if is_root:  # it writes the manifest too; entry points are relative to its folder
+            paths += self._manifest(ws / unit_path, rel.removeprefix(unit_path + "/"))
         await self.tools.call(ctx, "submit_deliverable", {"summary": f"{title}: done (demo)", "paths": paths})
         return json.dumps({"status": "submitted", "note": "submitted"})
 
@@ -180,17 +184,18 @@ class DemoRunner:
         parts = [p for c in f.children(f.unit_id) for p in f.delivered.get(c, [])]
         body = "\n\n".join((ws / p).read_text(encoding="utf-8", errors="replace") for p in parts
                            if (ws / p).is_file() and p.endswith(".md"))
-        write(ws / "output" / "result.md", f"# {f.goal}\n\n{body or 'Demo result.'}\n")
+        root = ws / f.unit_paths.get(f.unit_id, ROOT_PATH)
+        write(root / OUTPUT_DIR / "result.md", f"# {f.goal}\n\n{body or 'Demo result.'}\n")
         return {"summary": "Integrated everything into output/result.md (demo)",
-                "paths": ["output/result.md", *self._manifest(ws, "output/result.md")]}
+                "paths": ["output/result.md", *self._manifest(root, "output/result.md")]}
 
     @staticmethod
-    def _manifest(ws: Path, entry_point: str) -> list[str]:
+    def _manifest(root: Path, entry_point: str) -> list[str]:
         """A document plus a script whose Run prints a tick every 0.25 s for 10 s and exits 0, so
         `sutra --fake` exercises Run, Stop and the saved log. One line, and the interpreter by its full
-        path, so it runs through cmd.exe with no Python on PATH."""
-        write(ws / TICKER, TICKER_CODE + "\n")
-        write(ws / "output" / "deliverable.json", json.dumps({
+        path, so it runs through cmd.exe with no Python on PATH. Paths are relative to the root's folder."""
+        write(root / TICKER, TICKER_CODE + "\n")
+        write(root / OUTPUT_DIR / "deliverable.json", json.dumps({
             "summary": "Demo deliverable", "items": [
                 {"name": "Result", "type": "document", "entry_point": entry_point,
                  "description": "Made by sutra --fake: placeholder content"},

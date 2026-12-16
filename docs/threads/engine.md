@@ -264,6 +264,12 @@ startup check for the Claude CLI.
     agent should hear about it at manifest validation (VSM's `read_manifest` / `check_manifest`), so the
     rework loop fixes it before Final. Asked VSM through the orchestrator.
 
+- **Output layout (VSM 2ad1433):** the DemoRunner, the gate e2e and scenarios 6 and 8 write the root's output
+  to `units/root/output/` (manifest included; entry points `output/...`, relative to the root's folder). A root
+  that does the work itself writes its file there too. Children keep writing in their own folders. The demo and
+  gate tests check the published `<workspace>/output/` copy. VSM was told in vsm.md that its transitional
+  fallback can go.
+
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
   A driver may define `target_unit(event, state) -> unit_id | list[unit_id] | None` (state =

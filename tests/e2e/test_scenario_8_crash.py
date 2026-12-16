@@ -25,7 +25,7 @@ BUDGET = {"cost_usd": 4.0, "turns": 200, "seconds": 3600}
 REAL_BUDGET = {"cost_usd": 1.2, "turns": 120, "seconds": 2400}
 GOAL = "Write a river poem and a page of river facts"
 REAL_GOAL = ("Write two files: poem.md, an 8-line poem about rivers, and facts.md, five short facts about rivers. "
-             "Also write output/deliverable.json listing both as documents. Keep it small.")
+             "The deliverable is both files in output/, listed in output/deliverable.json. Keep it small.")
 AC = [{"id": "a1", "description": "The file exists and fits the goal", "check": ""}]
 
 
@@ -79,8 +79,9 @@ def test_scenario_8_crash_restart_replay_resume(live):
     srv = live.server(fake_script=fake_script())
     ws = live.workspace()
     if not live.real:
-        write_files(ws, {"poem.md": "Rivers run\n", "facts.md": "1. Rivers flow downhill.\n",
-                         "output/deliverable.json": manifest("poem.md")})
+        write_files(ws / "units/root", {f"{POEM}/poem.md": "Rivers run\n", f"{FACTS}/facts.md": "1. Rivers flow downhill.\n",
+                                        "output/poem.md": "Rivers run\n", "output/facts.md": "1. Rivers flow downhill.\n",
+                                        "output/deliverable.json": manifest("output/poem.md")})
     srv.start()
     p = live.create_project(srv, goal=REAL_GOAL if live.real else GOAL,
                             budget=REAL_BUDGET if live.real else BUDGET, approver=Approver())

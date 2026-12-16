@@ -43,7 +43,8 @@ async def test_any_goal_runs_to_ready(make_engine, tmp_path, goal):
     assert all(u.state == UnitState.FINAL for u in s.units.values())
     assert len(s.units) == 3 and s.manifest is not None and s.run_report_path
     assert s.interfaces["i-notes"].spec.provider == "u-groundwork"
-    assert goal in (tmp_path / "ws" / "output" / "result.md").read_text(encoding="utf-8")
+    assert (tmp_path / "ws" / "units" / "root" / "output" / "deliverable.json").is_file()  # the root's own output
+    assert goal in (tmp_path / "ws" / "output" / "result.md").read_text(encoding="utf-8")  # published on Final
     ticker = next(i for i in s.manifest.items if i.run_command)  # so sutra --fake exercises Run/Stop/log
     assert ticker.run_command == ticker_command() and (tmp_path / "ws" / ticker.entry_point).is_file()
 

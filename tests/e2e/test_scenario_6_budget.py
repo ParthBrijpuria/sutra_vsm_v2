@@ -23,11 +23,11 @@ TOP_UP = {"cost_usd": 0.5, "turns": 50, "seconds": 1800}
 REAL_BUDGET = {"cost_usd": 0.35, "turns": 40, "seconds": 1800}
 REAL_TOP_UP = {"cost_usd": 0.6, "turns": 60, "seconds": 1800}
 
-GOAL = "Write a short guide to brewing green tea in guide.md"
-REAL_GOAL = ("Write guide.md: a thorough, 3,000-word guide to brewing green tea, with ten sections (history, "
+GOAL = "Write a short guide to brewing green tea in output/guide.md"
+REAL_GOAL = ("Write output/guide.md: a thorough, 3,000-word guide to brewing green tea, with ten sections (history, "
              "varieties, water, temperature, timing, vessels, re-steeping, storage, food pairing, mistakes), "
-             "each with a worked example. Also write output/deliverable.json listing guide.md as a document.")
-FIX = "Make guide.md a short 150-word guide instead, and finish it."
+             "each with a worked example. Also write output/deliverable.json listing it as a document.")
+FIX = "Make output/guide.md a short 150-word guide instead, and finish it."
 
 AUDIT_PASS = {"unit_id": ROOT, "level": "root", "passed": True, "summary": "guide checked",
               "results": [{"criterion_id": c, "passed": True, "evidence": "read it"} for c in ROOT_CRITERIA],
@@ -54,7 +54,7 @@ def fake_script() -> list[dict]:
             "suggestions": [{"title": "Shorten it", "change_request": FIX}]}),
         step("s5", ROOT, "classify follow-up", structured={"kind": "change_request", "reason": "asks for a change"}),
         step("leaf", ROOT, "change request", tools=[
-            ("submit_deliverable", {"summary": "Short guide written", "paths": ["guide.md"]})]),
+            ("submit_deliverable", {"summary": "Short guide written", "paths": ["output/guide.md"]})]),
         step("s3*", ROOT, "audit", structured=AUDIT_PASS),
     ]
 
@@ -63,8 +63,8 @@ def test_scenario_6_budget_exhaustion_then_fix(live):
     srv = live.server(fake_script=fake_script())
     ws = live.workspace()
     if not live.real:  # what the scripted leaf "wrote"
-        write_files(ws, {"guide.md": "# Green tea\nUse water at 80 C for 2 minutes.\n",
-                         "output/deliverable.json": manifest("guide.md")})
+        write_files(ws / "units/root", {"output/guide.md": "# Green tea\nUse water at 80 C for 2 minutes.\n",
+                                        "output/deliverable.json": manifest("output/guide.md")})
     srv.start()
     # the human continues when told the budget is low; with nothing left the project fails
     approver = Approver(intake_answers=["Beginners"], signals={"low_budget": "continue"})

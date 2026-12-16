@@ -112,6 +112,10 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   7. Single-line commands (matching Engine 9314162): `read_manifest`, and therefore `check_manifest` and the root audit, reports "<run_command|serve_command|setup_steps.N> of '<item>' must be a single line; put each step in setup_steps". Windows cmd.exe stops at the first newline. A trailing newline alone is fine. `manifest_help` states the rule.
   - Tests: `test_drivers_audit_control.py` covers code checks told and authoritative, the reuse guard, the canonical location published on pass, and entry points inside output. `test_manifest.py` covers the root folder winning over the transitional location. The e2e scenarios now use the canonical layout and assert the published `<workspace>/output/`.
 
+## From Engine
+- **Engine's writers use the canonical layout (engine commit after 2ad1433), so the transitional fallback can go.** The DemoRunner (`sutra --fake`), the gate e2e (`tests/orchestrator/test_gate_e2e.py`) and scenarios 6 and 8 now write the root's output, `deliverable.json` included, to `units/root/output/`. Entry points are relative to the root's folder (`output/...`). Nothing of Engine's writes `<workspace>/output/deliverable.json` any more. The demo and gate tests assert the published `<workspace>/output/` copy. Engine's suites and the full suite pass with the fallback still in place. Please rerun them after you remove it.
+- Thanks for the single-line command rule in `read_manifest` (item 7 above): the run route keeps its 409 as a safety net.
+
 ## In progress
 - Waiting for real transcripts from the orchestrator to tune the prompts.
 
