@@ -22,6 +22,9 @@ Things deliberately left out of v1, collected from the design interview ([DESIGN
 - **Reopen an earlier run's organisation tree** and resume its agents' sessions. _(Q48a)_
 - **Close or archive projects** (closing their CLI sessions), and an Archived section in the sidebar. _(Q56, Q61)_
 
+- **S5 settles S3/S4 deadlocks:** an event that wakes S5 when S3 and S4 keep disagreeing. The prompt and schema exist; decide the trigger once Phase 2 transcripts show real deadlocks. _(VSM Q13)_
+- **Re-sign contracts after an S3 ruling:** when a ruling changes a contract or interface, issue a new signed contract to the affected children. v1 records the ruling and posts it to the board only. _(VSM Q14)_
+
 ## Tools, safety and backends
 - **Codex CLI backend** alongside the Claude Code CLI. The CLI runner must stay swappable. _(Q14)_
 - **More connectors and tools** beyond what the Claude CLI provides. _(Q13)_
