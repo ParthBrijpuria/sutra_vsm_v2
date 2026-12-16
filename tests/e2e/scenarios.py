@@ -83,7 +83,7 @@ def _check_s1(s) -> None:
     assert s.root.kind == UnitKind.LEAF
     assert not calls(s, "split_proposed") and not calls(s, "split_decided")
     assert _audits(s, ROOT)[-1] is True
-    assert s.manifest.items[0].type.value == "document"
+    assert any(i.type.value == "document" for i in s.manifest.items)
 
 
 SCENARIO_1 = Scenario(
@@ -182,8 +182,8 @@ def _check_s2(s) -> None:
     assert published, "the provider published the interface"
     assert any(e.unit_id in iface.spec.consumers for e in calls(s, "unit_unblocked"))
     assert ("s3", ROOT, "integrate") in purposes(s)
-    item = s.manifest.items[0]
-    assert item.type.value == "web_app" and item.serve_command, "a localhost web app with a serve command"
+    assert any(i.type.value == "web_app" and i.serve_command for i in s.manifest.items), \
+        "a localhost web app with a serve command"
 
 
 SCENARIO_2 = Scenario(
@@ -427,15 +427,29 @@ def _failed_root_audit() -> dict:
     return a
 
 
+def _links_criteria(contract) -> set[str]:
+    """The cross-links criteria, by what they say: a real root S3 names criteria itself (real s4: "r2")."""
+    out = set()
+    for a in contract.acceptance:
+        text = f"{a.description} {a.check}".lower()
+        if ("link" in text or "href" in text) and ("about.html" in text or "menu.html" in text):
+            out.add(a.id)
+    return out
+
+
 def _check_s4(s) -> None:
     _ready_and_final(s)
-    root_audits = [e.result for e in calls(s, "audit_completed") if e.result.unit_id == ROOT]
-    assert root_audits[0].passed is False, "the first audit at the parent rejects the integrated work"
-    failed = {r.criterion_id for r in root_audits[0].results if not r.passed}
-    assert "c-links" in failed, f"rejected for the cross-links criterion, got {failed}"
-    assert root_audits[-1].passed is True
-    routed = [e for e in calls(s, "rework_routed") if e.from_unit_id == ROOT]
-    assert routed and {e.to_unit_id for e in routed} <= set(s.children[ROOT]), "rework went down to the children"
+    audits = [e for e in calls(s, "audit_completed") if e.result.unit_id == ROOT]
+    first = audits[0]
+    assert first.result.passed is False, "the first audit at the parent rejects the integrated work"
+    contract = [e.contract for e in calls(s, "contract_signed") if e.contract.unit_id == ROOT and e.seq < first.seq][-1]
+    links = _links_criteria(contract)
+    assert links, f"the root contract has a cross-links criterion: {[a.id for a in contract.acceptance]}"
+    failed = {r.criterion_id for r in first.result.results if not r.passed}
+    assert failed & links, f"rejected for the cross-links criterion {sorted(links)}, got {sorted(failed)}"
+    assert audits[-1].result.passed is True
+    routed = [e for e in calls(s, "rework_routed") if e.from_unit_id == ROOT and e.seq > first.seq]
+    assert routed and {e.to_unit_id for e in routed} <= {MENU, ABOUT}, "rework went down to the page units only"
     p = purposes(s)
     assert p.count(("s3", ROOT, "integrate")) >= 2
     for e in routed:

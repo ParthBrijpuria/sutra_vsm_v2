@@ -231,6 +231,10 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   - But `ReportDriver` rewrote the file in place at 160 (truncate, then write) as Ready was observed.
   - `report.write_atomic`: temp file + `os.replace` (retries briefly while a Windows reader holds the file); an identical report isn't rewritten.
   - Tests: `tests/vsm/test_report_write.py` (a concurrent reader never sees a partial report).
+- **Real s4-rejection: correct behaviour, the check failed on the id.** The real root S3 named the cross-links criterion "r2", not "c-links".
+  - `_check_s4` now finds it by what it says ("link"/"href" plus about.html/menu.html) in the root contract signed before the first root audit. It asserts that criterion failed, that rework after it went only to the page units, and that the last root audit passed.
+  - s1 and s2 now accept the expected manifest item anywhere in the list, not only first.
+  - Checked by replaying the kept real runs through the checks: s4a passes `_check_s4`, s3c passes `_check_s3`. The fake scripts keep their ids.
 
 ## From Engine
 - **Contract reviews and ephemeral turns (core 2e0d1bf):**
