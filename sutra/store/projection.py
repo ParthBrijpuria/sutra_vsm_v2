@@ -1,0 +1,540 @@
+"""Projections: the current state of a project, derived by folding its events in seq order.
+
+`ProjectState.apply` is the only place state is derived from events. The orchestrator,
+the API and crash recovery (Q39) all use it, so the live state and a replay can't disagree.
+It is pure and deterministic: no clocks, no I/O, no randomness.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Iterable
+from datetime import datetime
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from sutra.core import events as e
+from sutra.core.documents import (
+    BoardDecision,
+    ChangeRoute,
+    Conflict,
+    Contract,
+    DeliverableManifest,
+    FailureAnalysis,
+    FollowUpKind,
+    IdentityStatement,
+    IntakeQuestions,
+    InterfaceSpec,
+    Policy,
+    RubricVerdict,
+    S4Analysis,
+    SplitProposal,
+)
+from sutra.core.domain import (
+    BudgetBundle,
+    CheckLevel,
+    Project,
+    ProjectStatus,
+    Unit,
+    UnitBudget,
+    UnitState,
+)
+
+RECENT_EVENTS_PER_UNIT = 50
+
+
+class View(BaseModel):
+    """Mutable projection record (not a contract)."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+
+class ApprovalView(View):
+    request: e.ApprovalRequested
+    resolution: e.ApprovalResolved | None = None
+
+    @property
+    def pending(self) -> bool:
+        return self.resolution is None
+
+    @property
+    def id(self) -> str:
+        return self.request.approval_id
+
+
+class PermissionGrant(View):
+    """A standing permission from 'Allow for this unit' or 'Allow for this run' (Q33)."""
+
+    tool_name: str
+    scope: e.ApprovalScope
+    unit_id: str | None  # set for unit scope
+    approval_id: str
+
+
+class InterfaceView(View):
+    spec: InterfaceSpec
+    registered_by: str | None = None  # the unit whose S2 owns it
+    published: bool = False
+    path: str | None = None
+    problems: list[str] = Field(default_factory=list)
+
+
+class ConflictView(View):
+    conflict: Conflict
+    on_unit: str | None  # the unit whose S2 handles it
+    detected_by: str
+    resolved: bool = False
+    resolution: str = ""
+    escalated_to_s3: bool = False
+
+
+class FollowUpView(View):
+    id: str
+    text: str
+    received_seq: int
+    kind: FollowUpKind | None = None
+    reason: str = ""
+    overridden_by_user: bool = False
+    answer: str | None = None
+
+
+class ChangeRequestStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+
+
+class ChangeRequestView(View):
+    id: str
+    follow_up_id: str
+    text: str
+    position: int
+    status: ChangeRequestStatus = ChangeRequestStatus.QUEUED
+    routes: list[ChangeRoute] = Field(default_factory=list)
+    top_up: BudgetBundle | None = None
+
+
+class ProjectState:
+    """Everything known about one project at some seq. Build with `ProjectState.from_events`."""
+
+    def __init__(self) -> None:
+        self.last_seq = 0
+        self.project: Project | None = None
+        self.organisation_policy: Policy | None = None
+        self.goal_brief: Policy | None = None
+        self.initial_budget: BudgetBundle | None = None
+        self.cancelled = False
+
+        # intake
+        self.intake_questions: IntakeQuestions | None = None
+        self.intake_answers: list[str] | None = None
+        self.identity: IdentityStatement | None = None
+        self.design: e.DesignProposed | None = None
+        self.design_decision: e.DesignDecided | None = None
+
+        # organisation
+        self.units: dict[str, Unit] = {}
+        self.children: dict[str, list[str]] = {}
+        self.policies: dict[str, Policy] = {}
+        self.contracts: dict[str, Contract] = {}
+        self.analyses: dict[str, S4Analysis] = {}
+        self.pending_splits: dict[str, e.SplitProposed] = {}
+        self.split_verdicts: dict[str, RubricVerdict] = {}
+        self.cancelled_units: set[str] = set()
+
+        # coordination
+        self.interfaces: dict[str, InterfaceView] = {}
+        self.blocked: dict[str, list[str]] = {}
+        self.boards: dict[str, list[BoardDecision]] = {}
+        self.conflicts: dict[str, ConflictView] = {}
+
+        # work and audit
+        self.submissions: dict[str, e.DeliverableSubmitted] = {}
+        self.audits: dict[str, list[e.AuditCompleted]] = {}
+        self.audit_failures_in_row: dict[str, int] = {}
+        self.rework_reason: dict[str, str] = {}
+
+        # budget
+        self.budgets: dict[str, UnitBudget] = {}
+
+        # signals, approvals, runner
+        self.signals: dict[str, e.AlgedonicSignalRaised] = {}
+        self.approvals: dict[str, ApprovalView] = {}
+        self.grants: list[PermissionGrant] = []
+        self.policy_violations: list[e.PolicyViolationBlocked] = []
+        self.calls_in_flight: dict[str, e.AgentCallStarted] = {}
+        self.rate_limited_until: datetime | None = None
+        self.rate_limited = False
+
+        # follow-ups
+        self.follow_ups: dict[str, FollowUpView] = {}
+        self.change_requests: dict[str, ChangeRequestView] = {}
+
+        # workspace and outputs
+        self.snapshots: list[e.WorkspaceSnapshotted] = []
+        self.manifest: DeliverableManifest | None = None
+        self.failure: FailureAnalysis | None = None
+        self.run_report_path: str | None = None
+
+        self.recent: dict[str | None, deque[e.EventBase]] = {}
+
+    # ------------------------------------------------------------ building
+    @classmethod
+    def from_events(cls, events: Iterable[e.EventBase]) -> ProjectState:
+        state = cls()
+        for ev in events:
+            state.apply(ev)
+        return state
+
+    def apply(self, ev: e.EventBase) -> None:
+        if ev.seq <= self.last_seq:
+            raise ValueError(f"event seq {ev.seq} is not after {self.last_seq}: events must be applied in order")
+        if self.project is not None and ev.project_id != self.project.id:
+            raise ValueError(f"event for project {ev.project_id} applied to {self.project.id}")
+        self.last_seq = ev.seq
+        handler = getattr(self, "_on_" + ev.type, None)  # type: ignore[attr-defined]
+        if handler is not None:
+            handler(ev)
+        self.recent.setdefault(ev.unit_id, deque(maxlen=RECENT_EVENTS_PER_UNIT)).append(ev)
+
+    # ------------------------------------------------------------ queries
+    @property
+    def root(self) -> Unit | None:
+        if self.project is None or self.project.root_unit_id is None:
+            return None
+        return self.units.get(self.project.root_unit_id)
+
+    def ancestors(self, unit_id: str) -> list[str]:
+        """Ancestor ids from the parent up to the root."""
+        out: list[str] = []
+        parent = self.units[unit_id].parent_id
+        while parent is not None:
+            out.append(parent)
+            parent = self.units[parent].parent_id
+        return out
+
+    def subtree(self, unit_id: str) -> list[str]:
+        """The unit and every descendant, parents before children."""
+        out, stack = [], [unit_id]
+        while stack:
+            uid = stack.pop()
+            out.append(uid)
+            stack.extend(reversed(self.children.get(uid, [])))
+        return out
+
+    def is_paused(self, unit_id: str | None = None) -> bool:
+        """Paused if the project is paused or the unit or any ancestor is paused."""
+        if self.project is not None and self.project.paused:
+            return True
+        if unit_id is None:
+            return False
+        return any(self.units[u].paused for u in [unit_id, *self.ancestors(unit_id)])
+
+    def is_cancelled(self, unit_id: str | None = None) -> bool:
+        if self.cancelled:
+            return True
+        if unit_id is None:
+            return False
+        return any(u in self.cancelled_units for u in [unit_id, *self.ancestors(unit_id)])
+
+    def policy_chain(self, unit_id: str) -> list[Policy]:
+        """Organisation policy, goal brief, then each ancestor's child identity down to the unit's own."""
+        chain = [p for p in (self.organisation_policy, self.goal_brief) if p is not None]
+        for uid in [*reversed(self.ancestors(unit_id)), unit_id]:
+            if uid in self.policies:
+                chain.append(self.policies[uid])
+        return chain
+
+    def pending_approvals(self, unit_id: str | None = None) -> list[ApprovalView]:
+        return [a for a in self.approvals.values() if a.pending and (unit_id is None or a.request.unit_id == unit_id)]
+
+    def has_grant(self, tool_name: str, unit_id: str | None) -> bool:
+        for g in self.grants:
+            if g.tool_name != tool_name:
+                continue
+            if g.scope == e.ApprovalScope.RUN or (g.scope == e.ApprovalScope.UNIT and g.unit_id == unit_id):
+                return True
+        return False
+
+    def recent_events(self, unit_id: str | None) -> list[e.EventBase]:
+        return list(self.recent.get(unit_id, ()))
+
+    def queued_change_requests(self) -> list[ChangeRequestView]:
+        q = [c for c in self.change_requests.values() if c.status == ChangeRequestStatus.QUEUED]
+        return sorted(q, key=lambda c: c.position)
+
+    # ------------------------------------------------------------ project lifecycle
+    def _on_project_created(self, ev: e.ProjectCreated) -> None:
+        self.project = Project(id=ev.project_id, name=ev.name, goal=ev.goal, workspace=ev.workspace,
+                               status=ProjectStatus.INTAKE, created_at=ev.ts)
+        self.organisation_policy = ev.organisation_policy
+        self.goal_brief = ev.goal_brief
+        self.initial_budget = ev.budget
+
+    def _on_project_status_changed(self, ev: e.ProjectStatusChanged) -> None:
+        self._project().status = ev.status
+
+    def _on_project_paused(self, ev: e.ProjectPaused) -> None:
+        if ev.unit_id is None:
+            self._project().paused = True
+        else:
+            self.units[ev.unit_id].paused = True
+
+    def _on_project_resumed(self, ev: e.ProjectResumed) -> None:
+        if ev.unit_id is None:
+            self._project().paused = False
+        else:
+            self.units[ev.unit_id].paused = False
+
+    def _on_project_cancelled(self, ev: e.ProjectCancelled) -> None:
+        if ev.unit_id is None:
+            self.cancelled = True
+        else:
+            self.cancelled_units.add(ev.unit_id)
+
+    # ------------------------------------------------------------ intake
+    def _on_intake_questions_asked(self, ev: e.IntakeQuestionsAsked) -> None:
+        self.intake_questions = ev.questions
+
+    def _on_intake_answered(self, ev: e.IntakeAnswered) -> None:
+        self.intake_answers = ev.answers
+
+    def _on_identity_proposed(self, ev: e.IdentityProposed) -> None:
+        self.identity = ev.identity
+
+    def _on_design_proposed(self, ev: e.DesignProposed) -> None:
+        self.design = ev
+        self.design_decision = None
+        if ev.unit_id is not None:
+            self.analyses[ev.unit_id] = ev.analysis
+
+    def _on_design_decided(self, ev: e.DesignDecided) -> None:
+        self.design_decision = ev
+
+    # ------------------------------------------------------------ organisation
+    def _on_unit_created(self, ev: e.UnitCreated) -> None:
+        uid = self._unit_id(ev)
+        if uid in self.units:
+            raise ValueError(f"unit {uid} created twice")
+        if ev.parent_id is not None and ev.parent_id not in self.units:
+            raise ValueError(f"unit {uid} has unknown parent {ev.parent_id}")
+        self.units[uid] = Unit(id=uid, project_id=ev.project_id, parent_id=ev.parent_id, depth=ev.depth,
+                               title=ev.title, created_at=ev.ts, path=ev.path)
+        self.children[uid] = []
+        self.policies[uid] = ev.policy
+        if ev.parent_id is None:
+            self._project().root_unit_id = uid
+        else:
+            self.children[ev.parent_id].append(uid)
+
+    def _on_unit_kind_changed(self, ev: e.UnitKindChanged) -> None:
+        self.units[self._unit_id(ev)].kind = ev.kind
+
+    def _on_contract_signed(self, ev: e.ContractSigned) -> None:
+        uid = ev.contract.unit_id
+        self.contracts[uid] = ev.contract
+        if uid in self.units:
+            self.units[uid].contract_id = ev.contract.id
+
+    def _on_analysis_recorded(self, ev: e.AnalysisRecorded) -> None:
+        self.analyses[self._unit_id(ev)] = ev.analysis
+
+    def _on_split_proposed(self, ev: e.SplitProposed) -> None:
+        self.pending_splits[self._unit_id(ev)] = ev
+
+    def _on_split_decided(self, ev: e.SplitDecided) -> None:
+        uid = self._unit_id(ev)
+        self.pending_splits.pop(uid, None)
+        self.split_verdicts[uid] = ev.verdict
+
+    def _on_unit_state_changed(self, ev: e.UnitStateChanged) -> None:
+        unit = self.units[self._unit_id(ev)]
+        unit.state = ev.state
+        if ev.state == UnitState.WORKING:
+            # Rework or a change request: earlier approvals no longer hold (Q30).
+            unit.checks = {}
+        elif ev.state == UnitState.DELIVERED:
+            self.rework_reason.pop(unit.id, None)
+
+    def _on_check_recorded(self, ev: e.CheckRecorded) -> None:
+        self.units[self._unit_id(ev)].checks[CheckLevel(ev.level)] = ev.passed
+
+    # ------------------------------------------------------------ coordination
+    def _on_interface_registered(self, ev: e.InterfaceRegistered) -> None:
+        self.interfaces[ev.interface.id] = InterfaceView(spec=ev.interface, registered_by=ev.unit_id)
+
+    def _on_interface_published(self, ev: e.InterfacePublished) -> None:
+        view = self.interfaces.get(ev.interface_id)
+        if view is None:
+            return
+        view.published = ev.valid
+        view.path = ev.path
+        view.problems = list(ev.problems)
+
+    def _on_unit_blocked(self, ev: e.UnitBlocked) -> None:
+        self.blocked[self._unit_id(ev)] = list(ev.waiting_for)
+
+    def _on_unit_unblocked(self, ev: e.UnitUnblocked) -> None:
+        self.blocked.pop(self._unit_id(ev), None)
+
+    def _on_board_decision_posted(self, ev: e.BoardDecisionPosted) -> None:
+        self.boards.setdefault(ev.board_of, []).append(ev.decision)
+
+    def _on_conflict_raised(self, ev: e.ConflictRaised) -> None:
+        self.conflicts[ev.conflict.id] = ConflictView(conflict=ev.conflict, on_unit=ev.unit_id, detected_by=ev.detected_by)
+
+    def _on_conflict_resolved(self, ev: e.ConflictResolved) -> None:
+        view = self.conflicts.get(ev.conflict_id)
+        if view is not None:
+            view.resolved = True
+            view.resolution = ev.resolution
+            view.escalated_to_s3 = ev.escalated_to_s3
+
+    # ------------------------------------------------------------ work and audit
+    def _on_deliverable_submitted(self, ev: e.DeliverableSubmitted) -> None:
+        self.submissions[self._unit_id(ev)] = ev
+
+    def _on_audit_completed(self, ev: e.AuditCompleted) -> None:
+        uid = ev.result.unit_id
+        self.audits.setdefault(uid, []).append(ev)
+        self.audit_failures_in_row[uid] = 0 if ev.result.passed else self.audit_failures_in_row.get(uid, 0) + 1
+
+    def _on_rework_routed(self, ev: e.ReworkRouted) -> None:
+        self.rework_reason[ev.to_unit_id] = ev.reason
+
+    # ------------------------------------------------------------ budget (Q9, Q24, Q31)
+    def _on_budget_allocated(self, ev: e.BudgetAllocated) -> None:
+        uid = self._unit_id(ev)
+        b = self._budget(uid)
+        b.allocated = b.allocated + ev.amount
+        b.reserve = ev.reserve
+        if ev.from_unit_id is not None:
+            p = self._budget(ev.from_unit_id)
+            p.delegated = p.delegated + ev.amount
+
+    def _on_budget_consumed(self, ev: e.BudgetConsumed) -> None:
+        b = self._budget(self._unit_id(ev))
+        b.spent = b.spent + ev.amount
+
+    def _on_budget_returned(self, ev: e.BudgetReturned) -> None:
+        b = self._budget(self._unit_id(ev))
+        b.allocated = b.allocated - ev.amount
+        p = self._budget(ev.to_unit_id)
+        p.delegated = p.delegated - ev.amount
+
+    def _on_reserve_drawn(self, ev: e.ReserveDrawn) -> None:
+        p = self._budget(ev.from_unit_id)
+        p.reserve = p.reserve - ev.amount
+        p.delegated = p.delegated + ev.amount
+        b = self._budget(self._unit_id(ev))
+        b.allocated = b.allocated + ev.amount
+
+    def _on_budget_topped_up(self, ev: e.BudgetToppedUp) -> None:
+        uid = ev.unit_id or (self.project.root_unit_id if self.project else None)
+        if uid is None:
+            raise ValueError("budget top-up with no unit and no root")
+        b = self._budget(uid)
+        b.allocated = b.allocated + ev.amount
+        cr = self.change_requests.get(ev.change_request_id)
+        if cr is not None:
+            cr.top_up = ev.amount
+
+    # ------------------------------------------------------------ signals and approvals
+    def _on_algedonic_signal_raised(self, ev: e.AlgedonicSignalRaised) -> None:
+        self.signals[ev.signal_id] = ev
+
+    def _on_approval_requested(self, ev: e.ApprovalRequested) -> None:
+        self.approvals[ev.approval_id] = ApprovalView(request=ev)
+
+    def _on_approval_resolved(self, ev: e.ApprovalResolved) -> None:
+        view = self.approvals.get(ev.approval_id)
+        if view is None:
+            raise ValueError(f"approval {ev.approval_id} resolved before it was requested")
+        view.resolution = ev
+        req = view.request
+        if (req.kind == e.ApprovalKind.PERMISSION and ev.approved and req.tool_name
+                and ev.scope in (e.ApprovalScope.UNIT, e.ApprovalScope.RUN)):
+            self.grants.append(PermissionGrant(
+                tool_name=req.tool_name, scope=ev.scope,
+                unit_id=req.unit_id if ev.scope == e.ApprovalScope.UNIT else None, approval_id=ev.approval_id))
+
+    def _on_policy_violation_blocked(self, ev: e.PolicyViolationBlocked) -> None:
+        self.policy_violations.append(ev)
+
+    def _on_agent_call_started(self, ev: e.AgentCallStarted) -> None:
+        self.calls_in_flight[ev.call_id] = ev
+
+    def _on_agent_call_finished(self, ev: e.AgentCallFinished) -> None:
+        self.calls_in_flight.pop(ev.call_id, None)
+
+    def _on_rate_limit_paused(self, ev: e.RateLimitPaused) -> None:
+        self.rate_limited = True
+        self.rate_limited_until = ev.resume_at
+
+    def _on_rate_limit_resumed(self, ev: e.RateLimitResumed) -> None:
+        self.rate_limited = False
+        self.rate_limited_until = None
+
+    # ------------------------------------------------------------ follow-ups
+    def _on_follow_up_received(self, ev: e.FollowUpReceived) -> None:
+        self.follow_ups[ev.follow_up_id] = FollowUpView(id=ev.follow_up_id, text=ev.text, received_seq=ev.seq)
+
+    def _on_follow_up_classified(self, ev: e.FollowUpClassified) -> None:
+        f = self.follow_ups[ev.follow_up_id]
+        f.kind = ev.classification.kind
+        f.reason = ev.classification.reason
+        f.overridden_by_user = ev.overridden_by_user
+
+    def _on_question_answered(self, ev: e.QuestionAnswered) -> None:
+        self.follow_ups[ev.follow_up_id].answer = ev.answer
+
+    def _on_change_request_queued(self, ev: e.ChangeRequestQueued) -> None:
+        self.change_requests[ev.change_request_id] = ChangeRequestView(
+            id=ev.change_request_id, follow_up_id=ev.follow_up_id, text=ev.text, position=ev.position)
+
+    def _on_change_request_started(self, ev: e.ChangeRequestStarted) -> None:
+        self.change_requests[ev.change_request_id].status = ChangeRequestStatus.RUNNING
+
+    def _on_change_routed(self, ev: e.ChangeRouted) -> None:
+        self.change_requests[ev.change_request_id].routes.append(ev.route)
+
+    def _on_change_request_completed(self, ev: e.ChangeRequestCompleted) -> None:
+        self.change_requests[ev.change_request_id].status = ChangeRequestStatus.COMPLETED
+
+    # ------------------------------------------------------------ workspace and outputs
+    def _on_workspace_snapshotted(self, ev: e.WorkspaceSnapshotted) -> None:
+        self.snapshots.append(ev)
+
+    def _on_deliverable_manifest_written(self, ev: e.DeliverableManifestWritten) -> None:
+        self.manifest = ev.manifest
+
+    def _on_failure_analysed(self, ev: e.FailureAnalysed) -> None:
+        self.failure = ev.analysis
+
+    def _on_run_report_written(self, ev: e.RunReportWritten) -> None:
+        self.run_report_path = ev.path
+
+    # ------------------------------------------------------------ helpers
+    def _project(self) -> Project:
+        if self.project is None:
+            raise ValueError("event before project_created")
+        return self.project
+
+    @staticmethod
+    def _unit_id(ev: e.EventBase) -> str:
+        if ev.unit_id is None:
+            raise ValueError(f"{ev.type} needs a unit_id")  # type: ignore[attr-defined]
+        return ev.unit_id
+
+    def _budget(self, unit_id: str) -> UnitBudget:
+        b = self.budgets.get(unit_id)
+        if b is None:
+            z = BudgetBundle.zero()
+            b = self.budgets[unit_id] = UnitBudget(allocated=z, reserve=z, delegated=z, spent=z)
+        return b
+
+
+def remaining(budget: UnitBudget) -> BudgetBundle:
+    """What a unit could still spend on its own work, including its reserve: allocated - delegated - spent."""
+    return budget.allocated - budget.delegated - budget.spent
