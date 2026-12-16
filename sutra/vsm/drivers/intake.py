@@ -38,6 +38,7 @@ from sutra.vsm.rubric import (
 # ---------------------------------------------------------------- root contract requirements (Q45, Q50)
 MANIFEST_CRITERION = AcceptanceCriterion(
     id="root-manifest",
+    title="A valid deliverable manifest lists every output",
     description=(
         "output/deliverable.json in the root unit's folder (units/root) is a valid deliverable manifest listing every "
         "deliverable with its type, its entry point (relative to the root unit's folder, inside output/) and how to "
@@ -49,6 +50,7 @@ MANIFEST_CRITERION = AcceptanceCriterion(
 )
 USAGE_CRITERION = AcceptanceCriterion(
     id="root-usage",
+    title="Each deliverable opens or runs in one step",
     description="Each deliverable can be opened or run by the user in one step from the manifest, run from the folder "
     "that contains output/ (the root unit's folder; Sutra copies output/ to the workspace once the root passes), "
     "with no unstated prerequisites",
