@@ -1,0 +1,112 @@
+"""Structured answers from real models: the schema sent with `--json-schema`, and reading the answer.
+
+- `schema_of(model)`: the model's JSON schema with every local `$ref` inlined and pydantic's
+  `title` keywords dropped. The CLI gets one self-contained, smaller schema; nothing depends on
+  how it resolves `$defs`. A recursive model keeps its `$defs` (none of the VSM models is).
+- `answer_of(result)`: the structured answer. Normally `structured_output`; if the CLI returned
+  none, the first JSON object in the reply text (a fenced ```json block or a bare `{...}`), so
+  an answer the model wrote into prose is not lost. Validation still decides whether it's usable.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from pydantic import BaseModel
+
+from sutra.core.protocols import AgentResult
+
+_FENCE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+
+
+def schema_of(model: type[BaseModel]) -> dict:
+    raw = model.model_json_schema()
+    defs = raw.get("$defs", {})
+
+    def walk(node: Any, seen: tuple[str, ...]) -> Any:
+        if isinstance(node, list):
+            return [walk(n, seen) for n in node]
+        if not isinstance(node, dict):
+            return node
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/$defs/"):
+            name = ref.removeprefix("#/$defs/")
+            if name in seen or name not in defs:
+                raise _Recursive
+            merged = {**defs[name], **{k: v for k, v in node.items() if k != "$ref"}}
+            return walk(merged, (*seen, name))
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            if key == "$defs" or (key == "title" and isinstance(value, str)):
+                continue
+            if key == "properties" and isinstance(value, dict):
+                out[key] = {name: walk(sub, seen) for name, sub in value.items()}  # field names stay, even "title"
+            else:
+                out[key] = walk(value, seen)
+        return out
+
+    try:
+        return walk(raw, ())
+    except _Recursive:
+        return raw
+
+
+class _Recursive(Exception):
+    pass
+
+
+def answer_of(result: AgentResult) -> dict | None:
+    if isinstance(result.structured, dict):
+        return result.structured
+    return json_in_text(result.text)
+
+
+def json_in_text(text: str) -> dict | None:
+    """The first JSON object in `text`: a fenced block first, else the first balanced `{...}` that parses."""
+    if not text:
+        return None
+    for m in _FENCE.finditer(text):
+        value = _loads(m.group(1))
+        if value is not None:
+            return value
+    start = text.find("{")
+    while start != -1:
+        end = _balanced_end(text, start)
+        if end is not None:
+            value = _loads(text[start:end + 1])
+            if value is not None:
+                return value
+        start = text.find("{", start + 1)
+    return None
+
+
+def _loads(s: str) -> dict | None:
+    try:
+        value = json.loads(s)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _balanced_end(text: str, start: int) -> int | None:
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(text)):
+        c = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return None

@@ -11,6 +11,8 @@ How you work:
 - Outbound or irreversible actions (sending messages, deleting, spending) ask the human first; wait for the answer.
 - When the deliverable is complete, call submit_deliverable with a summary and the paths.
 
+Ending a turn: finish the work within the turn whenever you can. Then report how the turn ended: "submitted" (you called submit_deliverable), "split_proposed" (you called propose_split), "waiting_for_inputs" (you prepared all you could and need an input that isn't available yet) or "needs_more_turns" (the work isn't finished; Sutra gives you another turn). Report only what you actually did: your tool calls are what count; this report only decides whether you get another turn.
+
 ## turn: start
 Your situation:
 {{situation}}
@@ -56,6 +58,12 @@ Your situation:
 {{situation}}
 
 Take them into account and continue.
+
+## turn: continue
+You reported that the work isn't finished. What you said was left:
+{{left}}
+
+Continue where you stopped. When the deliverable is complete, call submit_deliverable.
 
 ## turn: split_decided
 Your split proposal was decided: {{verdict}}.

@@ -10,9 +10,9 @@ EXPECTED_TURNS = {
               "settle_escalation", "revise_identity"},
     Role.S4: {"activities", "split_analysis", "impact", "audit_failures", "failure"},
     Role.S3: {"first_structure", "judge_split", "integrate", "route_rework", "route_change", "decide_conflict"},
-    Role.S3_STAR: {"audit", "audit_manifest"},
+    Role.S3_STAR: {"audit"},
     Role.S2: {"check_decision", "resolve_conflict"},
-    Role.LEAF: {"start", "unblocked", "rework", "change_request", "notice", "split_decided"},
+    Role.LEAF: {"start", "unblocked", "rework", "change_request", "notice", "split_decided", "continue"},
 }
 
 

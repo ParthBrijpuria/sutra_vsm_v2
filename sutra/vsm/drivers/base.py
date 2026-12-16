@@ -18,6 +18,7 @@ from sutra.core.events import Event
 from sutra.core.protocols import AgentResult, AgentTurn
 from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm.prompts import load_template
+from sutra.vsm.structured import answer_of, schema_of
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -30,10 +31,6 @@ class DriverError(RuntimeError):
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
-
-
-def schema_of(model: type[BaseModel]) -> dict:
-    return model.model_json_schema()
 
 
 class BaseDriver:
@@ -59,11 +56,13 @@ class BaseDriver:
         return load_template(role, self.prompts_dir).render_turn(turn, **values)
 
     async def act(self, runner: UnitRunner, view: UnitView, turn: str, *, role: Role | None = None,
-                  purpose: str | None = None, **values: Any) -> AgentResult:
-        """A tool-using turn (leaf work, integration). Returns the raw result."""
+                  purpose: str | None = None, schema: dict | None = None, **values: Any) -> AgentResult:
+        """A tool-using turn (leaf work, answering a question). Returns the raw result. `schema`, when
+        given, asks for a structured report of how the turn ended (`--json-schema`)."""
         r = role or self.role
         prompt = self.turn_prompt(r, turn, **values)
-        result = await runner.call(r, self.system_prompt(view, r), AgentTurn(prompt=prompt, purpose=purpose or turn))
+        result = await runner.call(r, self.system_prompt(view, r),
+                                   AgentTurn(prompt=prompt, purpose=purpose or turn, json_schema=schema))
         if not result.ok:
             raise DriverError(f"{r.value} {turn} failed: {result.error or result.error_kind}")
         return result
@@ -84,7 +83,7 @@ class BaseDriver:
             if not result.ok:
                 raise DriverError(f"{r.value} {label} failed: {result.error or result.error_kind}")
             try:
-                value = model.model_validate(result.structured if result.structured is not None else {})
+                value = model.model_validate(answer_of(result) or {})
             except ValidationError as e:
                 problems = [f"{'.'.join(str(p) for p in err['loc']) or '$'}: {err['msg']}" for err in e.errors()]
             else:

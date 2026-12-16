@@ -28,11 +28,3 @@ What Sutra already checked:
 {{sutra_checks}}
 
 Check every acceptance criterion and return the audit result.
-
-## turn: audit_manifest
-Audit the deliverable manifest the root wrote to output/deliverable.json.
-
-The manifest:
-{{manifest}}
-
-For each item check that the entry point exists, that the run or serve command works from the workspace (run it with a short timeout if it starts a server), and that the setup steps are complete. Return the audit result with one criterion per item, ids "m1", "m2", ….

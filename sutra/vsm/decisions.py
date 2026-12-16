@@ -6,6 +6,8 @@ Returned through `--json-schema` by roles whose decisions have no model in
 
 from __future__ import annotations
 
+from enum import StrEnum
+
 from pydantic import Field
 
 from sutra.core.documents import AcceptanceCriterion, ProposedChild, SplitProposal
@@ -79,3 +81,18 @@ class RouteStep(Model):
 
 class ChangePlan(Model):
     routes: list[RouteStep] = Field(min_length=1)
+
+
+class LeafStatus(StrEnum):
+    SUBMITTED = "submitted"  # called submit_deliverable this turn
+    SPLIT_PROPOSED = "split_proposed"  # called propose_split this turn
+    WAITING_FOR_INPUTS = "waiting_for_inputs"  # prepared what it could; needs an input that isn't published yet
+    NEEDS_MORE_TURNS = "needs_more_turns"  # not finished; wants to keep working
+
+
+class LeafOutcome(Model):
+    """How a leaf's turn ended. Sutra reads it so a turn that stops halfway gets a `continue` turn
+    instead of leaving the unit idle with nothing submitted."""
+
+    status: LeafStatus
+    note: str = Field(default="", description="One line: what is done, or what is left")

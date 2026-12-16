@@ -149,7 +149,7 @@ async def test_leaf_start_prompt_never_reveals_siblings():
                                                              written_by="u-root"), fe_view(), r)
     assert out == []
     call = r.calls[0]
-    assert call.role == Role.LEAF and call.turn.json_schema is None
+    assert call.role == Role.LEAF and call.turn.json_schema["properties"]["status"]["enum"][0] == "submitted"
     prompt = call.turn.prompt
     assert "React UI for groups" in prompt and "REST API schema" in prompt and "not available yet" in prompt
     assert "Amounts are integer paise" in prompt and "Still waiting for: i-api" in prompt
@@ -190,6 +190,32 @@ async def test_root_leaf_starts_on_its_contract():
     await d(LeafDriver).handle(ev.ContractSigned(**base(5, unit_id="u-root"), contract=contract),
                                make_view(root_leaf, contract=contract), r)
     assert "Write the report" in r.calls[0].turn.prompt
+
+
+async def test_leaf_continues_while_it_reports_unfinished_work():
+    r = (ScriptedRunner()
+         .add("start work", {"status": "needs_more_turns", "note": "tests still to write"})
+         .add("continue work", {"status": "needs_more_turns", "note": "two tests left"},
+              "prose with ```json\n{\"status\": \"submitted\", \"note\": \"done\"}\n```"))
+    await d(LeafDriver).handle(ev.ChildIdentityWritten(**base(5, unit_id="u-fe"), policy=ROOT_POLICY,
+                                                       written_by="u-root"), fe_view(), r)
+    assert r.purposes() == ["start work", "continue work", "continue work"]
+    assert "tests still to write" in r.calls[1].turn.prompt and "two tests left" in r.calls[2].turn.prompt
+
+
+async def test_leaf_stops_after_the_continue_limit_and_on_other_outcomes():
+    from sutra.vsm.drivers.leaf import LEAF_CONTINUES
+    more = {"status": "needs_more_turns", "note": "more"}
+    r = ScriptedRunner().add("start work", more).add("continue work", *[more] * LEAF_CONTINUES)
+    await d(LeafDriver).handle(ev.ChildIdentityWritten(**base(5, unit_id="u-fe"), policy=ROOT_POLICY,
+                                                       written_by="u-root"), fe_view(), r)
+    assert r.purposes().count("continue work") == LEAF_CONTINUES
+    for outcome in ({"status": "waiting_for_inputs"}, {"status": "split_proposed"}, "no outcome at all",
+                    {"status": "bogus"}):
+        r = ScriptedRunner().add("start work", outcome)
+        await d(LeafDriver).handle(ev.ChildIdentityWritten(**base(5, unit_id="u-fe"), policy=ROOT_POLICY,
+                                                           written_by="u-root"), fe_view(), r)
+        assert r.purposes() == ["start work"]
 
 
 # ------------------------------------------------------------------ S2 judgement

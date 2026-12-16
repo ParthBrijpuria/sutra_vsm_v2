@@ -49,34 +49,34 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
     - one-leaf project: intake → design → work → audit → Final → manifest + report → Ready → question answered → change request approved → routed → reworked → re-audited → Ready, CR completed;
     - split project: two leaves audited → Delivered → root integrates → root audit fails → rework to the owning child → re-audit → re-integrate → root passes → children Accepted → all Final → manifest + report → budgets returned → Ready.
 
+- **Phase 2**
+  - **Task 1, scenarios** in `tests/e2e/` for BLUEPRINT scenarios 1, 2, 3, 4 and 7:
+    - `scenarios.py`: each scenario has a spec (the intended path in words), a goal text and brief, a small budget, a FakeRunner script and a `check(state)`. The goal texts state the shape of the work outright (part count, split or not, explicit acceptance criteria) so real models take the path.
+      - s4 forces the rejection with a cross-links criterion that belongs to the root only. The children have no interface and their contracts exclude it, so the root's audit fails and rework goes down.
+      - s3 tells the Practice unit to write the deck first, then call `propose_split`, which makes it a mid-work split to depth 2.
+      - s7 sends a question and a change while the root leaf runs.
+    - `harness.py`: in-process driver (the real Engine, `default_drivers()`, `FakeRunner`, `SutraToolHandlers`) plus `drive()`, which answers intake, approves, and sends follow-ups when their moment comes.
+    - `test_scenarios_fake.py`: in-process runs, each asserted by the scenario's `check`.
+    - `test_scenarios_live.py`: the same scenarios through Engine's `live.py` (`sutra --fake` over REST; real CLI with `SUTRA_REAL_CLI=1`). The cost cap is 1.25× the scenario budget unless `SUTRA_E2E_COST_CAP` is set.
+    - Status: s1, s2, s4 and s7 are green both ways. s3 is xfail because of the Engine session race reported to the orchestrator (the resume flag is decided before AgentCallFinished is applied). With session checks off, its path runs through to the depth-2 work.
+  - **Task 2, prompt readiness for real models:**
+    - `sutra/vsm/structured.py`:
+      - `schema_of` sends the CLI self-contained schemas: `$ref`s inlined and pydantic `title` keywords dropped, about 20–30% smaller, with no reliance on `$defs` support.
+      - `answer_of` reads a JSON object out of the reply text when `structured_output` is missing (fenced block first, then the first balanced object). Validation and the repair turn still decide.
+    - Leaf turns now carry a small `LeafOutcome` schema (submitted / split_proposed / waiting_for_inputs / needs_more_turns). On `needs_more_turns` the driver sends a `continue` turn, at most 3 (`LEAF_CONTINUES`), so a turn that stops halfway no longer leaves a unit idle with nothing submitted. A missing or unreadable outcome counts as finished, so scripts without one behave as before.
+    - Prompts:
+      - `_common.md`: only the structured answer is read; put everything in its fields, with no JSON or questions in prose, and state assumptions.
+      - `leaf.md`: an "Ending a turn" section and a `continue` turn.
+      - `s5 answer_question`: the reply text is the answer the user reads.
+      - Removed the unused `s3_star audit_manifest` turn (the root manifest is checked in code plus the `root-manifest` criterion).
+    - Every decision goes through `decide()` with a schema. The only schema-free turn is `answer_question`, whose free text is the answer.
+
 ## In progress
-- Idle until Engine's gate e2e is green; the orchestrator routes any VSM bugs back here.
+- Waiting for real transcripts from the orchestrator to tune the prompts.
 
 ## Blocked on
-- Nothing.
+- Nothing. Scenario 3's xfail clears when Engine fixes the session race.
 
 ## Questions for the orchestrator
-Q1–Q14 answered: Q12 handed to Engine; Q13 and Q14 deferred to FUTURE_FEATURES.md (acceptable for v1). Nothing open.
-
-For reference:
-
-12. **Engine's gate test needs audit steps now (FYI for Engine).** `tests/orchestrator/test_gate_e2e.py::test_gate_intake_design_split_and_leaf_work` fails since M3: its FakeRunner script has no `audit` steps, and S3* now audits every DeliverableSubmitted (`NoScriptedStep … role=s3*`), which the test reports as driver errors. The two xfail gate tests can now be enabled. Script shapes that work: S3* answers purpose `audit` with an `AuditResult` (one result per contract criterion; root criteria are the contract's own plus `root-manifest`, `root-usage`); parent S3 answers `integrate` with `{"summary", "paths"}`; `route rework` with `{"fix_here": false, "assignments": [{"unit_id", "reason"}]}`; leaves answer `rework` / `change request` turns (with a `submit_deliverable` tool call). The root audit also needs a valid `output/deliverable.json` in the workspace. Ask VSM for the smoke scripts (smoke3/smoke4: one-leaf and split+rework runs on the real Engine) if useful.
-13. **S5 escalation rulings (Q21.4) have no trigger.** There's no event for "S3 and S4 disagree"; the `settle_escalation` prompt and `Ruling` schema exist, but nothing wakes S5 for it. Proposal for later: leave it to Phase 2 (if real transcripts show S3/S4 deadlocks, add an `EscalationRaised` event); until then a deadlock reaches the human only through the agent's own `raise_signal`.
-14. **Contract changes from conflict rulings.** When S3 rules that an interface or contract must change, the ruling is recorded and posted to the board, but no new `ContractSigned`/`InterfaceRegistered` is emitted (changing a signed contract mid-work wasn't specified). Fine for v1, or should S3 re-sign the affected contracts?
-
-Answered: 8–11 (fan-out, `replaces`, `check_interface`, split hand-off).
-
-(Older:)
-Q1–Q7 answered (0e7898c, d4cd7a0, 851eaa1).
-
-8. **One event, several units (Engine).** `target_unit` returns one unit, but a routed `S2MessagePosted` has several recipients, each of which needs a leaf turn. Proposal: let `target_unit` return `str | list[str] | None` (one job per unit). Until then `LeafDriver` wakes only the first recipient.
-9. **Superseded board decisions.** When S2 settles a conflict (for example "integer paise everywhere" replaces "float rupees"), the replaced decisions stay on the board after replay because no event records the withdrawal. Proposal: `ConflictResolved.replaces: list[str] = []` (decision ids no longer in force); the engine's board projection and my coordinator drop them.
-10. **Interface shape check in the MCP server (Runtime).** `SutraToolHandlers.interface_validator` can use VSM's registry check: `Coordinator.from_events(project_id, parent_id, history).registry.check(interface_id, path, content)` returns the problems (path must be the contracted one, file must exist, JSON must match `shape`). Happy to wrap it as one function if Runtime wants.
-11. **Who does what at a split (FYI, as built):** the leaf calls `propose_split` (tool → SplitProposed); VSM's `SplitJudgeDriver` on the parent emits AnalysisRecorded + SplitDecided; Engine applies it (kind, units, budgets, contracts, interfaces); VSM's parent S5 writes each ChildIdentityWritten (triggered by the child's ContractSigned, so the contract is known); VSM's S2CoordinationDriver emits UnitBlocked for waiting consumers; the leaf starts on ChildIdentityWritten.
-
-Earlier questions (kept for reference):
-1. **Shape of `context` in `RoleDriver.handle`.** What the drivers need, per unit: the `Project` (id, goal, workspace, status); the `Unit`; its signed `Contract`; its effective policy chain (organisation policy, goal brief, its own child identity); the project `IdentityStatement` (and the root's answers to intake questions); its `UnitBudget`; its parent id; its operational units as (`Unit`, `Contract`, latest `DeliverableSubmitted` summary + paths); `Settings` (max_depth, reserve_fraction, models); and the project's event history (S2 state is rebuilt from it by `Coordinator.from_events`, and follow-up answers read it). Proposal: a `UnitContext` model in `sutra/core/protocols.py` with exactly those fields plus `history: list[Event]`.
-2. **Who builds `AgentSessionSpec` and who emits `AgentCallStarted/Finished` + `BudgetConsumed`?** Proposal: VSM renders the system prompt and turn prompt and picks the json schema; the engine supplies the rest of the spec (session id, cwd, model, tools, sandbox) through the context — e.g. `context.session(role) -> (AgentSessionSpec without system_prompt, resume: bool)` — and **the engine wraps the runner** so call and budget events are emitted in one place for every role. Until told otherwise, drivers return only decision events.
-3. **Interfaces between children that don't exist yet.** `InterfaceSpec.provider/consumers` are `UnitId`s, but in a `SplitProposal` (and root S3's first structure) the children have no ids yet, and `ProposeSplitIn` has no `interfaces` field at all, so a leaf can't declare interfaces in its split. Proposal: add `key: str` to `ProposedChild`; in proposals `InterfaceSpec.provider/consumers` hold child keys and are rewritten to unit ids when the split is applied; add `interfaces: list[InterfaceSpec]` to `ProposeSplitIn`. For now the prompts use `"child:<title>"` placeholders.
-4. **VSM-internal decision documents.** Some LLM decisions have no model in `documents.py`: S2's decision check (conflicts?, which ids, description, proposed fix), S2's conflict resolution (resolution, decisions replaced, needs contract change), S3's rework routing (list of {unit id, reason} + fix-here flag), S3's conflict decision and S5's escalation ruling. Their results land in existing events (`ConflictRaised`, `ConflictResolved`, `ReworkRouted`…), so I plan to define these schemas inside `sutra/vsm/`. Say if you'd rather have them in `sutra/core`.
-5. **Interface paths leak siblings (ADR 0002).** `split.jsonl` puts `i-api` at `units/root/u-be/api.json`, inside the provider's folder, so the consumer learns the provider's folder name. I place interfaces at `<parent folder>/_interfaces/<interface-id>/<file>` instead. Runtime's workspace layout/sandbox should allow the provider to write there; the fixture could be updated to match. (The coordinator still accepts provider-folder paths, so the current fixture replays.)
+Q1–Q14 answered: Q12 handed to Engine; Q13 and Q14 deferred to FUTURE_FEATURES.md (acceptable for v1).
+15. **Engine session race (FYI for Engine, sent by message):** `EngineUnitRunner` decides `resume` from `state.sessions` before the previous call's AgentCallFinished is applied, so two back-to-back jobs for one (unit, role) can both start the session fresh ("Session ID … already in use"). The real CLI fails the same way. Scenario 3 (two S5 child identities after a mid-work split) hits it. Suggested fix: `wait_applied` after appending AgentCallFinished. Also consider keying the session lock by the role actually called.

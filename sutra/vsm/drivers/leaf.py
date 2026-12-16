@@ -16,12 +16,16 @@ Wakes on:
 
 from __future__ import annotations
 
+from pydantic import ValidationError
+
 from sutra.core import events as ev
 from sutra.core.documents import Verdict
 from sutra.core.domain import ProjectStatus, Role, UnitKind
 from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm.drivers.base import BaseDriver
+from sutra.vsm.decisions import LeafOutcome, LeafStatus
 from sutra.vsm.situation import child_view, situation
+from sutra.vsm.structured import answer_of, schema_of
 
 
 class LeafDriver(BaseDriver):
@@ -65,4 +69,27 @@ class LeafDriver(BaseDriver):
         return []
 
     async def _run(self, view: UnitView, runner: UnitRunner, turn: str, *, purpose: str, cv=None, **values) -> None:
-        await self.act(runner, view, turn, purpose=purpose, situation=situation(view, cv), **values)
+        """One leaf turn, then up to LEAF_CONTINUES `continue` turns while the leaf reports it isn't
+        finished. A turn with no readable outcome counts as finished (the leaf acted through its tools)."""
+        result = await self.act(runner, view, turn, purpose=purpose, schema=OUTCOME_SCHEMA,
+                                situation=situation(view, cv), **values)
+        for _ in range(LEAF_CONTINUES):
+            outcome = _outcome(result)
+            if outcome is None or outcome.status != LeafStatus.NEEDS_MORE_TURNS:
+                return
+            result = await self.act(runner, view, "continue", purpose="continue work", schema=OUTCOME_SCHEMA,
+                                    left=outcome.note or "(you didn't say)")
+
+
+LEAF_CONTINUES = 3
+OUTCOME_SCHEMA = schema_of(LeafOutcome)
+
+
+def _outcome(result) -> LeafOutcome | None:
+    raw = answer_of(result)
+    if raw is None:
+        return None
+    try:
+        return LeafOutcome.model_validate(raw)
+    except ValidationError:
+        return None
