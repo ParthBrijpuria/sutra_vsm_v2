@@ -180,6 +180,12 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
 - **d. The live step line** (UI part; the role panel is Runtime's). **Done.**
   - A working role node shows its call's newest step: a mark for the kind (› tool, ↳ result, ✗ failed result, “ narration), the summary, and its age. `vsm/steps.ts` merges steps streamed into the store (`agent_step`) with the call's stored steps. Those are fetched once per call through `source.callSteps` when the source has it, keyed by project and call. The line picks the newest step at or before the event clock, so replay shows what live showed then.
   - `playwright.config.ts` reads `E2E_PORT` (default 5287), so several checkouts can run the mock e2e at once.
+- **e. Splits and the environment strip** (the scrubber marks are Engine's). **Done.**
+  - Split (decision 19): new child circles grow out of the Workers node (a spring from its centre), the Workers frame fades in, the Coordinator flashes, and new interface links fade in. Same rule as pulses: only on change, never on a jump or a fast scrub, and none under prefers-reduced-motion. A circle that is growing carries `data-enter="grow"`.
+  - Environment strip (decision 13): the unit's latest submitted files as open-in-default-app chips (the root shows the manifest's entry points once there is one), and the outbound actions asked for in its subtree (permission approvals: tool, host and path or command, and waiting on you / allowed / denied). Up to 4 of each, then "+N more".
+  - From the orchestrator's review of stage c: a jump or fast scrub now clears pulse labels in flight, so none can go stale. Child circles' role lights are bigger (7px): working has a halo, just finished takes its outcome's colour (amber without one), and idle is grey at 42%.
+  - Copy: "1 unit inside", "1 unit, a whole system of its own".
+  - Not built: ghost units for units that don't exist yet at the cursor (decision 21). The diagram falls back to the nearest existing ancestor instead.
 - **Seams for d–e:**
   - `StreamHandlers.onAgentStep` and the live `agent_step` frame go into a per-call step store; role nodes show the latest step if one exists.
   - The role panel takes its calls from one function, so routes can feed it later.

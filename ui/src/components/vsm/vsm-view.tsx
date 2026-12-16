@@ -19,7 +19,7 @@ import type { SutraState } from '@/model/state'
 import { cn } from '@/lib/utils'
 import { VsmContext, type VsmContextValue } from './context'
 import { diagramPulses } from '@/model/vsm'
-import { EffectBus, EffectsContext } from './effects'
+import { EffectBus, EffectsContext, prefersReducedMotion } from './effects'
 import { EdgeCard, type EdgeHover } from './edge-card'
 import { layoutDiagram, type Diagram, type DiagramEdge } from './layout'
 import { nodeTypes as roleNodeTypes } from './nodes'
@@ -57,7 +57,7 @@ export function VsmView(props: VsmViewProps) {
   )
 }
 
-type EdgesNodeT = Node<{ w: number; h: number; edges: DiagramEdge[]; preview: boolean }, 'edges'>
+type EdgesNodeT = Node<{ w: number; h: number; edges: DiagramEdge[]; preview: boolean; fresh?: ReadonlySet<string> }, 'edges'>
 
 /** Hovering an edge (its id and the pointer in client coordinates), or leaving it. */
 const EdgeHoverContext = createContext<(h: EdgeHover | null) => void>(() => {})
@@ -73,6 +73,7 @@ const EdgesNode = memo(function EdgesNode({ data }: NodeProps<EdgesNodeT>) {
           key={e.id}
           d={e.d}
           data-edge={e.id}
+          className={data.fresh?.has(e.id) ? 'sutra-edge-in' : undefined}
           fill="none"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -128,14 +129,48 @@ function View({ state, events, at, selectedRole = null, onRole = noop, onChild =
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const diagram: Diagram = useMemo(() => layoutDiagram(stateRef.current, at), [shapeKey])
 
+  // ---------------------------------------------------------------- splits (decision 19)
+  // New child circles grow out of where they came from (the Workers node, on a split), and new
+  // interface links fade in. Same rule as pulses: only on change, never on a jump or fast scrub.
+  const committed = useRef<{ diagram: Diagram; count: number; at: string } | null>(null)
+  const lastAnimated = useRef(-Infinity)
+  const growth = useMemo(() => {
+    const was = committed.current
+    if (!was || preview || was.at !== at || was.diagram === diagram || prefersReducedMotion()) return null
+    const d = stateRef.current.count - was.count
+    if (d <= 0 || d > MAX_STEP) return null
+    if (!live && performance.now() - lastAnimated.current < FAST_SCRUB_MS) return null
+    const old = new Set(was.diagram.nodes.map((n) => n.id))
+    const leaf = was.diagram.nodes.find((n) => n.kind === 'role' && n.role === 'leaf')
+    const enter: Record<string, { dx: number; dy: number }> = {}
+    for (const n of diagram.nodes)
+      if (n.kind === 'child' && !old.has(n.id))
+        enter[n.id] = leaf ? { dx: leaf.x + leaf.w / 2 - (n.x + n.w / 2), dy: leaf.y + leaf.h / 2 - (n.y + n.h / 2) } : { dx: 0, dy: 0 }
+    const oldEdges = new Set(was.diagram.edges.map((e) => e.id))
+    const fresh = new Set(diagram.edges.filter((e) => e.style === 'iface' && !oldEdges.has(e.id)).map((e) => e.id))
+    const split = !!leaf && Object.keys(enter).length > 0
+    return Object.keys(enter).length || fresh.size ? { enter, fresh, split } : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [diagram])
+  useEffect(() => {
+    committed.current = { diagram, count: state.count, at }
+  })
+  useEffect(() => {
+    if (!growth?.split) return
+    // The Coordinator lights up between the new units.
+    const t = setTimeout(() => bus.flash({ key: `split:${state.count}`, node: 's2', tone: 'info' }), 300)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [growth])
+
   const nodes: Node[] = useMemo(() => {
     const out: Node[] = [
-      { id: '__edges', type: 'edges', position: { x: 0, y: 0 }, data: { w: diagram.width, h: diagram.height, edges: diagram.edges, preview }, zIndex: -1, draggable: false, selectable: false, focusable: false },
+      { id: '__edges', type: 'edges', position: { x: 0, y: 0 }, data: { w: diagram.width, h: diagram.height, edges: diagram.edges, preview, fresh: growth?.fresh }, zIndex: -1, draggable: false, selectable: false, focusable: false },
       { id: '__pulses', type: 'pulses', position: { x: 0, y: 0 }, data: { w: diagram.width, h: diagram.height, edges: diagram.edges, at }, zIndex: 1000, draggable: false, selectable: false, focusable: false },
     ]
     for (const n of diagram.nodes) {
       // React Flow makes non-selectable, non-draggable nodes ignore the pointer; these are buttons.
-      const clickable = n.kind === 'role' || n.kind === 'band' || n.kind === 'child' || n.kind === 'you'
+      const clickable = n.kind === 'role' || n.kind === 'band' || n.kind === 'child' || n.kind === 'you' || n.kind === 'env'
       const base = {
         id: n.id,
         position: { x: n.x, y: n.y },
@@ -148,13 +183,13 @@ function View({ state, events, at, selectedRole = null, onRole = noop, onChild =
       }
       if (n.kind === 'role') out.push({ ...base, type: 'role', data: { w: n.w, h: n.h, role: n.role } })
       else if (n.kind === 'band') out.push({ ...base, type: 'band', data: { w: n.w, h: n.h } })
-      else if (n.kind === 'frame') out.push({ ...base, type: 'frame', data: { w: n.w, h: n.h, count: n.count }, zIndex: -2 })
-      else if (n.kind === 'child') out.push({ ...base, type: 'child', data: { w: n.w, h: n.h, unitId: n.unitId } })
+      else if (n.kind === 'frame') out.push({ ...base, type: 'frame', data: { w: n.w, h: n.h, count: n.count, enter: !!growth?.split }, zIndex: -2 })
+      else if (n.kind === 'child') out.push({ ...base, type: 'child', data: { w: n.w, h: n.h, unitId: n.unitId, enter: growth?.enter[n.id] ?? null } })
       else out.push({ ...base, type: n.kind, data: { w: n.w, h: n.h } })
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [diagram, preview])
+  }, [diagram, preview, growth])
 
   // ---------------------------------------------------------------- the event clock
   const working = Object.values(state.units).some((u) => Object.keys(u.activeCalls).length > 0)
@@ -187,16 +222,16 @@ function View({ state, events, at, selectedRole = null, onRole = noop, onChild =
   // Motion only on change: a few new events while following live or stepping through a replay.
   // A big jump (scrubbing, opening a project) and fast scrubbing animate nothing.
   const seen = useRef({ count: state.count, at })
-  const lastAnimated = useRef(-Infinity)
   useEffect(() => {
     const was = seen.current
     seen.current = { count: state.count, at }
-    if (preview || was.at !== at) return
+    if (preview || was.at !== at || state.count === was.count) return
     const delta = state.count - was.count
-    if (delta <= 0 || delta > MAX_STEP) return
+    // A jump or a fast scrub animates nothing, and clears labels that would now be stale.
+    if (delta <= 0 || delta > MAX_STEP) return bus.clear()
     if (!live) {
       const t = performance.now()
-      if (t - lastAnimated.current < FAST_SCRUB_MS) return
+      if (t - lastAnimated.current < FAST_SCRUB_MS) return bus.clear()
       lastAnimated.current = t
     }
     const timers: ReturnType<typeof setTimeout>[] = []

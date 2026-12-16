@@ -47,7 +47,7 @@ test("outputs: a file that would run is refused with the server's reason and Sho
     s.player('p-small').emit({ type: 'deliverable_submitted', unit_id: 'u-root', summary: 'Build script added', paths: ['output/build.sh'] }),
   )
   await page.getByRole('tab', { name: 'Outputs' }).click()
-  await page.getByRole('button', { name: 'Open output/build.sh' }).click()
+  await page.getByTestId('unit-detail').getByRole('button', { name: 'Open output/build.sh' }).click()
   const toast = page.getByRole('alert').filter({ hasText: "Sutra won't open build.sh" })
   await expect(toast).toContainText('This file would run, not open')
   expect(await calls(page)).toEqual([])

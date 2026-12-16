@@ -8,7 +8,7 @@ export interface Flash {
   tone: Tone
 }
 
-type Listener = (x: { pulse?: DiagramPulse; flash?: Flash }) => void
+type Listener = (x: { pulse?: DiagramPulse; flash?: Flash; clear?: true }) => void
 
 /** A tiny pub/sub so pulses and flashes animate without re-rendering the diagram. */
 export class EffectBus {
@@ -24,6 +24,10 @@ export class EffectBus {
   }
   flash(f: Flash) {
     for (const l of this.listeners) l({ flash: f })
+  }
+  /** The view jumped (a scrub, a fast scrub): labels in flight would be stale. */
+  clear() {
+    for (const l of this.listeners) l({ clear: true })
   }
 }
 

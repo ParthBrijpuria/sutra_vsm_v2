@@ -3,7 +3,9 @@ import type { Node, NodeProps } from '@xyflow/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Hand, User } from 'lucide-react'
 import type { Role } from '@/contracts/types'
-import { ROLE_INFO, ROLE_ORDER, pendingCount, roleView, type RoleView, type Tone } from '@/model/vsm'
+import { ROLE_INFO, ROLE_ORDER, ancestry, pendingCount, roleView, type RoleView, type Tone } from '@/model/vsm'
+import type { ApprovalModel, SutraState } from '@/model/state'
+import { FileChip } from '@/components/common/file-chip'
 import { STATE_LABEL } from '@/model/labels'
 import { cn } from '@/lib/utils'
 import { STATE_COLOR } from '@/components/graph/colors'
@@ -25,8 +27,8 @@ type Sized = { w: number; h: number }
 export type YouNodeT = Node<Sized, 'you'>
 export type RoleNodeT = Node<Sized & { role: Role }, 'role'>
 export type BandNodeT = Node<Sized, 'band'>
-export type FrameNodeT = Node<Sized & { count: number }, 'frame'>
-export type ChildNodeT = Node<Sized & { unitId: string }, 'child'>
+export type FrameNodeT = Node<Sized & { count: number; enter?: boolean }, 'frame'>
+export type ChildNodeT = Node<Sized & { unitId: string; enter?: { dx: number; dy: number } | null }, 'child'>
 export type EnvNodeT = Node<Sized, 'env'>
 
 /** "Just finished" fades after a few seconds while following live; in replay the event window decides. */
@@ -262,21 +264,85 @@ export const BandNode = memo(function BandNode({ data }: NodeProps<BandNodeT>) {
 
 export const FrameNode = memo(function FrameNode({ data }: NodeProps<FrameNodeT>) {
   return (
-    <div className="flex flex-col justify-end rounded-2xl border border-dashed bg-subtle/40" style={{ width: data.w, height: data.h }}>
+    <div className={cn('flex flex-col justify-end rounded-2xl border border-dashed bg-subtle/40', data.enter && 'sutra-fade-in')} style={{ width: data.w, height: data.h }}>
       <div className="flex items-baseline gap-2 px-4 pb-3">
         <span className="text-[12px] font-semibold">Workers</span>
         <span className="font-mono text-[10.5px] text-faint">S1</span>
-        <span className="text-[11.5px] text-muted-foreground">{data.count ? `${data.count} units, each a whole system of its own` : 'this unit does the work itself'}</span>
+        <span className="text-[11.5px] text-muted-foreground">{data.count ? `${data.count} ${data.count === 1 ? 'unit, a whole system' : 'units, each a whole system'} of its own` : 'this unit does the work itself'}</span>
       </div>
     </div>
   )
 })
 
+/** What a permission asked to do outside, briefly: the URL's host and path, the command, or the title. */
+function actionTarget(a: ApprovalModel): string {
+  const i = a.toolInput ?? {}
+  const url = typeof i.url === 'string' ? i.url : null
+  if (url) {
+    try {
+      const u = new URL(url)
+      return `${u.host}${u.pathname === '/' ? '' : u.pathname}`
+    } catch {
+      return url
+    }
+  }
+  if (typeof i.command === 'string') return i.command
+  return a.title
+}
+
+/** The unit's latest output files and the outbound actions asked for in its part of the tree (decision 13). */
+export function envItems(s: SutraState, at: string) {
+  const u = s.units[at]
+  // The root's own files are the deliverables once the manifest is written.
+  const files =
+    u?.submissions.at(-1)?.paths ??
+    (at === s.project.rootUnitId ? (s.manifest?.items ?? []).map((d) => d.entry_point).filter(Boolean) : [])
+  const inside = (id: string | null) => !!id && ancestry(s, id).includes(at)
+  const actions = Object.values(s.approvals)
+    .filter((a) => a.kind === 'permission' && (inside(a.unitId) || (!a.unitId && at === s.project.rootUnitId)))
+    .sort((a, b) => b.requestedSeq - a.requestedSeq)
+  return { files, actions }
+}
+
+const MAX_ENV = 4
+
 export const EnvNode = memo(function EnvNode({ data }: NodeProps<EnvNodeT>) {
+  const { state, at, preview } = useVsm()
+  const { files, actions } = preview ? { files: [], actions: [] } : envItems(state, at)
+  const empty = files.length === 0 && actions.length === 0
+  const more = Math.max(0, files.length - MAX_ENV) + Math.max(0, actions.length - MAX_ENV)
   return (
-    <div className="flex items-center gap-2 rounded-xl border border-dashed px-4 text-[11.5px] text-faint" style={{ width: data.w, height: data.h }} data-testid="vsm-env">
-      <span className="font-medium text-muted-foreground">Environment</span>
-      <span>output files and outbound actions</span>
+    <div
+      className="flex items-center gap-2 overflow-hidden rounded-xl border border-dashed px-4 text-[11.5px] text-faint"
+      style={{ width: data.w, height: data.h }}
+      data-testid="vsm-env"
+    >
+      <span className="shrink-0 font-medium text-muted-foreground">Environment</span>
+      {empty && <span className="truncate">{preview ? 'output files and outbound actions' : 'no output files or outbound actions yet'}</span>}
+      {files.slice(0, MAX_ENV).map((p) => (
+        <span key={p} className="nodrag nopan min-w-0 shrink" data-testid="env-file">
+          <FileChip projectId={state.project.id} path={p} unitId={at} className="max-w-[220px]" />
+        </span>
+      ))}
+      {actions.slice(0, MAX_ENV).map((a) => {
+        const st = a.status === 'pending' ? 'waiting on you' : a.status === 'approved' ? 'allowed' : 'denied'
+        const color = a.status === 'pending' ? 'var(--state-blocked)' : a.status === 'approved' ? 'var(--state-final)' : 'var(--state-failed)'
+        return (
+          <span
+            key={a.id}
+            className="inline-flex min-w-0 shrink items-center gap-1.5 rounded-md border bg-card px-1.5 py-px text-[11px] text-muted-foreground"
+            title={`${a.toolName ?? 'Action'}: ${actionTarget(a)} (${st}${a.unitId ? `, ${state.units[a.unitId]?.title ?? a.unitId}` : ''})`}
+            data-testid="env-action"
+            data-status={a.status}
+          >
+            <span className="size-1.5 shrink-0 rounded-full" style={{ background: color }} aria-hidden />
+            <span className="shrink-0 font-medium text-foreground/80">{a.toolName ?? 'Action'}</span>
+            <span className="min-w-0 truncate font-mono text-[10.5px]">{actionTarget(a)}</span>
+            <span className="shrink-0" style={{ color }}>{st}</span>
+          </span>
+        )
+      })}
+      {more > 0 && <span className="shrink-0">+{more} more</span>}
     </div>
   )
 })
@@ -295,7 +361,17 @@ export const ChildNode = memo(function ChildNode({ data }: NodeProps<ChildNodeT>
   const below = u.children.length
   const stateText = preview ? 'Planned' : failed ? 'Failed' : u.cancelled ? 'Cancelled' : u.held ? 'Needs your note' : waiting ? 'Waiting on you' : u.blockedOn ? 'Waiting for an interface' : STATE_LABEL[u.state]
   return (
-    <div className="relative flex flex-col items-center" style={{ width: data.w, height: data.h }} data-testid={`unit-${u.id}`} data-state={u.state}>
+    <motion.div
+      className="relative flex flex-col items-center"
+      style={{ width: data.w, height: data.h }}
+      data-testid={`unit-${u.id}`}
+      data-state={u.state}
+      data-enter={data.enter ? 'grow' : undefined}
+      // A new unit grows out of where it came from (the Workers node, on a split).
+      initial={data.enter ? { x: data.enter.dx, y: data.enter.dy, scale: 0.3, opacity: 0 } : false}
+      animate={{ x: 0, y: 0, scale: 1, opacity: 1 }}
+      transition={{ type: 'spring', stiffness: 170, damping: 22, mass: 0.9 }}
+    >
       <Clickable label={`Open ${u.title}`} onClick={() => onChild(u.id)} disabled={preview} className="flex !h-auto !w-auto justify-center rounded-full">
         <div className="relative rounded-full" style={{ width: CIRCLE, height: CIRCLE }}>
           <Glow on={working} color="var(--state-working)" radius="rounded-full" />
@@ -314,30 +390,39 @@ export const ChildNode = memo(function ChildNode({ data }: NodeProps<ChildNodeT>
           {waiting && <span className="absolute -top-0.5 -right-0.5 flex size-5 items-center justify-center rounded-full bg-blocked text-white dark:text-black"><Hand className="size-3" /></span>}
         </div>
       </Clickable>
-      <div className="mt-1.5 h-4 text-[11px] text-muted-foreground">{below > 0 ? `${below} units inside` : u.kind === 'viable' ? 'splitting' : ''}</div>
-    </div>
+      <div className="mt-1.5 h-4 text-[11px] text-muted-foreground">{below > 0 ? `${below} ${below === 1 ? 'unit' : 'units'} inside` : u.kind === 'viable' ? 'splitting' : ''}</div>
+    </motion.div>
   )
 })
 
 /** One light per role, top to bottom of the stack: Policy, Strategist, Manager, Auditor, Coordinator, Workers. */
 export function RoleLights({ views }: { views: RoleView[] }) {
   return (
-    <span className="mt-0.5 flex items-center gap-[3px]" aria-hidden>
+    <span className="mt-1 flex items-center gap-1" aria-hidden>
       {views.map((v) => {
+        // Active is bright with a halo, just finished takes its outcome's colour (or warm amber),
+        // idle stays quiet but visible at a normal zoom.
         const color =
           v.status === 'working'
             ? 'var(--state-working)'
             : v.status === 'waiting'
               ? 'var(--state-blocked)'
-              : v.status === 'finished' && v.outcome
-                ? TONE_COLOR[v.outcome.tone]
-                : 'var(--faint)'
+              : v.status === 'finished'
+                ? v.outcome
+                  ? TONE_COLOR[v.outcome.tone]
+                  : 'var(--state-blocked)'
+                : 'var(--muted-foreground)'
+        const lit = v.status !== 'idle' && !v.dormant
         return (
           <span
             key={v.role}
             title={`${ROLE_INFO[v.role].name}: ${v.status}`}
-            className={cn('size-[5px] rounded-full', v.status === 'working' && 'sutra-dot-on')}
-            style={{ background: color, opacity: v.status === 'idle' || v.dormant ? 0.4 : 1 }}
+            className={cn('size-[7px] rounded-full', v.status === 'working' && 'sutra-dot-on')}
+            style={{
+              background: color,
+              opacity: lit ? 1 : v.dormant ? 0.22 : 0.42,
+              boxShadow: v.status === 'working' || v.status === 'waiting' ? `0 0 0 2px color-mix(in oklch, ${color} 28%, transparent)` : undefined,
+            }}
             data-role={v.role}
             data-status={v.status}
           />

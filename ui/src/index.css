@@ -256,8 +256,18 @@
 @keyframes sutra-label-out {
   to { opacity: 0; }
 }
+/* A new interface link or Workers frame after a split. */
+.sutra-edge-in {
+  animation: sutra-fade-in 900ms ease-out 250ms both;
+}
+.sutra-fade-in {
+  animation: sutra-fade-in 500ms ease-out both;
+}
+@keyframes sutra-fade-in {
+  from { opacity: 0; }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .sutra-glow, .sutra-dot-on, .sutra-shimmer, .sutra-flow, .sutra-march { animation: none; }
+  .sutra-glow, .sutra-dot-on, .sutra-shimmer, .sutra-flow, .sutra-march, .sutra-edge-in, .sutra-fade-in { animation: none; }
   .sutra-shimmer { color: var(--muted-foreground); background: none; }
 }

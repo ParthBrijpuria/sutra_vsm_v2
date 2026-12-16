@@ -219,6 +219,10 @@ test('pulse: the Auditor fails Notes', async ({ page }) => {
   await stepOnto(page, 'p-vsm', { type: 'audit_completed', unit_id: 'u-root' })
   await expect(label(page, 'audit')).toHaveText('✗ Notes failed c2')
   await expect(label(page, 'audit')).toHaveAttribute('data-tone', 'bad')
+  // Jumping past the later pass clears the label: it would be stale.
+  await scrubTo(page, 'p-vsm', { type: 'algedonic_signal_raised' })
+  await expect(page.getByTestId('pulse-label')).toHaveCount(0)
+  await expect(page.getByTestId('role-s3*').getByTestId('role-outcome')).toContainText('passed')
 })
 
 test('pulse: rework goes down to the unit', async ({ page }) => {
@@ -292,28 +296,78 @@ test('hovering a line shows its recent messages in full', async ({ page }) => {
 
 // ---------------------------------------------------------------- the live step line (d)
 
-test('the step line shows the newest streamed step at the replay position', async ({ page }) => {
+test('the step line shows the newest step at the replay position: stored steps, then live ones', async ({ page }) => {
   await finished(page, 'p-vsm', '/at/u-notes')
-  const ids = await (await w(page)).evaluate((s) => {
+  type Step = { ts: string; summary: string; index?: number }
+  const info = await (await w(page)).evaluate(async (s) => {
     const all = s.projects['p-vsm'].replayer.all
     const start = all.find((e) => e.type === 'agent_call_started' && e.unit_id === 'u-notes' && e.role === 'leaf')!
     const resolved = all.find((e) => e.type === 'approval_resolved' && e.approval_id === 'ap-fetch')!
-    const base = { project_id: 'p-vsm', unit_id: 'u-notes', role: 'leaf', call_id: start.call_id as string }
-    const store = s as unknown as { steps: Record<string, unknown[]>; emit(): void }
-    store.steps[base.call_id] = [
-      { ...base, ts: start.ts, kind: 'text', summary: 'Reading the syllabus first', index: 0 },
-      { ...base, ts: resolved.ts, kind: 'tool', tool: 'WebFetch', summary: 'WebFetch https://www.aqa.org.uk/', index: 1 },
-    ]
-    store.emit()
-    return { start: all.indexOf(start) + 1, resolved: all.indexOf(resolved) + 1 }
+    const callId = start.call_id as string
+    const stored = await (s.source as unknown as { callSteps(p: string, c: string): Promise<Step[]> }).callSteps('p-vsm', callId)
+    return { callId, startTs: start.ts as string, resolvedTs: resolved.ts as string, stored, start: all.indexOf(start) + 1, resolved: all.indexOf(resolved) + 1 }
   })
-  await (await w(page)).evaluate((s, n) => s.setCursor('p-vsm', n), ids.start)
+  // What the line should show at a time: the newest stored step at or before it.
+  const newest = (at: string) => info.stored.filter((x) => Date.parse(x.ts) <= Date.parse(at)).at(-1)?.summary ?? null
+  const expected = newest(info.resolvedTs)
+  expect(expected).not.toBeNull()
   const line = page.getByTestId('role-leaf').getByTestId('role-step')
-  await expect(line).toContainText('Reading the syllabus first')
-  await expect(line).toHaveAttribute('data-kind', 'text')
-  await (await w(page)).evaluate((s, n) => s.setCursor('p-vsm', n), ids.resolved)
-  await expect(line).toContainText('WebFetch https://www.aqa.org.uk/')
+
+  await (await w(page)).evaluate((s, n) => s.setCursor('p-vsm', n), info.resolved)
+  await expect(line).toContainText(expected!)
+  // At the call's first event, nothing had happened yet (or only the earliest steps).
+  await (await w(page)).evaluate((s, n) => s.setCursor('p-vsm', n), info.start)
+  const early = newest(info.startTs)
+  if (early) await expect(line).toContainText(early)
+  else await expect(line).toHaveCount(0)
+
+  // A step streamed live joins the stored ones.
+  await (await w(page)).evaluate((s, i) => {
+    const store = s as unknown as { steps: Record<string, unknown[]>; emit(): void }
+    ;(store.steps[i.callId] ??= []).push({ project_id: 'p-vsm', unit_id: 'u-notes', role: 'leaf', call_id: i.callId, ts: i.resolvedTs, kind: 'tool', tool: 'WebFetch', summary: 'Streamed: WebFetch https://www.aqa.org.uk/', index: 9999 })
+    store.emit()
+  }, info)
+  await (await w(page)).evaluate((s, n) => s.setCursor('p-vsm', n), info.resolved)
+  await expect(line).toContainText('Streamed: WebFetch')
   // Once the call finishes, the line goes.
   await (await w(page)).evaluate((s) => s.setCursor('p-vsm', null))
   await expect(page.getByTestId('role-leaf').getByTestId('role-step')).toHaveCount(0)
+})
+
+// ---------------------------------------------------------------- stage e: splits and the environment strip
+
+test('a split: the new units grow out of the Workers node, and a jump draws them in place', async ({ page }) => {
+  await finished(page, 'p-vsm', '/at/u-practice')
+  await stepOnto(page, 'p-vsm', { type: 'unit_created', unit_id: 'u-quiz' })
+  await expect(page.getByTestId('unit-u-quiz')).toHaveAttribute('data-enter', 'grow')
+  await expect(page.getByTestId('role-leaf')).toHaveCount(0)
+  await expect(page.getByTestId('role-s2')).not.toHaveAttribute('data-status', 'dormant')
+
+  await scrubTo(page, 'p-vsm', { type: 'conflict_raised' })
+  await expect(page.getByTestId('unit-u-cards')).toBeVisible()
+  await (await w(page)).evaluate((s) => s.setCursor('p-vsm', null))
+  await scrubTo(page, 'p-vsm', { type: 'split_decided' })
+  await expect(page.getByTestId('role-leaf')).toBeVisible()
+  await scrubTo(page, 'p-vsm', { type: 'conflict_raised' })
+  await expect(page.getByTestId('unit-u-quiz')).not.toHaveAttribute('data-enter', 'grow')
+})
+
+test('the environment strip: the unit\'s output files open in their app, and outbound actions show their answer', async ({ page }) => {
+  await finished(page, 'p-vsm', '/at/u-notes')
+  const env = page.getByTestId('vsm-env')
+  await expect(env.getByTestId('env-file')).toHaveText(['output/notes.md'])
+  await expect(env.getByTestId('env-action')).toHaveCount(1)
+  await expect(env.getByTestId('env-action')).toContainText('WebFetch')
+  await expect(env.getByTestId('env-action')).toContainText('www.aqa.org.uk')
+  await expect(env.getByTestId('env-action')).toHaveAttribute('data-status', 'approved')
+  await env.getByTestId('env-file').getByRole('button').first().click()
+  const calls = await (await w(page)).evaluate((s) => (s.source as unknown as { fileCalls: { kind: string; path: string; unitId?: string | null }[] }).fileCalls)
+  expect(calls.at(-1)).toMatchObject({ path: 'output/notes.md' })
+
+  // While Notes waits for the permission, the root's strip shows it waiting on you.
+  await scrubTo(page, 'p-vsm', { type: 'approval_requested', approval_id: 'ap-fetch' })
+  await page.getByTestId('crumb-u-root').click()
+  await expect(page.getByTestId('vsm-env').getByTestId('env-action')).toHaveAttribute('data-status', 'pending')
+  await expect(page.getByTestId('vsm-env').getByTestId('env-action')).toContainText('waiting on you')
+  await expect(page.getByTestId('vsm-env').getByTestId('env-file')).toHaveCount(0)
 })

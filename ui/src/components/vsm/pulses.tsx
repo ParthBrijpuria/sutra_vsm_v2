@@ -27,7 +27,8 @@ export const PulsesNode = memo(function PulsesNode({ data }: NodeProps<PulsesNod
 
   useEffect(() => {
     if (!bus) return
-    return bus.on(({ pulse }) => {
+    return bus.on(({ pulse, clear }) => {
+      if (clear) return setLive([])
       if (!pulse || !paths.current.has(pulse.edge)) return
       // One label per edge: a newer message on the same line replaces the older one.
       setLive((xs) => [...xs.filter((x) => x.edge !== pulse.edge), pulse].slice(-MAX_LIVE))
