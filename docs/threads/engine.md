@@ -123,16 +123,19 @@ startup check for the Claude CLI.
     publishes the interface (valid) → frontend unblocked → both leaves `submit_deliverable`. The test also checks
     that sessions start fresh once and resume afterwards, and that every call is metered to its unit. The script is
     used up exactly.
-  - xfail until VSM milestone 3 lands (each test carries its full script; S3*/S3 turns are matched by role and unit
-    only, since their purposes aren't fixed yet):
-    - `test_gate_audits_integration_ready`: S3* unit audits, parent S3 integration, root audit,
-      Working → Delivered → Accepted → Final, Ready, "final" snapshot. Today the project stays Running after the
-      two submissions, because nothing reacts to `deliverable_submitted`.
-    - `test_gate_rework_path`: failed audit → `ReworkRouted` → leaf "rework" turn → resubmit → re-audit → Ready.
-  - Missing VSM milestone 3 pieces the gate needs: the S3* audit driver (unit, parent and root levels, `AuditResult`),
-    parent S3 integration (`integrate`), the unit state machine events (Delivered/Accepted/Final), rework routing
-    (`route_rework` → `ReworkRouted`), and (not in the gate) follow-up/change routing, failure analysis and the run
-    report. When they land, VSM may need to adjust the audit step shapes in `AUDITS_AND_INTEGRATION`.
+- **Gate e2e green** (after VSM milestone 3, 8e7ba49/c6bbda4; full `uv run pytest -q`: 422 passed, 6 skipped, the
+  skips being the opt-in real-CLI tests). `tests/orchestrator/test_gate_e2e.py`, with no xfail left:
+  - The script now has VSM's real turns: S3* `audit` (an `AuditResult` with one result per criterion; the root's are
+    `a1` + `root-manifest` + `root-usage`), root S3 `integrate` (`{summary, paths}`), and `route rework`
+    (`{fix_here, assignments}`). The leaf `rework` turn resubmits. The test writes the files the sessions would have
+    written, including a valid `output/deliverable.json`.
+  - `test_gate_intake_design_split_and_leaf_work`: intake → split → identities → interface → submissions; sessions
+    and metering.
+  - `test_gate_audits_integration_ready`: child audits → one integration → root audit → children
+    Delivered → Accepted → Final, Ready, "final" snapshot, manifest recorded, run report on disk, leftovers returned.
+  - `test_gate_rework_path`: the root audit fails blaming the frontend → `route rework` → `ReworkRouted(u-root →
+    u-frontend)` → leaf rework → frontend re-audited → second integration → root passes → Ready.
+  - No VSM bugs found.
 
 ## Notes for other threads
 - **VSM, which unit a driver job is for:** by default the event's `unit_id` (the root for project-level events).
@@ -150,7 +153,7 @@ startup check for the Claude CLI.
 - A second `BudgetAllocated` to the same unit adds to its allocation and its reserve.
 
 ## In progress
-- Nothing. Gate e2e done; the two xfail gate tests wait on VSM milestone 3.
+- Nothing. Gate e2e green.
 
 ## Blocked on
 - Nothing.

@@ -2,12 +2,11 @@
 and Runtime's scripted `FakeRunner` (no real CLI). Tool calls in the script run through
 `SutraToolHandlers`, so they write the same events a real run would.
 
-What runs today: intake -> design approval -> split into two children -> child identities ->
-S2 blocking -> leaf work, interface publish, unblock -> both deliverables submitted.
-
-Audits, integration, Ready and the rework path need VSM milestone 3 (S3* audit driver,
-parent S3 integration, Working -> Delivered -> Accepted -> Final, rework routing). Those tests
-are marked xfail until it lands; they carry the full script so they should start passing then.
+The run: intake -> design approval -> split into two children -> child identities -> S2 blocking
+-> leaf work, interface publish, unblock -> both deliverables submitted -> each child's S3* audit
+-> root S3 integrates -> root S3* audit (with output/deliverable.json) -> everything Final -> Ready.
+The rework path: the first root audit fails and blames the frontend; root S3 routes the rework;
+the frontend fixes and resubmits; it is audited again, re-integrated, and the root passes.
 """
 
 from __future__ import annotations
@@ -99,25 +98,48 @@ LEAF_WORK = [
 ]
 
 
-def audit(unit: str, passed: bool, level: str = "unit") -> dict:
-    return {"unit_id": unit, "level": level, "passed": passed, "summary": "checked",
-            "results": [{"criterion_id": "a1", "passed": passed, "evidence": "ran it"}],
-            "rework_for": []}
+def audit(unit: str, passed: bool, criteria=("a1",), rework_for=()) -> dict:
+    return {"unit_id": unit, "level": "unit", "passed": passed, "summary": "checked" if passed else "the UI is broken",
+            "results": [{"criterion_id": c, "passed": passed, "evidence": "ran it"} for c in criteria],
+            "rework_for": list(rework_for)}
 
 
-# Milestone 3 turns. Matched by role and unit only (VSM hasn't fixed their purposes yet).
-AUDITS_AND_INTEGRATION = [
-    step("s3_star", BACKEND, structured=audit(BACKEND, True), repeat=True),
-    step("s3_star", FRONTEND, structured=audit(FRONTEND, True), repeat=True),
-    step("s3_star", ROOT, structured=audit(ROOT, True, level="root"), repeat=True),
-    step("s3", ROOT, has_schema=False, repeat=True),  # integration of the children's work
+ROOT_CRITERIA = ("a1", "root-manifest", "root-usage")  # the contract's own + the root requirements
+CHILD_AUDITS = [  # every submitted deliverable is audited by the unit's own S3*
+    step("s3*", BACKEND, "audit", structured=audit(BACKEND, True), repeat=True),
+    step("s3*", FRONTEND, "audit", structured=audit(FRONTEND, True), repeat=True),
 ]
-REWORK = [  # the frontend's first audit fails; it reworks and resubmits; the next audit passes
-    step("s3_star", FRONTEND, structured=audit(FRONTEND, False)),
+INTEGRATION = [  # both children Delivered -> root S3 integrates and submits to root S3*
+    step("s3", ROOT, "integrate", structured={"summary": "API and UI wired together",
+                                              "paths": ["output/deliverable.json"]}, repeat=True),
+]
+ROOT_AUDIT = [step("s3*", ROOT, "audit", structured=audit(ROOT, True, ROOT_CRITERIA), repeat=True)]
+# Rework: the root audit fails first and blames the frontend; root S3 routes the rework to it; the frontend
+# fixes and resubmits; its audit passes; root integrates again; the second root audit passes.
+REWORK = [
+    step("s3*", ROOT, "audit", structured=audit(ROOT, False, ROOT_CRITERIA, rework_for=[FRONTEND])),
+    step("s3", ROOT, "route rework", structured={"fix_here": False, "assignments": [
+        {"unit_id": FRONTEND, "reason": "The UI doesn't load the expense list"}]}),
     step("leaf", FRONTEND, "rework", tools=[
         ("submit_deliverable", {"summary": "UI fixed", "paths": ["units/root/frontend/index.html"]}),
     ]),
 ]
+FULL = INTAKE_AND_DESIGN + CHILD_IDENTITIES + LEAF_WORK + CHILD_AUDITS + INTEGRATION + ROOT_AUDIT
+
+
+def write_workspace(ws) -> None:
+    """The files the scripted sessions would have written (the fake runner edits nothing)."""
+    files = {
+        API_PATH: json.dumps({"openapi": "3.1.0", "paths": {}}),
+        "units/root/backend/server.py": "print('api')\n",
+        "units/root/frontend/index.html": "<h1>Expenses</h1>\n",
+        "output/deliverable.json": json.dumps({"summary": "An expense-sharing app", "items": [
+            {"name": "Expense app", "type": "static_site", "entry_point": "units/root/frontend/index.html"}]}),
+    }
+    for rel, text in files.items():
+        f = ws / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8")
 
 
 async def run_project(make_engine, new_project, tmp_path, script: list[dict]):
@@ -125,10 +147,7 @@ async def run_project(make_engine, new_project, tmp_path, script: list[dict]):
     engine: Engine = make_engine(default_drivers(), settings=Settings(), runner_=fake)
     fake.tool_handlers = SutraToolHandlers(engine.hub)
     orch = await new_project(engine)
-    # the backend "writes" the interface file (the scripted runner makes no file edits)
-    api = tmp_path / "p-test" / API_PATH
-    api.parent.mkdir(parents=True, exist_ok=True)
-    api.write_text(json.dumps({"openapi": "3.1.0", "paths": {}}), encoding="utf-8")
+    write_workspace(tmp_path / "p-test")
 
     await orch.idle()
     s = orch.state
@@ -145,16 +164,14 @@ async def run_project(make_engine, new_project, tmp_path, script: list[dict]):
     return engine, orch, fake
 
 
-async def test_gate_intake_design_split_and_leaf_work(make_engine, new_project, tmp_path, workspace):
-    script = INTAKE_AND_DESIGN + CHILD_IDENTITIES + LEAF_WORK
-    _, orch, fake = await run_project(make_engine, new_project, tmp_path, script)
+async def test_gate_intake_design_split_and_leaf_work(make_engine, new_project, tmp_path):
+    _, orch, fake = await run_project(make_engine, new_project, tmp_path, FULL)
     s = orch.state
     assert orch.errors == [], orch.errors
     fake.assert_exhausted()
 
-    assert s.project.status == ProjectStatus.RUNNING
-    assert workspace.labels == ["intake approved"]
     assert s.contracts[ROOT].goal == "A working expense app"
+    assert [c.id for c in s.contracts[ROOT].acceptance] == list(ROOT_CRITERIA)
     assert s.root.kind == UnitKind.VIABLE
     assert set(s.units) == {ROOT, BACKEND, FRONTEND} and set(s.children[ROOT]) == {BACKEND, FRONTEND}
     assert s.identity_written == {BACKEND, FRONTEND}
@@ -165,12 +182,12 @@ async def test_gate_intake_design_split_and_leaf_work(make_engine, new_project, 
     assert FRONTEND not in s.blocked  # unblocked by the publish
 
     # both deliverables went in, through the same tool handlers a real session uses
-    assert set(s.submissions) == {BACKEND, FRONTEND}
+    assert {BACKEND, FRONTEND} <= set(s.submissions)
     seen = [(c.spec.unit_id, c.turn.purpose) for c in fake.calls]
     assert (BACKEND, "start work") in seen and (FRONTEND, "inputs available") in seen
-    published = next(i for i, e in enumerate(orch.state.history) if e.type == "interface_published")
-    unblocked = next(i for i, e in enumerate(orch.state.history) if e.type == "unit_unblocked")
-    assert orch.state.history[published].valid and published < unblocked
+    published = next(i for i, e in enumerate(s.history) if e.type == "interface_published")
+    unblocked = next(i for i, e in enumerate(s.history) if e.type == "unit_unblocked")
+    assert s.history[published].valid and published < unblocked
 
     # sessions: each (unit, role) started fresh once and resumed after that
     first: dict[str, bool] = {}
@@ -184,29 +201,53 @@ async def test_gate_intake_design_split_and_leaf_work(make_engine, new_project, 
         calls = [c for c in fake.calls if c.spec.unit_id == uid]
         assert s.budgets[uid].spent.turns == len(calls)
         assert abs(s.budgets[uid].spent.cost_usd - 0.01 * len(calls)) < 1e-9
-    assert s.budgets[BACKEND].allocated.cost_usd == pytest.approx(2.0)
 
 
-@pytest.mark.xfail(reason="VSM milestone 3: S3* audits, parent integration, Delivered/Accepted/Final, Ready",
-                   strict=False)
 async def test_gate_audits_integration_ready(make_engine, new_project, tmp_path, workspace):
-    script = INTAKE_AND_DESIGN + CHILD_IDENTITIES + LEAF_WORK + AUDITS_AND_INTEGRATION
-    _, orch, fake = await run_project(make_engine, new_project, tmp_path, script)
+    _, orch, fake = await run_project(make_engine, new_project, tmp_path, FULL)
     s = orch.state
     assert orch.errors == [], orch.errors
+    fake.assert_exhausted()
+    seen = [(c.spec.role.value, c.spec.unit_id, c.turn.purpose) for c in fake.calls]
+    assert ("s3*", BACKEND, "audit") in seen and ("s3*", FRONTEND, "audit") in seen
+    # integration comes after both child audits, and the root audit after integration
+    integrate = seen.index(("s3", ROOT, "integrate"))
+    assert integrate > max(seen.index(("s3*", u, "audit")) for u in (BACKEND, FRONTEND))
+    assert seen.index(("s3*", ROOT, "audit")) > integrate
+    assert seen.count(("s3", ROOT, "integrate")) == 1
+
     assert s.project.status == ProjectStatus.READY
     assert all(u.state == UnitState.FINAL for u in s.units.values())
-    assert workspace.labels[-1] == "final"
-    fake.assert_exhausted()
+    states = [(e.unit_id, e.state) for e in s.history if e.type == "unit_state_changed"]
+    for child in (BACKEND, FRONTEND):  # Delivered -> Accepted (by the root's audit) -> Final
+        mine = [st for u, st in states if u == child]
+        assert mine[-3:] == [UnitState.DELIVERED, UnitState.ACCEPTED, UnitState.FINAL]
+    assert workspace.labels == ["intake approved", "final"]
+    assert s.manifest is not None and s.manifest.items[0].entry_point == "units/root/frontend/index.html"
+    assert s.run_report_path and (tmp_path / "p-test" / s.run_report_path).is_file()
+    # accepted children returned their leftovers to the root
+    for child in (BACKEND, FRONTEND):
+        b = s.budgets[child]
+        assert b.allocated.cost_usd == pytest.approx(b.spent.cost_usd)
+    assert s.budgets[ROOT].delegated.cost_usd < 4.0
 
 
-@pytest.mark.xfail(reason="VSM milestone 3: audit failure -> ReworkRouted -> leaf rework -> re-audit",
-                   strict=False)
 async def test_gate_rework_path(make_engine, new_project, tmp_path):
-    script = INTAKE_AND_DESIGN + CHILD_IDENTITIES + LEAF_WORK + REWORK + AUDITS_AND_INTEGRATION
+    script = INTAKE_AND_DESIGN + CHILD_IDENTITIES + LEAF_WORK + REWORK + CHILD_AUDITS + INTEGRATION + ROOT_AUDIT
     _, orch, fake = await run_project(make_engine, new_project, tmp_path, script)
     s = orch.state
     assert orch.errors == [], orch.errors
-    assert any(c.spec.unit_id == FRONTEND and c.turn.purpose == "rework" for c in fake.calls)
-    assert s.project.status == ProjectStatus.READY
     fake.assert_exhausted()
+    seen = [(c.spec.role.value, c.spec.unit_id, c.turn.purpose) for c in fake.calls]
+    assert seen.count(("s3*", ROOT, "audit")) == 2
+    assert seen.count(("s3", ROOT, "integrate")) == 2
+    assert seen.count(("s3*", FRONTEND, "audit")) == 2 and seen.count(("s3*", BACKEND, "audit")) == 1
+    rework = seen.index(("leaf", FRONTEND, "rework"))
+    assert seen.index(("s3", ROOT, "route rework")) < rework
+
+    routed = [e for e in s.history if e.type == "rework_routed"]
+    assert [(e.from_unit_id, e.to_unit_id) for e in routed] == [(ROOT, FRONTEND)]
+    audits = [(e.result.unit_id, e.result.passed) for e in s.history if e.type == "audit_completed"]
+    assert audits.count((ROOT, False)) == 1 and audits[-1] == (ROOT, True)
+    assert s.project.status == ProjectStatus.READY
+    assert all(u.state == UnitState.FINAL for u in s.units.values())
