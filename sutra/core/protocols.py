@@ -28,7 +28,10 @@ class AgentSessionSpec(Model):
     cwd: str = Field(description="Working directory; must stay the same for every resume")
     model: str
     system_prompt: str = Field(description="Fixed for the life of the session (system prompt snapshot)")
-    builtin_tools: list[str] = Field(default_factory=list, description="'' set means none")
+    builtin_tools: list[str] = Field(
+        default_factory=list,
+        description='["default"] = the CLI\'s full built-in set; [] = none (--tools ""); otherwise exactly these',
+    )
     allowed_tools: list[str] = Field(default_factory=list, description="Pre-approved tools (no prompt)")
     disallowed_tools: list[str] = Field(default_factory=list, description="e.g. connectors not on the allowlist")
     sutra_tools: list[str] = Field(default_factory=list, description="Sutra MCP tool names exposed to this role")
@@ -39,6 +42,7 @@ class AgentSessionSpec(Model):
 
 class AgentTurn(Model):
     prompt: str
+    purpose: str = Field(default="", description="Short label, e.g. 'identity', 'judge split'; recorded on AgentCallStarted")
     json_schema: dict | None = Field(default=None, description="If set, the result is in `structured`")
     max_cost_usd: float | None = None
 
@@ -110,9 +114,12 @@ class RoleDriver(Protocol):
         """Event types that wake this role (event-driven, no timers)."""
         ...
 
-    async def handle(self, event: Event, context: Any, runner: AgentRunner) -> list[Event]:
-        """React to an event for one unit. `context` is the engine's read model for that unit
-        (unit, contract, policy, budget, board, children). Returns the new events to append."""
+    async def handle(self, event: Event, view: Any, runner: Any) -> list[Event]:
+        """React to an event for one unit.
+
+        `view` is a `sutra.core.views.UnitView` and `runner` a `sutra.core.views.UnitRunner`
+        (typed as Any here only to avoid an import cycle). Returns the new decision events to
+        append; call and budget events are recorded by the engine's UnitRunner, not by drivers."""
         ...
 
 

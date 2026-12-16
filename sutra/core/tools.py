@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from sutra.core.documents import BoardDecision, Conflict, ProposedChild
+from sutra.core.documents import BoardDecision, Conflict, InterfaceSpec, ProposedChild
 from sutra.core.domain import Model, Role
 from sutra.core.events import AlgedonicTrigger
 
@@ -30,6 +30,7 @@ class ProposeSplitIn(Model):
     reason: str
     driver: str
     children: list[ProposedChild] = Field(min_length=2)
+    interfaces: list[InterfaceSpec] = Field(default_factory=list, description="provider/consumers use child keys")
     keep_completed_work: str = ""
 
 

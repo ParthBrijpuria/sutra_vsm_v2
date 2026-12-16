@@ -388,6 +388,17 @@ class ChangeRequestQueued(EventBase):
     position: int
 
 
+class ChangeRequestEdited(EventBase):
+    type: Literal["change_request_edited"] = "change_request_edited"
+    change_request_id: str
+    text: str
+
+
+class ChangeRequestWithdrawn(EventBase):
+    type: Literal["change_request_withdrawn"] = "change_request_withdrawn"
+    change_request_id: str
+
+
 class ChangeRequestStarted(EventBase):
     type: Literal["change_request_started"] = "change_request_started"
     change_request_id: str
@@ -444,6 +455,7 @@ Event = Annotated[
         AlgedonicSignalRaised, ApprovalRequested, ApprovalResolved, PolicyViolationBlocked,
         AgentCallStarted, AgentCallFinished, RateLimitPaused, RateLimitResumed,
         FollowUpReceived, FollowUpClassified, QuestionAnswered, ChangeRequestQueued,
+        ChangeRequestEdited, ChangeRequestWithdrawn,
         ChangeRequestStarted, ChangeRouted, ChangeRequestCompleted,
         WorkspaceSnapshotted, WorkspaceRolledBack, DeliverableManifestWritten, FailureAnalysed,
         RunReportWritten,

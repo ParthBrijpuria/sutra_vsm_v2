@@ -116,10 +116,13 @@ class InterfaceSpec(Model):
     id: str
     name: str
     description: str
-    path: str = Field(description="Where the artifact will be published, relative to the workspace")
+    path: str = Field(
+        description="Where it will be published, relative to the workspace: <parent unit folder>/_interfaces/<id>/<file>. "
+        "Never inside the provider's folder (ADR 0002)."
+    )
     shape: dict = Field(default_factory=dict, description="Optional JSON schema the artifact must satisfy")
-    provider: UnitId
-    consumers: list[UnitId] = Field(default_factory=list)
+    provider: str = Field(description="Unit id (or a ProposedChild key inside a proposal)")
+    consumers: list[str] = Field(default_factory=list, description="Unit ids (or ProposedChild keys inside a proposal)")
 
 
 class Contract(Model):
@@ -137,6 +140,8 @@ class Contract(Model):
 
 # ---------------------------------------------------------------- splits (Q8, Q25)
 class ProposedChild(Model):
+    key: str = Field(default="", description="Proposal-local id (required whenever the proposal declares interfaces), e.g. 'backend'. In a proposal, InterfaceSpec.provider/consumers "
+                     "hold these keys; the engine rewrites them to unit ids when the split is applied.")
     title: str
     goal: str
     acceptance: list[AcceptanceCriterion]

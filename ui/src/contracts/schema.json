@@ -1039,6 +1039,60 @@
       "title": "ChangeRequestCompleted",
       "type": "object"
     },
+    "ChangeRequestEdited": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "change_request_edited",
+          "default": "change_request_edited",
+          "title": "Type",
+          "type": "string"
+        },
+        "change_request_id": {
+          "title": "Change Request Id",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "change_request_id",
+        "text"
+      ],
+      "title": "ChangeRequestEdited",
+      "type": "object"
+    },
     "ChangeRequestQueued": {
       "additionalProperties": false,
       "properties": {
@@ -1150,6 +1204,55 @@
         "change_request_id"
       ],
       "title": "ChangeRequestStarted",
+      "type": "object"
+    },
+    "ChangeRequestWithdrawn": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "change_request_withdrawn",
+          "default": "change_request_withdrawn",
+          "title": "Type",
+          "type": "string"
+        },
+        "change_request_id": {
+          "title": "Change Request Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "change_request_id"
+      ],
+      "title": "ChangeRequestWithdrawn",
       "type": "object"
     },
     "ChangeRoute": {
@@ -2688,7 +2791,7 @@
           "type": "string"
         },
         "path": {
-          "description": "Where the artifact will be published, relative to the workspace",
+          "description": "Where it will be published, relative to the workspace: <parent unit folder>/_interfaces/<id>/<file>. Never inside the provider's folder (ADR 0002).",
           "title": "Path",
           "type": "string"
         },
@@ -2699,15 +2802,13 @@
           "type": "object"
         },
         "provider": {
-          "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
-          "minLength": 1,
+          "description": "Unit id (or a ProposedChild key inside a proposal)",
           "title": "Provider",
           "type": "string"
         },
         "consumers": {
+          "description": "Unit ids (or ProposedChild keys inside a proposal)",
           "items": {
-            "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
-            "minLength": 1,
             "type": "string"
           },
           "title": "Consumers",
@@ -3237,6 +3338,12 @@
     "ProposedChild": {
       "additionalProperties": false,
       "properties": {
+        "key": {
+          "default": "",
+          "description": "Proposal-local id (required whenever the proposal declares interfaces), e.g. 'backend'. In a proposal, InterfaceSpec.provider/consumers hold these keys; the engine rewrites them to unit ids when the split is applied.",
+          "title": "Key",
+          "type": "string"
+        },
         "title": {
           "title": "Title",
           "type": "string"
@@ -4025,8 +4132,10 @@
                   "budget_returned": "#/$defs/BudgetReturned",
                   "budget_topped_up": "#/$defs/BudgetToppedUp",
                   "change_request_completed": "#/$defs/ChangeRequestCompleted",
+                  "change_request_edited": "#/$defs/ChangeRequestEdited",
                   "change_request_queued": "#/$defs/ChangeRequestQueued",
                   "change_request_started": "#/$defs/ChangeRequestStarted",
+                  "change_request_withdrawn": "#/$defs/ChangeRequestWithdrawn",
                   "change_routed": "#/$defs/ChangeRouted",
                   "check_recorded": "#/$defs/CheckRecorded",
                   "conflict_raised": "#/$defs/ConflictRaised",
@@ -4215,6 +4324,12 @@
                 },
                 {
                   "$ref": "#/$defs/ChangeRequestQueued"
+                },
+                {
+                  "$ref": "#/$defs/ChangeRequestEdited"
+                },
+                {
+                  "$ref": "#/$defs/ChangeRequestWithdrawn"
                 },
                 {
                   "$ref": "#/$defs/ChangeRequestStarted"
@@ -4755,8 +4870,10 @@
           "budget_returned": "#/$defs/BudgetReturned",
           "budget_topped_up": "#/$defs/BudgetToppedUp",
           "change_request_completed": "#/$defs/ChangeRequestCompleted",
+          "change_request_edited": "#/$defs/ChangeRequestEdited",
           "change_request_queued": "#/$defs/ChangeRequestQueued",
           "change_request_started": "#/$defs/ChangeRequestStarted",
+          "change_request_withdrawn": "#/$defs/ChangeRequestWithdrawn",
           "change_routed": "#/$defs/ChangeRouted",
           "check_recorded": "#/$defs/CheckRecorded",
           "conflict_raised": "#/$defs/ConflictRaised",
@@ -4945,6 +5062,12 @@
         },
         {
           "$ref": "#/$defs/ChangeRequestQueued"
+        },
+        {
+          "$ref": "#/$defs/ChangeRequestEdited"
+        },
+        {
+          "$ref": "#/$defs/ChangeRequestWithdrawn"
         },
         {
           "$ref": "#/$defs/ChangeRequestStarted"

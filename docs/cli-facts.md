@@ -47,6 +47,12 @@ Fields Sutra uses:
   - Server tool prefix = `mcp__` + the server name with every character outside `[A-Za-z0-9_-]` replaced by `_` (for example `claude.ai Gmail` → `mcp__claude_ai_Gmail`).
 - **Consequence for Q16:** leaf units can't inherit *all* the user's connectors by default without paying about $0.5 per call. Sutra must pass an explicit connector allowlist (see "Design changes" below).
 
+## Passing prompts (verified by the Runtime thread)
+
+- **Send the turn prompt on stdin** and the system prompt with `--append-system-prompt-file <file>`.
+- **Call `<npm prefix>/node_modules/@anthropic-ai/claude-code/bin/claude.exe` directly**, bypassing the `claude.CMD` shim, so no prompt text passes through `cmd.exe` (which has an 8191-character limit and mangles `& | % "`). Non-ASCII text verified.
+- `MCP_TOOL_TIMEOUT` is set very high so a permission prompt can wait on the user. The default timeout itself hasn't been verified.
+
 ## Model and limits
 
 - `--model haiku|sonnet|opus|fable|<full id>`. An unknown model gives `is_error: true`, `api_error_status: 404`, `terminal_reason: api_error`, exit 1.
@@ -65,7 +71,7 @@ Fields Sutra uses:
 - `--permission-mode` choices: `acceptEdits | auto | bypassPermissions | manual | dontAsk | plan`. `--permission-prompts host|none`.
 - **`--permission-prompt-tool mcp__<server>__<tool>`: verified working.**
   - The CLI calls the tool with `{tool_name, input, tool_use_id}`.
-  - With the MCP Python SDK **v2**, the tool **must return a dict** (sent as structured content): `{"behavior":"allow","updatedInput":{...}}` or `{"behavior":"deny","message":"..."}`. **Returning a JSON string fails** with "Permission prompt tool returned an invalid result".
+  - The reply must be **JSON text content only**: `{"behavior":"allow","updatedInput":{...}}` or `{"behavior":"deny","message":"..."}`. With the MCP Python SDK **v2**, register the tool with `structured_output=False`. If the SDK adds structured content (its default, including wrapping a `-> str` return as `{"result": ...}`), the CLI rejects the reply with "Permission prompt tool returned an invalid result". _Corrected by the Runtime thread in milestone 2: the spike's "return a dict" worked only by accident._
   - Allowed calls go ahead; denied calls appear in `permission_denials`.
   - Tools listed in `--allowedTools` never reach the prompt tool.
 

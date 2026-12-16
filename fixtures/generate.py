@@ -122,7 +122,7 @@ def small() -> Stream:
 
 
 def child(title: str, goal: str, budget: BudgetBundle, provides=(), consumes=(), crits=None) -> d.ProposedChild:
-    return d.ProposedChild(title=title, goal=goal, budget=budget, provides=list(provides), consumes=list(consumes),
+    return d.ProposedChild(key=title.lower().replace(" ", "-").replace("&", "and"), title=title, goal=goal, budget=budget, provides=list(provides), consumes=list(consumes),
                            acceptance=crits or [crit("c1", f"{title} works as described")])
 
 
@@ -162,7 +162,7 @@ def split() -> Stream:
     s.add(e.AnalysisRecorded, "u-root", analysis=analysis)
     third = BudgetBundle(cost_usd=2.5, turns=150, seconds=1800)
     iface = d.InterfaceSpec(id="i-api", name="REST API schema", description="OpenAPI for expenses",
-                            path="units/root/u-be/api.json", provider="u-be", consumers=["u-fe"])
+                            path="units/root/_interfaces/i-api/api.json", provider="u-be", consumers=["u-fe"])
     structure = d.SplitProposal(unit_id="u-root", reason="Backend and frontend need different skills",
                                 driver=d.ComplexityDriver.TECHNOLOGY, interfaces=[iface], children=[
         child("Backend", "API, storage and settlement logic", third, provides=["i-api"]),
@@ -228,7 +228,7 @@ def split() -> Stream:
           results=[d.CriterionResult(criterion_id="c1", passed=True, evidence="tests pass")]))
     s.add(e.CheckRecorded, "u-be", level=CheckLevel.UNIT, passed=True)
     s.add(e.UnitStateChanged, "u-be", state=UnitState.DELIVERED)
-    s.add(e.InterfacePublished, "u-be", interface_id="i-api", path="units/root/u-be/api.json", valid=True)
+    s.add(e.InterfacePublished, "u-be", interface_id="i-api", path="units/root/_interfaces/i-api/api.json", valid=True)
     s.add(e.UnitUnblocked, "u-fe")
 
     # Frontend asks to run npm install -> permission prompt
