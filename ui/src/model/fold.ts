@@ -149,6 +149,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       break
     case 'intake_answered':
       s.intake.answers = e.answers
+      s.intake.notes = String((e as { notes?: string }).notes ?? '')
       break
     case 'identity_proposed':
       s.intake.identity = e.identity
@@ -159,6 +160,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       s.intake.contract = e.contract
       s.intake.structure = e.structure ?? null
       s.intake.designSeq = e.seq
+      s.intake.warnings = (e as { warnings?: unknown }).warnings ?? null
       break
     case 'design_decided':
       s.intake.decision = { approved: e.approved, editNotes: e.edit_notes ?? '', seq: e.seq }

@@ -394,8 +394,8 @@ export class MockSource implements SutraSource {
     return p
   }
 
-  async answerIntake(projectId: string, answers: string[]) {
-    this.player(projectId).resolveWaiting((e) => e.type === 'intake_answered', { answers } as Partial<SutraEvent>)
+  async answerIntake(projectId: string, answers: string[], notes = '') {
+    this.player(projectId).resolveWaiting((e) => e.type === 'intake_answered', { answers, ...(notes ? { notes } : {}) } as Partial<SutraEvent>)
   }
 
   async decideDesign(projectId: string, approved: boolean, editNotes = '') {

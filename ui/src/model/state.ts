@@ -255,6 +255,8 @@ export interface IntakeModel {
   questions: IntakeQuestion[]
   questionsSeq: number | null
   answers: string[] | null
+  /** The optional "Anything else?" notes sent with the answers. */
+  notes: string
   identity: IdentityStatement | null
   identitySeq: number | null
   analysis: S4Analysis | null
@@ -263,6 +265,8 @@ export interface IntakeModel {
   /** Root S3's first structure; null when the root does the work itself. */
   structure: SplitProposal | null
   designSeq: number | null
+  /** Feasibility warnings on the proposal, raw (read with `readWarnings`). */
+  warnings: unknown
   decision: { approved: boolean; editNotes: string; seq: number } | null
 }
 
@@ -324,12 +328,14 @@ export function emptyState(projectId = ''): SutraState {
       questions: [],
       questionsSeq: null,
       answers: null,
+      notes: '',
       identity: null,
       identitySeq: null,
       analysis: null,
       contract: null,
       structure: null,
       designSeq: null,
+      warnings: null,
       decision: null,
     },
     units: {},

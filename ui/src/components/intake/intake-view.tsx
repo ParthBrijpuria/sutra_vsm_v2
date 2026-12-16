@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
-import { ArrowUp, Check, Pencil, X } from 'lucide-react'
+import { Check, Pencil, X } from 'lucide-react'
 import type { SplitProposal } from '@/contracts/types'
 import type { SutraEvent } from '@/model/events'
 import { foldEvents } from '@/model/fold'
@@ -15,6 +15,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { CallFailure, Chip, Mono } from '@/components/common/bits'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { VsmView } from '@/components/vsm/lazy'
+import { AnsweredList, QuestionCards } from './question-cards'
 
 export function showIntake(s: SutraState) {
   return s.project.status === 'intake' && !s.intake.decision?.approved && !s.project.cancelled
@@ -46,25 +47,11 @@ export function IntakeView({ state, projectId }: { state: SutraState; projectId:
 
         <Bubble from="you">{project.goal}</Bubble>
 
-        {intake.questions.length > 0 && (
-          <motion.div {...appear} className="space-y-2">
-            <Speaker role="S5 Identity" />
-            <div className="space-y-3 rounded-2xl rounded-tl-md bg-subtle px-4 py-3">
-              {intake.questions.map((q, i) => (
-                <div key={i}>
-                  <p className="text-[13.5px] leading-relaxed">{q.question}</p>
-                  <p className="text-[11.5px] text-muted-foreground">{q.why}</p>
-                </div>
-              ))}
-            </div>
-          </motion.div>
-        )}
-
         {unanswered ? (
-          <AnswerForm questions={intake.questions.map((q) => q.question)} projectId={projectId} disabled={replaying} />
-        ) : (
-          intake.answers?.length ? <Bubble from="you">{intake.answers.join('\n\n')}</Bubble> : null
-        )}
+          <QuestionCards questions={intake.questions} projectId={projectId} disabled={replaying} />
+        ) : intake.answers && intake.questions.length > 0 ? (
+          <AnsweredList questions={intake.questions} answers={intake.answers} notes={intake.notes} />
+        ) : null}
 
         <AnimatePresence>
           {call && !ready && (
@@ -172,57 +159,11 @@ function useNow(ms: number) {
   return now
 }
 
-function Speaker({ role }: { role: string }) {
-  return <div className="px-1 text-[11px] font-medium text-muted-foreground">{role}</div>
-}
-
 function Bubble({ from, children }: { from: 'you' | 'sutra'; children: React.ReactNode }) {
   return (
     <motion.div {...appear} className={cn('flex', from === 'you' ? 'justify-end' : 'justify-start')}>
       <div className={cn('max-w-[85%] rounded-2xl px-4 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap', from === 'you' ? 'rounded-br-md bg-foreground text-background' : 'rounded-bl-md bg-subtle')}>
         {children}
-      </div>
-    </motion.div>
-  )
-}
-
-function AnswerForm({ questions, projectId, disabled }: { questions: string[]; projectId: string; disabled?: boolean }) {
-  const [answers, setAnswers] = useState(questions.map(() => ''))
-  const [sending, setSending] = useState(false)
-  const ok = answers.every((a) => a.trim())
-  const submit = async () => {
-    if (!ok) return
-    setSending(true)
-    try {
-      await getStore().source.answerIntake(projectId, answers.map((a) => a.trim()))
-    } finally {
-      setSending(false)
-    }
-  }
-  return (
-    <motion.div {...appear} className="space-y-2 rounded-2xl border bg-card p-3 shadow-xs" data-testid="intake-answers">
-      {questions.map((q, i) => (
-        <label key={i} className="block space-y-1">
-          {questions.length > 1 && <span className="px-1 text-[11.5px] text-muted-foreground">{q}</span>}
-          <Textarea
-            value={answers[i]}
-            autoFocus={i === 0}
-            disabled={disabled}
-            onChange={(e) => setAnswers(answers.map((a, j) => (j === i ? e.target.value : a)))}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit()
-            }}
-            placeholder="Your answer"
-            className="min-h-12 resize-none border-0 bg-transparent px-1 text-[13.5px] shadow-none focus-visible:ring-0 dark:bg-transparent"
-            aria-label={q}
-          />
-        </label>
-      ))}
-      <div className="flex items-center justify-end gap-2">
-        <span className="text-[11px] text-faint">Ctrl + Enter</span>
-        <Button size="icon-sm" disabled={!ok || sending || disabled} onClick={() => void submit()} aria-label="Send answers">
-          <ArrowUp />
-        </Button>
       </div>
     </motion.div>
   )

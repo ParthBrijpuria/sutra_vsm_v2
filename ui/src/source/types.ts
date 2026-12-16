@@ -44,8 +44,10 @@ export interface SutraSource {
   /** Stream a project's events: the backlog after `afterSeq`, then live ones. Returns an unsubscribe. */
   subscribe(projectId: string, afterSeq: number, handlers: StreamHandlers): () => void
 
-  answerIntake(projectId: string, answers: string[]): Promise<void>
-  decideDesign(projectId: string, approved: boolean, editNotes?: string): Promise<void>
+  /** `""` in `answers` means "use the default"; `notes` is the optional "Anything else?" box. */
+  answerIntake(projectId: string, answers: string[], notes?: string): Promise<void>
+  /** `opts.structure`: the user's edited structure (intake redesign 8); `opts.budget`: a quick fix's raised budget (11). */
+  decideDesign(projectId: string, approved: boolean, editNotes?: string, opts?: DesignDecisionOptions): Promise<void>
   sendFollowUp(projectId: string, text: string, budget?: BudgetBundle | null): Promise<{ follow_up_id: string }>
   reclassifyFollowUp(projectId: string, followUpId: string, kind: FollowUpKind): Promise<void>
   editChangeRequest(projectId: string, changeRequestId: string, text: string): Promise<void>
@@ -172,4 +174,10 @@ export interface CallPrompt {
   json_schema: unknown | null
   resume: boolean
   session_id: string
+}
+
+/** Extra fields on a design decision (docs/intake-redesign.md 8, 11). */
+export interface DesignDecisionOptions {
+  structure?: { split: boolean; units: { title: string; goal: string }[] } | null
+  budget?: BudgetBundle | null
 }

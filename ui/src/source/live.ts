@@ -122,9 +122,15 @@ export class LiveSource implements SutraSource {
     }
   }
 
-  answerIntake: SutraSource['answerIntake'] = (p, answers) => call('POST', `/projects/${p}/intake/answers`, { answers })
-  decideDesign: SutraSource['decideDesign'] = (p, approved, edit_notes = '') =>
-    call('POST', `/projects/${p}/design`, { approved, edit_notes })
+  answerIntake: SutraSource['answerIntake'] = (p, answers, notes) =>
+    call('POST', `/projects/${p}/intake/answers`, notes ? { answers, notes } : { answers })
+  decideDesign: SutraSource['decideDesign'] = (p, approved, edit_notes = '', opts) =>
+    call('POST', `/projects/${p}/design`, {
+      approved,
+      edit_notes,
+      ...(opts?.structure ? { structure: opts.structure } : {}),
+      ...(opts?.budget ? { budget: opts.budget } : {}),
+    })
   sendFollowUp: SutraSource['sendFollowUp'] = (p, text, budget) =>
     call('POST', `/projects/${p}/follow-ups`, { text, budget: budget ?? null })
   reclassifyFollowUp: SutraSource['reclassifyFollowUp'] = (p, f, kind) =>
