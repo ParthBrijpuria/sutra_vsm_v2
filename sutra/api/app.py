@@ -45,6 +45,7 @@ from sutra.api.health import check_claude_cli
 from sutra.api.home import ProjectEntry, ProjectRegistry, save_settings
 from sutra.orchestrator import Engine, EngineError, ProjectOrchestrator
 from sutra.orchestrator.sessions import session_id
+from sutra.store.calls import find_call, unit_calls
 
 log = logging.getLogger("sutra.api")
 
@@ -414,6 +415,28 @@ def create_app(services: Services) -> FastAPI:
     @app.post("/api/projects/{pid}/units/{uid}/stop")
     async def stop_unit(pid: str, uid: str):
         return await release(pid, uid, "stop")
+
+    # ------------------------------------------------------------ a role's calls (docs/vsm-view.md, role panel)
+    def call_of(pid: str, call_id: str):
+        record = find_call(project(pid).state, call_id)
+        if record is None:
+            raise HTTPException(404, f"unknown call {call_id}")
+        return record
+
+    @app.get("/api/projects/{pid}/units/{uid}/calls")
+    async def calls(pid: str, uid: str, role: Role | None = None):
+        orch = project(pid)
+        if uid not in orch.state.units:
+            raise HTTPException(404, f"unknown unit {uid}")
+        return {"calls": [c.model_dump(mode="json") for c in unit_calls(orch.state, uid, role)]}
+
+    @app.get("/api/projects/{pid}/calls/{call_id}/prompt")
+    async def call_prompt(pid: str, call_id: str):
+        record = call_of(pid, call_id)
+        sent = await project(pid).store.call_prompt(pid, call_id)
+        if sent is None:
+            raise HTTPException(404, "this call's prompt wasn't recorded (it ran before Sutra kept prompts)")
+        return {"call_id": call_id, "unit_id": record.unit_id, "role": record.role.value, **sent}
 
     # ------------------------------------------------------------ transcripts and report
     @app.get("/api/projects/{pid}/units/{uid}/transcript")

@@ -16,6 +16,7 @@ Wraps the real runner (Claude Code or fake) so drivers get, for free:
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from typing import TYPE_CHECKING
 
@@ -26,6 +27,8 @@ from sutra.orchestrator import ledger, signals
 
 if TYPE_CHECKING:
     from sutra.orchestrator.engine import ProjectOrchestrator
+
+log = logging.getLogger("sutra.orchestrator")
 
 BACKOFF_SECONDS = (2.0, 8.0, 30.0)
 DEFAULT_RATE_LIMIT_WAIT = 60
@@ -79,6 +82,7 @@ class MeteredRunner:
                     ceiling = left if turn.max_cost_usd is None else min(turn.max_cost_usd, left)
                     capped = turn.model_copy(update={"max_cost_usd": ceiling})
                     call_id = f"c-{uuid.uuid4().hex[:10]}"
+                    await self._record_prompt(spec, capped, call_id, resume)
                     async with engine.limiter:
                         await o.append(e.AgentCallStarted(
                             ts=engine.clock.now(), project_id=o.project_id, unit_id=uid, call_id=call_id, role=spec.role,
@@ -155,6 +159,16 @@ class MeteredRunner:
             elif resume and "session" in result.error.lower() and "already in use" not in result.error.lower():
                 o.started_sessions.discard(key)
                 resume = False  # the session we meant to resume was never created: start it
+
+    async def _record_prompt(self, spec: AgentSessionSpec, turn: AgentTurn, call_id: str, resume: bool) -> None:
+        """What this call is sent, for the role panel (the CLI's own system_prompt.md is per session and
+        overwritten). A failure to record must never stop the call."""
+        try:
+            await self.orch.store.record_call_prompt(
+                self.orch.project_id, call_id, system_prompt=spec.system_prompt, message=turn.prompt,
+                json_schema=turn.json_schema, resume=resume, session_id=spec.session_id)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not record the prompt of call %s: %s", call_id, exc)
 
     def _finished(self, spec: AgentSessionSpec, call_id: str, result: AgentResult, duration: int) -> e.AgentCallFinished:
         o = self.orch

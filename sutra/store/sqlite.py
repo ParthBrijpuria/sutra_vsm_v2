@@ -9,6 +9,8 @@ subscribers only after its transaction has committed.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -46,6 +48,23 @@ CREATE TABLE IF NOT EXISTS jobs (
     status     TEXT    NOT NULL DEFAULT 'pending',
     error      TEXT    NOT NULL DEFAULT '',
     PRIMARY KEY (project_id, seq, role, unit_id)
+);
+
+-- What each agent call was sent, for the role panel's Instructions and Message (docs/vsm-view.md):
+-- the system prompt by hash (sessions repeat it), the message per call.
+CREATE TABLE IF NOT EXISTS prompt_texts (
+    hash TEXT PRIMARY KEY,
+    text TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS call_prompts (
+    project_id    TEXT NOT NULL,
+    call_id       TEXT NOT NULL,
+    system_hash   TEXT NOT NULL,
+    message       TEXT NOT NULL,
+    json_schema   TEXT,
+    resume        INTEGER NOT NULL,
+    session_id    TEXT NOT NULL,
+    PRIMARY KEY (project_id, call_id)
 );
 """
 
@@ -252,6 +271,39 @@ class SqliteEventStore:
             await self._db.execute(
                 "UPDATE jobs SET status = 'pending', error = '' WHERE project_id = ? AND seq = ? AND role = ? "
                 "AND unit_id = ?", (project_id, seq, role, unit_id))
+
+    # ------------------------------------------------------------ what each call was sent
+    async def record_call_prompt(self, project_id: str, call_id: str, *, system_prompt: str, message: str,
+                                 json_schema: dict | None, resume: bool, session_id: str) -> None:
+        h = hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()
+        schema = json.dumps(json_schema) if json_schema is not None else None
+        async with self._lock:
+            await self._db.execute("BEGIN IMMEDIATE")
+            try:
+                await self._db.execute("INSERT OR IGNORE INTO prompt_texts (hash, text) VALUES (?, ?)",
+                                       (h, system_prompt))
+                await self._db.execute(
+                    "INSERT OR REPLACE INTO call_prompts (project_id, call_id, system_hash, message, json_schema, "
+                    "resume, session_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (project_id, call_id, h, message, schema, int(resume), session_id))
+                await self._db.execute("COMMIT")
+            except BaseException:
+                await self._db.execute("ROLLBACK")
+                raise
+
+    async def call_prompt(self, project_id: str, call_id: str) -> dict | None:
+        """{system_prompt, system_prompt_hash, message, json_schema, resume, session_id} as sent, or None."""
+        async with self._db.execute(
+            "SELECT t.text, c.system_hash, c.message, c.json_schema, c.resume, c.session_id FROM call_prompts c "
+            "JOIN prompt_texts t ON t.hash = c.system_hash WHERE c.project_id = ? AND c.call_id = ?",
+            (project_id, call_id),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return {"system_prompt": row[0], "system_prompt_hash": row[1], "message": row[2],
+                "json_schema": json.loads(row[3]) if row[3] else None, "resume": bool(row[4]),
+                "session_id": row[5]}
 
     def _attach(self, fanout: _Fanout) -> None:
         self._fanouts.append(fanout)
