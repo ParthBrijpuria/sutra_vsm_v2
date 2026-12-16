@@ -44,3 +44,19 @@ def test_help_carries_the_schema_and_a_valid_example():
     assert '"entry_point"' in help_text and '"additionalProperties": false' in help_text
     example = json.loads(help_text.split("A minimal valid example:\n", 1)[1].split("\n\n", 1)[0])
     assert DeliverableManifest.model_validate(example) == EXAMPLE
+
+
+def test_commands_and_setup_steps_must_be_single_lines(tmp_path):
+    (tmp_path / "units/root/output").mkdir(parents=True)
+    (tmp_path / "units/root/output/app.py").write_text("x")
+    write(tmp_path, {"summary": "s", "items": [{
+        "name": "App", "type": "script", "entry_point": "output/app.py",
+        "run_command": "pip install -r req.txt\npython output/app.py",
+        "serve_command": "python -m http.server\r\n",  # a trailing newline alone is fine
+        "setup_steps": ["python -m venv .venv", "cd output\r\npip install flask"]}]})
+    problems = read_manifest(tmp_path)[1]
+    assert problems == [
+        "run_command of 'App' must be a single line; put each step in setup_steps",
+        "setup_steps.1 of 'App' must be a single line; put each step in setup_steps",
+    ]
+    assert "must be a single line" in manifest_help()

@@ -46,7 +46,9 @@ def manifest_help(root_folder: str | Path | None = None) -> str:
             f"your folder, which is your working directory. Put every deliverable file inside {OUTPUT_DIR}/ (copy or "
             f"build it there); each entry_point is relative to your folder, starts with {OUTPUT_DIR}/ and must exist. "
             f"The JSON must match exactly this schema (no other fields; type is one of {types}; web apps give "
-            f"serve_command, scripts give run_command, both run from the folder that contains {OUTPUT_DIR}/):\n"
+            f"serve_command, scripts give run_command, both run from the folder that contains {OUTPUT_DIR}/; "
+            "run_command, serve_command and each setup step must be a single line, with every extra step as its own "
+            "setup_steps entry):\n"
             f"{schema}\n\nA minimal valid example:\n{example}\n\n"
             "Call the check_manifest tool and fix every problem it reports before you call submit_deliverable.")
 
@@ -91,6 +93,11 @@ def read_manifest(workspace: str | Path, unit_path: str = ROOT_DIR) -> tuple[Del
         problems.append(f"{shown} lists no deliverables")
     legacy = base == Path(workspace)
     for item in manifest.items:
+        # Windows cmd.exe stops at the first newline, so Engine's Run refuses multi-line commands.
+        for field, value in (("run_command", item.run_command), ("serve_command", item.serve_command),
+                             *((f"setup_steps.{i}", step) for i, step in enumerate(item.setup_steps))):
+            if "\n" in value.strip() or "\r" in value.strip():
+                problems.append(f"{field} of '{item.name}' must be a single line; put each step in setup_steps")
         entry = item.entry_point.replace("\\", "/").removeprefix("./")
         if not legacy and not (entry == OUTPUT_DIR or entry.startswith(OUTPUT_DIR + "/")):
             problems.append(f"entry point of '{item.name}' must be inside {OUTPUT_DIR}/ (got {item.entry_point}); "
