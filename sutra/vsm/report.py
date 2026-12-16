@@ -4,10 +4,15 @@ event log to `output/run-report.md` when the root reaches Final (and when a proj
 The status line is the project's outcome: at the root's passing audit the project is about to go Ready
 (the engine moves it once the root is Final), so that audit writes "ready"; `ReportDriver` rewrites the
 report whenever the project becomes Ready, and the failure analysis writes it with "failed" and the reason.
+
+Every write is atomic (a temp file, then a rename), and an unchanged report isn't rewritten: real s3 run 3 read the
+report just after Ready while `ReportDriver` was rewriting it in place (truncate, then write) and saw no status line.
 """
 
 from __future__ import annotations
 
+import os
+import time
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -87,6 +92,25 @@ def write_run_report(workspace: str | Path, history: Iterable[ev.EventBase],
     when the report is written just before the engine records it (the root's passing audit)."""
     path = Path(workspace) / REPORT_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(run_report(history, status), encoding="utf-8")
+    write_atomic(path, run_report(history, status))
     return REPORT_PATH
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Readers see the old file or the new one, never a partial one. Skips an identical rewrite."""
+    try:
+        if path.read_text(encoding="utf-8") == text:
+            return
+    except (OSError, UnicodeDecodeError):
+        pass
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    for _ in range(100):  # Windows refuses the rename while a reader has the file open: retry briefly
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            time.sleep(0.02)
+    tmp.unlink(missing_ok=True)
+    path.write_text(text, encoding="utf-8")  # a reader that never lets go: better a plain write than none
 

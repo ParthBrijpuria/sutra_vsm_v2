@@ -226,6 +226,11 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
      - First structure hears (advice) when the children's budgets leave the splitting unit fewer than max(25, 15%) turns or under 15% of the cost. In the run the children took 200 of the root's 221 turns, and the root's own identity, reviews and 13-turn integration needed more.
   - Tests: `tests/vsm/test_process_criteria.py`.
   - Note: the run's DB under pytest-of-Parth/pytest-1085 was deleted by pytest's tmp retention when I ran the suite (it keeps the last 3 basetemps). I now run the suite with `--basetemp` in my scratchpad.
+- **Real s3 run 3: Ready ($0.41, 5.5 min, every audit passed first time). One race in the test:** `_ready_and_final` read output/run-report.md right after Ready and found no "**Status:** ready".
+  - The root's passing audit already writes "ready" before Ready (events 156 → 159 in the run).
+  - But `ReportDriver` rewrote the file in place at 160 (truncate, then write) as Ready was observed.
+  - `report.write_atomic`: temp file + `os.replace` (retries briefly while a Windows reader holds the file); an identical report isn't rewritten.
+  - Tests: `tests/vsm/test_report_write.py` (a concurrent reader never sees a partial report).
 
 ## From Engine
 - **Contract reviews and ephemeral turns (core 2e0d1bf):**
