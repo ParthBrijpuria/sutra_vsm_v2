@@ -102,3 +102,24 @@ def first_sentence(text: str, words: int = 20) -> str:
     line = m.group(1) if m else text
     parts = line.split()
     return line if len(parts) <= words else " ".join(parts[:words]).rstrip(",;:") + "…"
+
+
+def user_structure(us, bound: bool = True) -> str:
+    """The structure the user stated (UserStructure), for S3's first structure."""
+    if us is None or not us.stated:
+        return "(the user didn't say: decide it yourself)"
+    if not bound:
+        return "(the user asked Sutra to decide the structure this time: decide it yourself)"
+    lines = [f'The user said: "{us.quote}"' if us.quote else "The user said how to divide the work."]
+    if not us.split:
+        lines.append("- One unit: the root does the work itself (split false).")
+    else:
+        n = len(us.units) or us.count
+        if n:
+            lines.append(f"- Exactly {n} operational units at the top level.")
+        for u in us.units:
+            lines.append(f"- {u.title}" + (f": {u.goal}" if u.goal else ""))
+    for parent, kids in us.sub_splits.items():
+        lines.append(f"- {parent} must itself split into: " + "; ".join(
+            k.title + (f" ({k.goal})" if k.goal else "") for k in kids))
+    return "\n".join(lines)

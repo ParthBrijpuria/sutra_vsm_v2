@@ -114,7 +114,7 @@ async def test_first_structure_repairs_a_criterion_with_a_missing_manifest_field
         make_view(unit("u-root", title="Root"), status=ProjectStatus.INTAKE), r)
     assert "can't express (cwd)" in r.calls[1].turn.prompt
     assert "no cwd or working-directory field" in r.calls[0].turn.prompt  # the rule is in the design turn
-    assert out.contract.acceptance[0] == R8
+    assert out.contract.acceptance[0].model_copy(update={"title": ""}) == R8 and out.contract.acceptance[0].title
 
 
 # ------------------------------------------------------------------ 3. hold instead of looping

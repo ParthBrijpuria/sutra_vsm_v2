@@ -31,7 +31,8 @@ from sutra.vsm.history import has_child_identity, intake_questions
 from sutra.vsm.manifest import MANIFEST_RULE
 from sutra.vsm.rubric import (
     check_proposal, cross_reference_conflicts, enforce_narrowing, joint_criteria_in, manifest_field_problems,
-    normalise_proposal, own_share_problems, process_criteria, process_criteria_in,
+    normalise_proposal, own_share_problems, process_criteria, process_criteria_in, titled, titled_proposal,
+    user_structure_problems,
 )
 
 # ---------------------------------------------------------------- root contract requirements (Q45, Q50)
@@ -63,7 +64,7 @@ def root_requirements_text() -> str:
 
 
 def root_contract(view: UnitView, structure: FirstStructure) -> Contract:
-    own = [c for c in structure.root_acceptance if c.id not in {r.id for r in ROOT_REQUIREMENTS}]
+    own = titled([c for c in structure.root_acceptance if c.id not in {r.id for r in ROOT_REQUIREMENTS}])
     return Contract(
         id=f"k-{view.unit.id}",
         unit_id=view.unit.id,
@@ -77,6 +78,31 @@ def intake_notes(view: UnitView) -> str:
     """The user's free "Anything else?" notes with their intake answers (the view's, else IntakeAnswered.notes)."""
     return (getattr(view, "intake_notes", "") or next(
         (getattr(e, "notes", "") or "" for e in reversed(view.history) if isinstance(e, ev.IntakeAnswered)), ""))
+
+
+def sutra_decides(history) -> bool:
+    """The user's latest redesign asked Sutra to decide the structure (DesignDecided.sutra_decides): S3 isn't bound."""
+    last = next((e for e in reversed(history) if isinstance(e, ev.DesignDecided)), None)
+    return bool(last is not None and last.sutra_decides)
+
+
+def intake_inputs(view: UnitView) -> dict:
+    """The raw intake for root S3 (the goal, the brief, the Q&A, the notes, the redesign notes, the user's
+    structure), plus "us": the UserStructure S3 is bound by (None when there is none, or Sutra decides)."""
+    brief = next((p for p in view.policy_chain if p.kind.value == "goal_brief"), None)
+    redesign = next((e.edit_notes for e in reversed(view.history) if isinstance(e, ev.DesignDecided)
+                     and not e.approved and e.edit_notes.strip()), "")
+    us = view.identity.user_structure if view.identity else None
+    bound = not sutra_decides(view.history)
+    return {
+        "goal": view.project.goal,
+        "goal_brief": render.policy(brief) if brief else "(none)",
+        "answers": render.qa(intake_questions(view.history), list(view.intake_answers)),
+        "notes": intake_notes(view).strip() or "(none)",
+        "edit_notes": f"\nThe user asked for a redesign with these notes; follow them:\n{redesign}" if redesign else "",
+        "user_structure": render.user_structure(us, bound),
+        "us": us if bound else None,
+    }
 
 
 def _parent_of(event, state) -> str | None:
@@ -180,6 +206,8 @@ class S3IntakeDriver(BaseDriver):
                 or view.unit.parent_id is not None):
             return []
         available = view.budget.available
+        values = intake_inputs(view)
+        us = values.pop("us")
 
         def check(fs: FirstStructure) -> list[str]:
             problems = manifest_field_problems(fs.root_acceptance) + process_criteria("root", fs.root_acceptance)
@@ -197,12 +225,18 @@ class S3IntakeDriver(BaseDriver):
             return (joint_criteria_in(proposal) + cross_reference_conflicts(fs.root_acceptance, proposal)
                     + own_share_problems(proposal, available))
 
+        def advise_all(fs: FirstStructure) -> list[str]:
+            proposal = (normalise_proposal(fs.structure, view.unit.id, view.unit.path, available=available)
+                        if fs.split and fs.structure else None)
+            return user_structure_problems(us, fs.split, proposal) + advise(fs)
+
         fs = await self.decide(runner, view, "first_structure", FirstStructure, purpose="first structure",
-                               check=check, advise=advise, identity=render.identity(view.identity), analysis=render.doc(event.analysis),
+                               check=check, advise=advise_all, identity=render.identity(view.identity), analysis=render.doc(event.analysis),
                                budget=render.budget(available), max_depth=view.settings.max_depth,
-                               root_requirements=root_requirements_text(), unit_id=view.unit.id)
+                               root_requirements=root_requirements_text(), unit_id=view.unit.id, **values)
         fixes: list[str] = []
-        structure = (normalise_proposal(fs.structure, view.unit.id, view.unit.path, available=available, fixes=fixes)
+        structure = (titled_proposal(normalise_proposal(fs.structure, view.unit.id, view.unit.path,
+                                                        available=available, fixes=fixes))
                      if fs.split and fs.structure else None)
         analysis = event.analysis
         if fixes:  # what Sutra fixed itself, shown with the design

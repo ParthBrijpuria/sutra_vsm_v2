@@ -414,3 +414,42 @@ def enforce_narrowing(proposed: Policy, parent: Policy, scope: str) -> Policy:
     )
     assert policy.narrows(parent)
     return policy
+
+
+# ---------------------------------------------------------------- the user's structure (intake redesign, decision 7)
+def _same_title(a: str, b: str) -> bool:
+    x, y = slug(a), slug(b)
+    return x == y or x in y or y in x
+
+
+def user_structure_problems(us, split: bool, proposal: SplitProposal | None) -> list[str]:
+    """Where S3's first structure departs from the structure the user stated (binding). Empty when the user stated
+    none, or when it can't be done as stated (fewer than two units: that is a warning for the user, not S3's fault)."""
+    if us is None or not us.stated:
+        return []
+    if not us.split:
+        return [] if not split else ["the user asked for one unit doing the work itself: set split to false"]
+    n = len(us.units) or us.count
+    if n < 2:
+        return []
+    kids = proposal.children if (split and proposal is not None) else []
+    problems = []
+    if len(kids) != n:
+        problems.append(f"the user asked for exactly {n} operational units; the structure has {len(kids)}. Use "
+                        "exactly their structure (note any disagreement in the reason)")
+    missing = [u.title for u in us.units if not any(_same_title(u.title, c.title) for c in kids)]
+    if missing:
+        problems.append("the user named these units; give children these titles: " + ", ".join(missing))
+    return problems
+
+
+def titled(criteria) -> list:
+    """Criteria with a short title for people (decision 5): the model's, else the description's first sentence."""
+    from sutra.vsm.render import first_sentence
+    return [c if c.title.strip() else c.model_copy(update={"title": first_sentence(c.description, 12)})
+            for c in criteria]
+
+
+def titled_proposal(proposal: SplitProposal) -> SplitProposal:
+    return proposal.model_copy(update={"children": [c.model_copy(update={"acceptance": titled(c.acceptance)})
+                                                    for c in proposal.children]})
