@@ -2289,6 +2289,125 @@
       "title": "DesignProposed",
       "type": "object"
     },
+    "DriverFailed": {
+      "additionalProperties": false,
+      "description": "A role driver raised while handling an event, after the engine's retries. Nothing is running for\nthis (unit, role) until the user retries via POST /api/projects/{id}/units/{uid}/retry.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "driver_failed",
+          "default": "driver_failed",
+          "title": "Type",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        },
+        "trigger_seq": {
+          "description": "Seq of the event the driver was handling",
+          "title": "Trigger Seq",
+          "type": "integer"
+        },
+        "error": {
+          "title": "Error",
+          "type": "string"
+        },
+        "retryable": {
+          "default": true,
+          "title": "Retryable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "role",
+        "trigger_seq",
+        "error"
+      ],
+      "title": "DriverFailed",
+      "type": "object"
+    },
+    "DriverRetried": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "driver_retried",
+          "default": "driver_retried",
+          "title": "Type",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        },
+        "failure_seq": {
+          "description": "Seq of the DriverFailed being retried",
+          "title": "Failure Seq",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "role",
+        "failure_seq"
+      ],
+      "title": "DriverRetried",
+      "type": "object"
+    },
     "EditChangeRequest": {
       "additionalProperties": false,
       "properties": {
@@ -4408,6 +4527,8 @@
                   "deliverable_submitted": "#/$defs/DeliverableSubmitted",
                   "design_decided": "#/$defs/DesignDecided",
                   "design_proposed": "#/$defs/DesignProposed",
+                  "driver_failed": "#/$defs/DriverFailed",
+                  "driver_retried": "#/$defs/DriverRetried",
                   "failure_analysed": "#/$defs/FailureAnalysed",
                   "follow_up_classified": "#/$defs/FollowUpClassified",
                   "follow_up_received": "#/$defs/FollowUpReceived",
@@ -4572,6 +4693,12 @@
                 },
                 {
                   "$ref": "#/$defs/AgentCallFinished"
+                },
+                {
+                  "$ref": "#/$defs/DriverFailed"
+                },
+                {
+                  "$ref": "#/$defs/DriverRetried"
                 },
                 {
                   "$ref": "#/$defs/RateLimitPaused"
@@ -5169,6 +5296,8 @@
           "deliverable_submitted": "#/$defs/DeliverableSubmitted",
           "design_decided": "#/$defs/DesignDecided",
           "design_proposed": "#/$defs/DesignProposed",
+          "driver_failed": "#/$defs/DriverFailed",
+          "driver_retried": "#/$defs/DriverRetried",
           "failure_analysed": "#/$defs/FailureAnalysed",
           "follow_up_classified": "#/$defs/FollowUpClassified",
           "follow_up_received": "#/$defs/FollowUpReceived",
@@ -5333,6 +5462,12 @@
         },
         {
           "$ref": "#/$defs/AgentCallFinished"
+        },
+        {
+          "$ref": "#/$defs/DriverFailed"
+        },
+        {
+          "$ref": "#/$defs/DriverRetried"
         },
         {
           "$ref": "#/$defs/RateLimitPaused"

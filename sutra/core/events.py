@@ -374,6 +374,23 @@ class AgentCallFinished(EventBase):
     error: str = ""
 
 
+class DriverFailed(EventBase):
+    """A role driver raised while handling an event, after the engine's retries. Nothing is running for
+    this (unit, role) until the user retries via POST /api/projects/{id}/units/{uid}/retry."""
+
+    type: Literal["driver_failed"] = "driver_failed"
+    role: Role
+    trigger_seq: int = Field(description="Seq of the event the driver was handling")
+    error: str
+    retryable: bool = True
+
+
+class DriverRetried(EventBase):
+    type: Literal["driver_retried"] = "driver_retried"
+    role: Role
+    failure_seq: int = Field(description="Seq of the DriverFailed being retried")
+
+
 class RateLimitPaused(EventBase):
     type: Literal["rate_limit_paused"] = "rate_limit_paused"
     resume_at: datetime | None
@@ -493,7 +510,7 @@ Event = Annotated[
         ProgressReported, DeliverableSubmitted, AuditCompleted, ReworkRouted, IntegrationCompleted,
         BudgetAllocated, BudgetConsumed, BudgetReturned, ReserveDrawn, BudgetToppedUp,
         AlgedonicSignalRaised, ApprovalRequested, ApprovalResolved, PolicyViolationBlocked,
-        AgentCallStarted, AgentCallFinished, RateLimitPaused, RateLimitResumed,
+        AgentCallStarted, AgentCallFinished, DriverFailed, DriverRetried, RateLimitPaused, RateLimitResumed,
         FollowUpReceived, FollowUpClassified, QuestionAnswered, ChangeRequestQueued,
         ChangeRequestEdited, ChangeRequestWithdrawn,
         ChangeRequestStarted, ChangeRouted, ChangeRequestCompleted,

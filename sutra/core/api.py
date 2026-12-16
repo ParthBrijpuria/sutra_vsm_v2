@@ -21,6 +21,7 @@ REST (all JSON, prefix /api):
   POST   /api/projects/{id}/deliverables/runs/{run_id}/stop
   GET    /api/projects/{id}/deliverables/runs/{run_id}/log -> {"text": str}
   GET    /api/projects/{id}/units/{uid}/transcript      -> {"lines": list[dict]}
+  POST   /api/projects/{id}/units/{uid}/retry           RetryRequest (re-runs the DriverFailed handler)
   GET    /api/projects/{id}/report           -> {"markdown": str}
   GET    /api/settings  / PUT /api/settings  Settings
   GET    /api/connectors                     -> list[str]
@@ -114,3 +115,7 @@ class StreamMessage(Model):
     kind: Literal["event", "backlog_done", "ping", "run_output"]
     event: Event | None = None
     run_output: RunOutput | None = None
+
+
+class RetryRequest(Model):
+    failure_seq: int = Field(description="Seq of the DriverFailed event to retry")
