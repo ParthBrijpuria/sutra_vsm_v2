@@ -79,7 +79,6 @@ function applyFix(d: Draft, f: DesignFix, projectId: string) {
 
 // ------------------------------------------------------------------ the one-screen summary (4)
 
-const SHOWN_CRITERIA = 6
 
 export function DesignSummary({ state, draft, disabled }: { state: SutraState; draft: Draft; disabled?: boolean }) {
   const projectId = state.project.id
@@ -134,8 +133,7 @@ export function DesignSummary({ state, draft, disabled }: { state: SutraState; d
       {criteria.length > 0 && (
         <div className="border-t p-5">
           <div className="mb-2 text-[11px] font-medium text-muted-foreground">Done when</div>
-          <Criteria criteria={criteria.slice(0, SHOWN_CRITERIA)} />
-          {criteria.length > SHOWN_CRITERIA && <p className="mt-2 text-[12px] text-faint">and {criteria.length - SHOWN_CRITERIA} more in the full contract</p>}
+          <Criteria criteria={criteria} />
         </div>
       )}
 
