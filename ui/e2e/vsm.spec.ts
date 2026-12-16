@@ -173,3 +173,119 @@ test('the mini-map holds all 50 units of the big organisation', async ({ page })
   await expect(page.getByTestId('minimap-unit-u-d0')).toHaveAttribute('data-current', 'true')
   await expect(page.locator('[data-testid^="unit-u-d0-"]')).toHaveCount(6)
 })
+
+// ---------------------------------------------------------------- stage c: pulses on the lines
+
+/** Step the replay onto the nth event matching `match`: one event of change, so it animates. */
+async function stepOnto(page: Page, id: string, match: Partial<Ev>, nth = 0) {
+  const n = await (await w(page)).evaluate(
+    (s, [id, match, nth]) => {
+      const all = s.projects[id].replayer.all
+      const hits = all.flatMap((e, i) => (Object.entries(match).every(([k, v]) => e[k] === v) ? [i] : []))
+      if (hits[nth] === undefined) throw new Error(`no event ${JSON.stringify(match)} #${nth}`)
+      return hits[nth] + 1
+    },
+    [id, match, nth] as const,
+  )
+  const at = async (k: number) => {
+    await (await w(page)).evaluate((s, [id, k]) => s.setCursor(id, k), [id, k] as const)
+    await page.waitForFunction(([id, k]) => (window as unknown as { __sutra: Sutra }).__sutra.projects[id].cursor === k, [id, k] as const)
+    // Renders are coalesced per frame: wait until the diagram has drawn this step.
+    await expect(page.getByTestId('vsm-view')).toHaveAttribute('data-count', String(k))
+  }
+  await at(n - 1)
+  await at(n)
+}
+
+const label = (page: Page, edge: string) => page.locator(`[data-testid="pulse-label"][data-edge="${edge}"]`)
+
+test('pulse: a contract goes down from the Manager to the child', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  await stepOnto(page, 'p-vsm', { type: 'contract_signed', unit_id: 'u-notes' })
+  await expect(label(page, 'cmd:u-notes')).toHaveText('contract')
+  await expect(page.getByTestId('pulse-dot')).toHaveCount(1)
+  // The label goes after about two seconds.
+  await expect(label(page, 'cmd:u-notes')).toHaveCount(0, { timeout: 4000 })
+})
+
+test('pulse: a submission goes up from the child to the Manager', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  await stepOnto(page, 'p-vsm', { type: 'deliverable_submitted', unit_id: 'u-style' })
+  await expect(label(page, 'cmd:u-style')).toHaveText('submitted: Stylesheet ready')
+})
+
+test('pulse: the Auditor fails Notes', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  await stepOnto(page, 'p-vsm', { type: 'audit_completed', unit_id: 'u-root' })
+  await expect(label(page, 'audit')).toHaveText('✗ Notes failed c2')
+  await expect(label(page, 'audit')).toHaveAttribute('data-tone', 'bad')
+})
+
+test('pulse: rework goes down to the unit', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  await stepOnto(page, 'p-vsm', { type: 'rework_routed' })
+  await expect(label(page, 'cmd:u-notes')).toContainText('✗ rework: Add a sources section')
+})
+
+test('pulse: the Auditor passes Notes after the rework', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  await stepOnto(page, 'p-vsm', { type: 'audit_completed', unit_id: 'u-root' }, 1)
+  await expect(label(page, 'audit')).toHaveText('✓ Notes passed 2/2')
+  await expect(label(page, 'audit')).toHaveAttribute('data-tone', 'good')
+})
+
+test('pulse: a child asks to split', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  await stepOnto(page, 'p-vsm', { type: 'split_proposed', unit_id: 'u-practice' })
+  await expect(label(page, 'cmd:u-practice')).toHaveText('asks to split into 2')
+})
+
+test('pulse: the split is approved', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  await stepOnto(page, 'p-vsm', { type: 'split_decided', unit_id: 'u-practice' })
+  await expect(label(page, 'cmd:u-practice')).toHaveText('✓ split approved')
+})
+
+test('pulse: an alarm from two levels down goes straight to You, in red', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  await stepOnto(page, 'p-vsm', { type: 'algedonic_signal_raised' })
+  await expect(label(page, 'alarm')).toHaveText('alarm: low on turns')
+  await expect(label(page, 'alarm')).toHaveAttribute('data-tone', 'signal')
+})
+
+test('pulse: an approval goes up to You', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  await stepOnto(page, 'p-vsm', { type: 'approval_requested', approval_id: 'ap-fetch' })
+  await expect(label(page, 'you')).toHaveText('approval: Fetch the AQA syllabus')
+})
+
+test('pulse: inside Practice, the Coordinator raises a conflict with both children', async ({ page }) => {
+  await finished(page, 'p-vsm', '/at/u-practice')
+  await stepOnto(page, 'p-vsm', { type: 'conflict_raised' })
+  await expect(label(page, 'co:u-quiz')).toHaveText('conflict: Numbering vs titles')
+  await expect(label(page, 'co:u-cards')).toHaveText('conflict: Numbering vs titles')
+})
+
+test('no pulses for a jump, and no moving dot under reduced motion', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  await scrubTo(page, 'p-vsm', { type: 'rework_routed' })
+  await expect(page.getByTestId('role-s3')).toBeVisible()
+  await expect(page.getByTestId('pulse-label')).toHaveCount(0)
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await stepOnto(page, 'p-vsm', { type: 'contract_signed', unit_id: 'u-notes' })
+  await expect(label(page, 'cmd:u-notes')).toHaveText('contract')
+  await expect(page.getByTestId('pulse-dot')).toHaveCount(0)
+})
+
+test('hovering a line shows its recent messages in full', async ({ page }) => {
+  await finished(page, 'p-vsm')
+  await page.locator('[data-hit="you"]').hover({ force: true })
+  const card = page.getByTestId('edge-card')
+  await expect(card).toHaveAttribute('data-edge', 'you')
+  await expect(card).toContainText('You ↔ Policy')
+  await expect(card).toContainText('Quiz writing and flashcards are different crafts, so each got its own unit.')
+  await expect(card).toContainText('You approved "Flashcards is low on turns"')
+  await page.mouse.move(5, 5)
+  await expect(card).toBeHidden()
+})

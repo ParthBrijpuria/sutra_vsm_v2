@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -19,9 +19,12 @@ import type { SutraState } from '@/model/state'
 import { useStore } from '@/store/store'
 import { cn } from '@/lib/utils'
 import { VsmContext, type VsmContextValue } from './context'
+import { diagramPulses } from '@/model/vsm'
 import { EffectBus, EffectsContext } from './effects'
+import { EdgeCard, type EdgeHover } from './edge-card'
 import { layoutDiagram, type Diagram, type DiagramEdge } from './layout'
 import { nodeTypes as roleNodeTypes } from './nodes'
+import { PulsesNode } from './pulses'
 
 export interface VsmViewProps {
   state: SutraState
@@ -54,10 +57,15 @@ export function VsmView(props: VsmViewProps) {
   )
 }
 
-type EdgesNodeT = Node<{ w: number; h: number; edges: DiagramEdge[] }, 'edges'>
+type EdgesNodeT = Node<{ w: number; h: number; edges: DiagramEdge[]; preview: boolean }, 'edges'>
 
-/** Every static edge of the diagram in one SVG under the nodes. */
+/** Hovering an edge (its id and the pointer in client coordinates), or leaving it. */
+const EdgeHoverContext = createContext<(h: EdgeHover | null) => void>(() => {})
+
+/** Every static edge of the diagram in one SVG under the nodes, each with a wide invisible hover target. */
 const EdgesNode = memo(function EdgesNode({ data }: NodeProps<EdgesNodeT>) {
+  const onHover = useContext(EdgeHoverContext)
+  const [hovered, setHovered] = useState<string | null>(null)
   return (
     <svg width={data.w} height={data.h} className="pointer-events-none overflow-visible" data-testid="vsm-edges">
       {data.edges.map((e) => (
@@ -69,18 +77,45 @@ const EdgesNode = memo(function EdgesNode({ data }: NodeProps<EdgesNodeT>) {
           strokeLinecap="round"
           strokeLinejoin="round"
           stroke={e.style === 'alarm' ? 'var(--state-failed)' : e.style === 'iface' ? 'var(--state-accepted)' : 'var(--edge)'}
-          strokeOpacity={e.style === 'alarm' ? 0.32 : e.style === 'faint' ? 0.5 : e.style === 'iface' ? 0.6 : 1}
-          strokeWidth={e.style === 'alarm' ? 1.5 : 1.25}
+          strokeOpacity={e.style === 'alarm' ? (hovered === e.id ? 0.7 : 0.32) : e.style === 'faint' ? 0.5 : e.style === 'iface' ? 0.6 : 1}
+          strokeWidth={(e.style === 'alarm' ? 1.5 : 1.25) + (hovered === e.id ? 1 : 0)}
           strokeDasharray={e.style === 'dashed' ? '3 4' : e.style === 'alarm' ? '2 5' : e.style === 'iface' ? '5 4' : undefined}
         />
       ))}
+      {data.preview
+        ? null
+        : data.edges.map((e) => (
+            <path
+              key={`hit-${e.id}`}
+              d={e.d}
+              data-hit={e.id}
+              fill="none"
+              stroke="transparent"
+              strokeWidth={14}
+              strokeLinecap="round"
+              style={{ pointerEvents: 'stroke' }}
+              onMouseEnter={(ev) => {
+                setHovered(e.id)
+                onHover({ edge: e.id, x: ev.clientX, y: ev.clientY })
+              }}
+              onMouseMove={(ev) => onHover({ edge: e.id, x: ev.clientX, y: ev.clientY })}
+              onMouseLeave={() => {
+                setHovered((h) => (h === e.id ? null : h))
+                onHover(null)
+              }}
+            />
+          ))}
     </svg>
   )
 })
 
-const nodeTypes = { ...roleNodeTypes, edges: EdgesNode }
+const nodeTypes = { ...roleNodeTypes, edges: EdgesNode, pulses: PulsesNode }
 
 const noop = () => {}
+/** More new events than this at once is a jump, not a change to animate. */
+const MAX_STEP = 12
+/** Replay steps closer together than this are fast scrubbing. */
+const FAST_SCRUB_MS = 250
 
 function View({ state, events, at, selectedRole = null, onRole = noop, onChild = noop, onYou = noop, highlight, live = false, receivedAt = null, preview = false, children, className }: VsmViewProps) {
   const bus = useMemo(() => new EffectBus(), [])
@@ -96,7 +131,8 @@ function View({ state, events, at, selectedRole = null, onRole = noop, onChild =
 
   const nodes: Node[] = useMemo(() => {
     const out: Node[] = [
-      { id: '__edges', type: 'edges', position: { x: 0, y: 0 }, data: { w: diagram.width, h: diagram.height, edges: diagram.edges }, zIndex: -1, draggable: false, selectable: false, focusable: false },
+      { id: '__edges', type: 'edges', position: { x: 0, y: 0 }, data: { w: diagram.width, h: diagram.height, edges: diagram.edges, preview }, zIndex: -1, draggable: false, selectable: false, focusable: false },
+      { id: '__pulses', type: 'pulses', position: { x: 0, y: 0 }, data: { w: diagram.width, h: diagram.height, edges: diagram.edges, at }, zIndex: 1000, draggable: false, selectable: false, focusable: false },
     ]
     for (const n of diagram.nodes) {
       // React Flow makes non-selectable, non-draggable nodes ignore the pointer; these are buttons.
@@ -118,7 +154,8 @@ function View({ state, events, at, selectedRole = null, onRole = noop, onChild =
       else out.push({ ...base, type: n.kind, data: { w: n.w, h: n.h } })
     }
     return out
-  }, [diagram])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [diagram, preview])
 
   // ---------------------------------------------------------------- the event clock
   const working = Object.values(state.units).some((u) => Object.keys(u.activeCalls).length > 0)
@@ -146,12 +183,44 @@ function View({ state, events, at, selectedRole = null, onRole = noop, onChild =
     onChild,
     onYou,
   }
-  void events
+  // ---------------------------------------------------------------- pulses (decisions 15, 20)
+  // Motion only on change: a few new events while following live or stepping through a replay.
+  // A big jump (scrubbing, opening a project) and fast scrubbing animate nothing.
+  const seen = useRef({ count: state.count, at })
+  const lastAnimated = useRef(-Infinity)
+  useEffect(() => {
+    const was = seen.current
+    seen.current = { count: state.count, at }
+    if (preview || was.at !== at) return
+    const delta = state.count - was.count
+    if (delta <= 0 || delta > MAX_STEP) return
+    if (!live) {
+      const t = performance.now()
+      if (t - lastAnimated.current < FAST_SCRUB_MS) return
+      lastAnimated.current = t
+    }
+    const timers: ReturnType<typeof setTimeout>[] = []
+    for (const e of events.slice(was.count, state.count))
+      for (const p of diagramPulses(e, state, at)) {
+        if (p.edge) bus.pulse(p)
+        else if (p.flash) {
+          const f = { key: p.key, node: p.flash, tone: p.tone }
+          if (p.delay) timers.push(setTimeout(() => bus.flash(f), p.delay))
+          else bus.flash(f)
+        }
+      }
+    return () => timers.forEach(clearTimeout)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.count, at])
+
+  // ---------------------------------------------------------------- edge hover card
+  const [hover, setHover] = useState<EdgeHover | null>(null)
 
   return (
     <EffectsContext.Provider value={bus}>
+      <EdgeHoverContext.Provider value={setHover}>
       <VsmContext.Provider value={ctx}>
-        <div ref={container} className={cn('sutra-graph relative h-full w-full', className)} data-testid="vsm-view" data-at={at}>
+        <div ref={container} className={cn('sutra-graph relative h-full w-full', className)} data-testid="vsm-view" data-at={at} data-count={state.count}>
           <ReactFlow
             nodes={nodes}
             edges={[]}
@@ -173,8 +242,10 @@ function View({ state, events, at, selectedRole = null, onRole = noop, onChild =
             {!preview && <ZoomControls diagram={diagram} container={container} preview={preview} />}
             {children}
           </ReactFlow>
+          {hover && <EdgeCard hover={hover} state={state} events={events} at={at} container={container} />}
         </div>
       </VsmContext.Provider>
+      </EdgeHoverContext.Provider>
     </EffectsContext.Provider>
   )
 }

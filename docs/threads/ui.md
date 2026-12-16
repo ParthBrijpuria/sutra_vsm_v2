@@ -170,15 +170,17 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - Breadcrumbs (Root › Practice › Quiz); the last crumb opens the unit panel. The canvas zooms in when drilling down and out when going back (no motion under prefers-reduced-motion).
   - A corner mini-map of the whole tree (`vsm/minimap.tsx`, a tidy tree: leaves in creation order, parents centred) with the open unit and its path highlighted; click to drill. Hidden at phone width. ELK and `elkjs` are removed; nothing else used them.
   - The drill level is kept while scrubbing. If the unit doesn't exist yet, the diagram falls back to its nearest existing ancestor.
-- **c. Pulses:**
+- **c. Pulses.** **Done.**
   - Labelled pulses on edges, for real events only, mapped by `model/vsm.ts` `diagramPulses(event, state, at)` from the spec's event-to-edge table.
   - Each label shows for ~2 s; hovering an edge shows its recent messages in full.
   - The You node; the alarm line (algedonic signals and policy blocks from any depth go straight to You, in red).
-  - Motion only on change, off under prefers-reduced-motion, skipped while scrubbing fast.
+  - Motion only on change, skipped while scrubbing fast. A change means 1–12 new events, either live or as a replay step at least 250 ms after the last animated one. Jumps, going backwards and drilling animate nothing. Under prefers-reduced-motion the label appears without the moving dot.
+  - `vsm/pulses.tsx`: a layer above the nodes where a dot and a short streak run along the edge. The label sits at the middle of the line for 2.2 s, one per edge, and the target node flashes on arrival.
+  - `vsm/edge-card.tsx`: each edge has a 14px invisible hover target, and the card shows the edge's last 6 messages in full with times (`edgeHistory`).
 - **Seams for d–e:**
   - `StreamHandlers.onAgentStep` and the live `agent_step` frame go into a per-call step store; role nodes show the latest step if one exists.
   - The role panel takes its calls from one function, so routes can feed it later.
-- **Tests:** stage b adds 4 mock e2e (drill and crumbs, mini-map click, scrub-back fallback, 50 units on the mini-map). Planned: vitest for layout, role state and the pulse map; mock e2e per interaction (contract, submission, audit pass and fail, rework, split, alarm, approval), drill-in, mini-map and the 50-unit organisation. Checked in light, dark and at phone width.
+- **Tests:** stage c adds 12 mock e2e: contract, submission, audit fail, rework, audit pass, split asked, split approved, alarm, approval, a Coordinator conflict inside Practice, no pulses for a jump plus no dot under reduced motion, and the hover card. Stage b adds 4 mock e2e (drill and crumbs, mini-map click, scrub-back fallback, 50 units on the mini-map). Planned: vitest for layout, role state and the pulse map; mock e2e per interaction (contract, submission, audit pass and fail, rework, split, alarm, approval), drill-in, mini-map and the 50-unit organisation. Checked in light, dark and at phone width.
 
 ## Waiting on others (not blocking)
 

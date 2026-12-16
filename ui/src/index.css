@@ -253,6 +253,9 @@
 @keyframes sutra-march {
   to { stroke-dashoffset: -16; }
 }
+@keyframes sutra-label-out {
+  to { opacity: 0; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .sutra-glow, .sutra-dot-on, .sutra-shimmer, .sutra-flow, .sutra-march { animation: none; }
