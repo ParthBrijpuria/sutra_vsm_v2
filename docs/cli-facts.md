@@ -93,7 +93,7 @@ Fields Sutra uses:
 
 ## Design changes from these facts
 
-1. **Connectors (updates Q16):** leaf units get only the connectors listed in the organisation policy's **connector allowlist**. The Settings page discovers what's connected (free, from the init message) and lets the user tick which ones leaf units may use. Default: Gmail only (user decision). Confirmed by the user.
+1. **Connectors (updates Q16):** leaf units get only the connectors listed in the organisation policy's **connector allowlist**. The Settings page discovers what's connected (free, from the init message) and lets the user tick which ones leaf units may use. Default: none; Gmail can be added in Settings (user decision). Confirmed by the user.
 2. **Every Sutra CLI call** uses `--strict-mcp-config` (Sutra server only) + `--setting-sources project` + `--disable-slash-commands`, plus `--disallowedTools` for connectors not on the allowlist.
 3. **Role prompts are fixed per session** (system prompt snapshot); changing state goes in each turn's prompt.
 4. **Decisions use `--json-schema`** and read `structured_output`.

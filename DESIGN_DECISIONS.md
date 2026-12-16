@@ -404,7 +404,7 @@ Details are in [docs/cli-facts.md](docs/cli-facts.md).
 ### F1: Connectors are an allowlist, not inherited wholesale (updates Q16). **Confirmed by the user.**
 - With all 22 of the user's claude.ai connectors loaded, a trivial CLI call carries ~545k tokens and costs ~$0.54. Removing connectors brings it to ~$0.0003; keeping only Gmail and Slack costs ~$0.005.
 - **Proposal:** the organisation policy holds a **connector allowlist**. Settings lists the connectors the user's CLI can see (discovered for free) and the user ticks which ones leaf units may use. Every other connector is removed from each session with `--disallowedTools`.
-- **Decision: the default allowlist is Gmail only (`claude.ai Gmail`).** The user adds or removes connectors on the Settings page.
+- **Decision: no connectors by default.** Settings lets the user add connectors to the allowlist, with Gmail (`claude.ai Gmail`) as the first one to offer.
 
 ### F2: Role prompts are fixed per session
 - The CLI records a session's system prompt on its first call and reuses it on every resume. Each role's template is therefore fixed for that session; what changes (contract updates, new inputs, rework reasons) goes in each turn's message.

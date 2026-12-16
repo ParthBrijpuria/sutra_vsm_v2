@@ -38,7 +38,7 @@ class Settings(Model):
         default_factory=lambda: Policy(
             kind=PolicyLayerKind.ORGANISATION,
             outbound_requires_approval=True,
-            allowed_connectors=["claude.ai Gmail"],  # F1: user chose Gmail only; editable in Settings
+            allowed_connectors=[],  # F1: none by default; the user can add connectors (e.g. Gmail) in Settings
         )
     )
     question_budget: BudgetBundle = Field(
