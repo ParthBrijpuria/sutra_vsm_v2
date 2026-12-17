@@ -217,6 +217,7 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - They show under the goal (intake view and Activity), the intake answers ("Files" row), follow-ups, decided approvals, and Timeline rows ("You attached N files with …").
 - The design approval shows "Uses: …" per unit from `structure.children[].inputs`.
 - Mock: `uploadFile`, `fileUrl`, and `attachments_added` emitted before the message (goal, intake, follow-up, approval, design edit).
+- Real-backend check (`sutra --fake`, its own port and SUTRA_HOME): files land in `<ws>/inputs/<stamp>/` with `.annotated.png` and the converted `.md`; thumbnails load through `/files/raw`; a pasted image follows a follow-up; a real `.exe` gets 415 and an oversize file the 20 MB error. The engine sniffs content, so a tiny text-only `.exe` is accepted as text. Follow-ups: an annotated copy shows under its original's name with the pencil badge (chips and "Uses: mockup.png (marked up)"), and a failed file shows its icon, not a broken thumbnail.
 - Seen in the mock: one Approve on the design resolves `ap-design` but leaves `design_decided` waiting (this was already so; it needs a second approve).
 
 ## Waiting on others (not blocking)

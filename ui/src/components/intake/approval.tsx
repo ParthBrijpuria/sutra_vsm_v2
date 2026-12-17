@@ -180,7 +180,17 @@ function usesOf(p: SplitProposal | null, title: string, i: number): string[] {
 /** "Uses: mockup.png, brief.docx" (docs/attachments.md 7). Display only: reassign through Edit. */
 function UsesLine({ paths }: { paths: string[] }) {
   if (!paths.length) return null
-  const names = paths.map((p) => p.split('/').pop() ?? p)
+  // An annotated copy (<stem>.annotated.png) folds into its original, as the chips do.
+  const stem = (p: string) => p.replace(/\.[^./]+$/, '')
+  const marked = new Set<string>()
+  const shown: string[] = []
+  for (const p of paths) {
+    const m = /^(.*)\.annotated\.png$/i.exec(p)
+    const orig = m && paths.find((o) => o !== p && stem(o) === m[1])
+    if (orig) marked.add(orig)
+    else shown.push(p)
+  }
+  const names = shown.map((p) => (p.split('/').pop() ?? p) + (marked.has(p) ? ' (marked up)' : ''))
   return (
     <div className="mt-1.5 flex min-w-0 items-center gap-1 text-[11.5px] text-muted-foreground" title={paths.join('\n')} data-testid="unit-uses">
       <Paperclip className="size-3 shrink-0" aria-hidden />

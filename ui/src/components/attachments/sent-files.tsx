@@ -9,10 +9,16 @@ export function filesFor(s: SutraState, ref: string): SentFile[] {
   return s.attachments.filter((g) => g.messageRef === ref).flatMap((g) => g.files)
 }
 
-/** An annotated image stands in for its original: show it once, with the pencil badge. */
+/** An annotated image stands in for its original: show it once, under the original's name, with the pencil badge. */
 function visible(files: SentFile[]): SentFile[] {
   const replaced = new Set(files.map((f) => f.annotated_of).filter(Boolean))
-  return files.filter((f) => !replaced.has(f.path))
+  return files
+    .filter((f) => !replaced.has(f.path))
+    .map((f) => {
+      if (!f.annotated_of) return f
+      const orig = files.find((o) => o.path === f.annotated_of)
+      return { ...f, name: orig?.name ?? f.name.replace(/\.annotated(\.png)$/i, '$1') }
+    })
 }
 
 function Icon({ name, className }: { name: string; className?: string }) {
@@ -54,6 +60,7 @@ export function SentFiles({ projectId, files, className, align = 'start' }: { pr
           >
             <Thumb projectId={projectId} f={f} />
             <span className="min-w-0 truncate">{f.name}</span>
+            {f.annotated_of && <span className="sr-only">(marked up)</span>}
             {f.note && <span className="size-1.5 shrink-0 rounded-full bg-blocked" aria-label={f.note} />}
           </button>
         </li>

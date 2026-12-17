@@ -229,7 +229,7 @@ export function AttachChips({ att, className }: { att: Attachments; className?: 
         <ul className="flex flex-wrap gap-1.5">
           {att.files.map((f) => {
             const editable = EDITABLE.test(f.name) && f.status === 'ready'
-            const thumb = f.annotated?.preview ?? f.preview
+            const thumb = f.status === 'error' ? null : (f.annotated?.preview ?? f.preview)
             const note = f.upload?.note
             return (
               <li
