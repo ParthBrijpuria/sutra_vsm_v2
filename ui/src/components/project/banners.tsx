@@ -51,7 +51,8 @@ export function Banners({ state, projectId }: { state: SutraState; projectId: st
     })
   }
   if (p.paused && !p.cancelled) out.push({ key: 'paused', tone: 'warn', icon: Pause, text: 'Paused. Running agent calls finish; nothing new starts.' })
-  if (p.cancelled) out.push({ key: 'cancelled', tone: 'info', icon: CircleAlert, text: 'This project was cancelled. Completed work stays in the workspace.' })
+  // A failed project's banner already says how it ended; a second "cancelled" strip only repeats it.
+  if (p.cancelled && p.status !== 'failed') out.push({ key: 'cancelled', tone: 'info', icon: CircleAlert, text: 'This project was cancelled. Completed work stays in the workspace.' })
 
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 p-3 lg:px-[200px]">
