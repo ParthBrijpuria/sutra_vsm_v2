@@ -107,6 +107,7 @@ class ChangeRequestStatus(StrEnum):
     RUNNING = "running"
     COMPLETED = "completed"
     DECLINED = "declined"  # its approval was denied
+    FAILED = "failed"  # the project failed or was cancelled while it ran
     WITHDRAWN = "withdrawn"  # removed by the user while queued
 
 
@@ -332,6 +333,8 @@ class ProjectState:
 
     def _on_project_status_changed(self, ev: e.ProjectStatusChanged) -> None:
         self._project().status = ev.status
+        if ev.status == ProjectStatus.FAILED:
+            self._end_running_change_request()
         self._update_clock(ev.ts)
 
     # ------------------------------------------------------------ the wall clock of deadlines
@@ -373,6 +376,7 @@ class ProjectState:
     def _on_project_cancelled(self, ev: e.ProjectCancelled) -> None:
         if ev.unit_id is None:
             self.cancelled = True
+            self._end_running_change_request()
         else:
             self.cancelled_units.add(ev.unit_id)
 
@@ -656,6 +660,13 @@ class ProjectState:
 
     def _on_change_routed(self, ev: e.ChangeRouted) -> None:
         self.change_requests[ev.change_request_id].routes.append(ev.route)
+
+    def _end_running_change_request(self) -> None:
+        """A failed or cancelled project ends the change request it was running (real p-d444fced: one left
+        running blocked the queue for good). A rule of the fold, so logs written before it recover too."""
+        cr = self.running_change_request()
+        if cr is not None:
+            cr.status = ChangeRequestStatus.FAILED
 
     def _on_change_request_completed(self, ev: e.ChangeRequestCompleted) -> None:
         self.change_requests[ev.change_request_id].status = ChangeRequestStatus.COMPLETED

@@ -303,6 +303,10 @@ class ProjectOrchestrator:
         ]
         if self.state.rate_limited:
             closing.append(e.RateLimitResumed(ts=now, project_id=self.project_id))
+        if self.state.project.status in (ProjectStatus.READY, ProjectStatus.FAILED):
+            # a queued change request whose approval was never asked (real p-d444fced: a change request left
+            # running by a failure blocked the queue) is asked now
+            closing += self._next_change_request()
         for ev in await self.append(*closing):  # apply now, so re-run jobs see the closed calls
             self.state.apply(ev)
             await self._process(ev)
