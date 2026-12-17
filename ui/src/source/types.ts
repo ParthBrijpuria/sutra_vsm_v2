@@ -40,20 +40,25 @@ export interface TranscriptLine {
 export interface SutraSource {
   readonly kind: 'mock' | 'live'
   listProjects(): Promise<ProjectSummary[]>
-  createProject(req: NewProjectRequest): Promise<ProjectSummary>
+  /** `attachments`: upload ids from `uploadFile` (docs/attachments.md). */
+  createProject(req: NewProjectRequest & WithAttachments): Promise<ProjectSummary>
+  /** A URL that serves a workspace file (thumbnails of sent images); null when the source can't. */
+  fileUrl(projectId: string, path: string): string | null
+  /** Stage one file for a later send (`POST /api/uploads`). `annotates`: the upload this drawing marks up. */
+  uploadFile(file: Blob, name: string, opts?: { annotates?: string; onProgress?: (fraction: number) => void }): Promise<UploadResult>
   /** Stream a project's events: the backlog after `afterSeq`, then live ones. Returns an unsubscribe. */
   subscribe(projectId: string, afterSeq: number, handlers: StreamHandlers): () => void
 
   /** `""` in `answers` means "use the default"; `notes` is the optional "Anything else?" box. */
-  answerIntake(projectId: string, answers: string[], notes?: string): Promise<void>
+  answerIntake(projectId: string, answers: string[], notes?: string, attachments?: string[]): Promise<void>
   /** `opts.structure`: the user's edited structure (intake redesign 8); `opts.budget`: a quick fix's raised budget (11). */
   decideDesign(projectId: string, approved: boolean, editNotes?: string, opts?: DesignDecisionOptions): Promise<void>
-  sendFollowUp(projectId: string, text: string, budget?: BudgetBundle | null): Promise<{ follow_up_id: string }>
+  sendFollowUp(projectId: string, text: string, budget?: BudgetBundle | null, attachments?: string[]): Promise<{ follow_up_id: string }>
   reclassifyFollowUp(projectId: string, followUpId: string, kind: FollowUpKind): Promise<void>
   editChangeRequest(projectId: string, changeRequestId: string, text: string): Promise<void>
   removeChangeRequest(projectId: string, changeRequestId: string): Promise<void>
   control(projectId: string, req: ControlRequest): Promise<void>
-  decideApproval(projectId: string, approvalId: string, req: ApprovalDecisionRequest): Promise<void>
+  decideApproval(projectId: string, approvalId: string, req: ApprovalDecisionRequest & WithAttachments): Promise<void>
 
   diff(projectId: string, from: string, to: string): Promise<string>
   rollback(projectId: string, toCommit: string): Promise<void>
@@ -180,6 +185,29 @@ export interface CallPrompt {
 export interface DesignDecisionOptions {
   structure?: { split: boolean; units: { title: string; goal: string }[] } | null
   budget?: BudgetBundle | null
+  /** Upload ids sent with the edit notes. */
+  attachments?: string[]
   /** With approved=false: redesign without the user's structure (a "let Sutra decide" quick fix). */
   sutra_decides?: boolean
+}
+
+/** Any send can carry up to 10 staged uploads. */
+export interface WithAttachments {
+  attachments?: string[]
+}
+
+export type AttachmentKind = 'image' | 'pdf' | 'text' | 'office'
+
+/** `POST /api/uploads`. */
+export interface UploadResult {
+  upload_id: string
+  name: string
+  kind: AttachmentKind
+  size: number
+  /** Office files: the converted files' names (Markdown, CSV). */
+  converted: string[]
+  /** After an `annotates` upload: the annotated PNG's name. Send the original's id; both go. */
+  annotated?: string | null
+  /** A conversion problem: shown on the chip, the file still attaches. */
+  note?: string
 }

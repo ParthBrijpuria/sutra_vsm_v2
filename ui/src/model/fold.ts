@@ -1,7 +1,7 @@
 import type { Policy } from '@/contracts/types'
 import type { SutraEvent } from './events'
 import { outcomesOf } from './vsm'
-import { type Bundle, type SutraState, type UnitModel, ZERO, emptyState } from './state'
+import { type Bundle, type SentFile, type SutraState, type UnitModel, ZERO, emptyState } from './state'
 
 const add = (a: Bundle, b: Bundle): Bundle => ({
   cost_usd: a.cost_usd + b.cost_usd,
@@ -99,6 +99,17 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
   s.lastTs = e.ts
   if (!s.project.id) s.project.id = e.project_id
   touch(s, e.unit_id, e)
+
+  // Not in the generated contracts yet (docs/attachments.md): read loosely.
+  if ((e as { type: string }).type === 'attachments_added') {
+    const x = e as unknown as { message_ref?: string; files?: Partial<SentFile>[] }
+    s.attachments.push({
+      seq: e.seq,
+      ts: e.ts,
+      messageRef: String(x.message_ref ?? ''),
+      files: (x.files ?? []).map((f) => ({ path: f.path ?? '', name: f.name ?? (f.path ?? '').split('/').pop() ?? '', kind: f.kind ?? 'text', converted: f.converted ?? [], annotated_of: f.annotated_of ?? null, note: f.note ?? '' })),
+    })
+  }
 
   switch (e.type) {
     // ------------------------------------------------------------ project lifecycle

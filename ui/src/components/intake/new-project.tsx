@@ -7,6 +7,7 @@ import { BUDGET_PRESETS, PRESET_LABEL, type PresetName } from '@/lib/presets'
 import { duration, money } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { AttachButton, AttachChips, AttachDropZone, useAttachments } from '@/components/attachments/attachments'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -29,12 +30,13 @@ export function NewProjectView() {
   const [more, setMore] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const att = useAttachments()
 
   const autoName = goal.trim().split(/\s+/).slice(0, 8).join(' ')
   const autoWorkspace = `~/Sutra/${slug(name || autoName)}`
 
   const create = async () => {
-    if (!goal.trim()) return
+    if (!goal.trim() || att.uploading) return
     setBusy(true)
     setError(null)
     try {
@@ -55,7 +57,9 @@ export function NewProjectView() {
           allowed_connectors: [],
           outbound_requires_approval: true,
         },
+        ...(att.ids.length ? { attachments: att.ids } : {}),
       })
+      att.clear()
       store.summaries[p.id] = p
       store.ensure(p.id)
       await store.refreshProjects()
@@ -80,7 +84,7 @@ export function NewProjectView() {
           <p className="text-[13.5px] text-muted-foreground">Describe the goal. Sutra asks a few questions, then proposes an organisation for you to approve.</p>
         </div>
 
-        <div className="rounded-2xl border bg-card shadow-xs transition-[border-color,box-shadow] focus-within:border-foreground/30 focus-within:shadow-sm">
+        <AttachDropZone att={att} className="rounded-2xl border bg-card shadow-xs transition-[border-color,box-shadow] focus-within:border-foreground/30 focus-within:shadow-sm">
           <textarea
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
@@ -93,10 +97,12 @@ export function NewProjectView() {
             className="block w-full resize-none bg-transparent px-4 pt-4 pb-2 text-[15px] leading-relaxed outline-none placeholder:text-faint"
             aria-label="Goal"
           />
-          <div className="flex items-center gap-2 px-3 pb-3">
-            <span className="text-[11px] text-faint">Ctrl + Enter to start</span>
+          <AttachChips att={att} className="px-3 pb-2" />
+          <div className="flex items-center gap-2 px-2 pb-2">
+            <AttachButton att={att} disabled={busy} />
+            <span className="text-[11px] text-faint">Attach mockups, briefs or data · Ctrl + Enter to start</span>
           </div>
-        </div>
+        </AttachDropZone>
 
         <div className="space-y-2.5">
           <Label className="text-[12.5px]">Budget bundle</Label>
@@ -150,7 +156,7 @@ export function NewProjectView() {
         {error && <p className="text-[12.5px] text-failed">{error}</p>}
 
         <div className="flex justify-end">
-          <Button size="lg" disabled={!goal.trim() || busy} onClick={() => void create()} className="px-4">
+          <Button size="lg" disabled={!goal.trim() || busy || att.uploading} onClick={() => void create()} className="px-4">
             Start intake <ArrowRight />
           </Button>
         </div>

@@ -206,6 +206,19 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
   - "Show full contract" opens the rest. The footer is fixed below the scroll area.
 - Open questions for VSM/Engine: the warnings' exact shape and whether `DesignDecisionRequest` takes `budget`. The UI only sends `budget` when a budget fix was clicked.
 
+**Attachments (docs/attachments.md), UI part.** Done. Checked by build and by screenshots in light and dark (mock source), with no new tests.
+- One shared control in `components/attachments/attachments.tsx` (`useAttachments`, `AttachDropZone`, `AttachButton`, `AttachChips`). It is in all four message boxes: new project, intake "Anything else?", the follow-up composer, and approval notes (escalation, change request, signal, and the design Edit notes).
+  - It offers a paperclip, drag-and-drop and Ctrl+V paste; a pasted image becomes `screenshot-HHMMSS.png`.
+  - Chips show progress, ✕, a conversion `note`, and inline errors: over 20 MB (413), an unreadable type (415), more than 10 files.
+  - A box with uploads in flight can't be sent. A disabled box takes no files.
+- Drawing editor (`annotate.tsx`): pen, box, arrow and text in four colours, with undo, redo, clear, Done and Cancel.
+  - Clicking a ready PNG/JPG/WebP chip opens it (the chip says "click to draw"). It draws at the image's own resolution and uploads with `annotates=`; the chip gets a pencil badge.
+- Sent files (`sent-files.tsx`) read `attachments_added` (folded into `state.attachments`). An original that has an annotated copy is hidden. Thumbnails come from `/files/raw`, and a click opens the file in the default app.
+  - They show under the goal (intake view and Activity), the intake answers ("Files" row), follow-ups, decided approvals, and Timeline rows ("You attached N files with …").
+- The design approval shows "Uses: …" per unit from `structure.children[].inputs`.
+- Mock: `uploadFile`, `fileUrl`, and `attachments_added` emitted before the message (goal, intake, follow-up, approval, design edit).
+- Seen in the mock: one Approve on the design resolves `ap-design` but leaves `design_decided` waiting (this was already so; it needs a second approve).
+
 ## Waiting on others (not blocking)
 
 Nothing.

@@ -8,6 +8,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { questionView, type QuestionView } from './shapes'
+import type { SentFile } from '@/model/state'
+import { AttachButton, AttachChips, AttachDropZone, useAttachments } from '@/components/attachments/attachments'
+import { SentFiles } from '@/components/attachments/sent-files'
 
 const appear = { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.3, ease: [0.2, 0.8, 0.2, 1] as const } }
 
@@ -33,13 +36,15 @@ export function QuestionCards({ questions, projectId, disabled }: { questions: I
   const [notesOpen, setNotesOpen] = useState(false)
   const [notes, setNotes] = useState('')
   const [sending, setSending] = useState(false)
+  const att = useAttachments()
 
   // A question is answered by an option, by "Other…" text, or (with a default) left to the default.
   const missing = views.some((q, i) => !value(answers[i]) && !q.default)
   const send = async (list: string[]) => {
     setSending(true)
     try {
-      await getStore().source.answerIntake(projectId, list, notes.trim() || undefined)
+      await getStore().source.answerIntake(projectId, list, notes.trim() || undefined, att.ids.length ? att.ids : undefined)
+      att.clear()
     } finally {
       setSending(false)
     }
@@ -58,7 +63,7 @@ export function QuestionCards({ questions, projectId, disabled }: { questions: I
         <QuestionCard key={i} n={i + 1} q={q} a={answers[i]} onChange={(a) => set(i, a)} disabled={disabled} />
       ))}
 
-      <div className="rounded-2xl border bg-card shadow-xs">
+      <AttachDropZone att={att} disabled={disabled} className="rounded-2xl border bg-card shadow-xs">
         <button
           type="button"
           className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[12.5px] text-muted-foreground hover:text-foreground"
@@ -66,7 +71,8 @@ export function QuestionCards({ questions, projectId, disabled }: { questions: I
           onClick={() => setNotesOpen((o) => !o)}
         >
           <ChevronDown className={cn('size-3.5 transition-transform', !notesOpen && '-rotate-90')} aria-hidden />
-          Anything else? <span className="text-faint">Optional</span>
+          Anything else? <span className="text-faint">Optional · notes and files</span>
+          {!notesOpen && att.files.length > 0 && <span className="ml-auto text-[11.5px]">{att.files.length} attached</span>}
         </button>
         {notesOpen && (
           <div className="px-3 pb-3">
@@ -79,15 +85,20 @@ export function QuestionCards({ questions, projectId, disabled }: { questions: I
               className="min-h-16 text-[13px]"
               aria-label="Anything else?"
             />
+            <AttachChips att={att} className="pt-2" />
+            <div className="flex items-center gap-1 pt-1.5">
+              <AttachButton att={att} disabled={disabled} className="-ml-1" />
+              <span className="text-[11px] text-faint">Attach files, or drop or paste them here</span>
+            </div>
           </div>
         )}
-      </div>
+      </AttachDropZone>
 
       <div className="flex items-center justify-end gap-2">
-        <Button variant="ghost" size="sm" disabled={disabled || sending} onClick={() => void send(views.map(() => ''))} data-testid="intake-skip">
+        <Button variant="ghost" size="sm" disabled={disabled || sending || att.uploading} onClick={() => void send(views.map(() => ''))} data-testid="intake-skip">
           Skip, use defaults
         </Button>
-        <Button size="sm" disabled={disabled || sending || missing} onClick={() => void send(answers.map(value))} data-testid="intake-send">
+        <Button size="sm" disabled={disabled || sending || missing || att.uploading} onClick={() => void send(answers.map(value))} data-testid="intake-send">
           <Check /> Send answers
         </Button>
       </div>
@@ -153,7 +164,7 @@ function QuestionCard({ n, q, a, onChange, disabled }: { n: number; q: QuestionV
 }
 
 /** The answered state: a tidy question → answer list (2). */
-export function AnsweredList({ questions, answers, notes }: { questions: IntakeQuestion[]; answers: string[]; notes: string }) {
+export function AnsweredList({ questions, answers, notes, files, projectId }: { questions: IntakeQuestion[]; answers: string[]; notes: string; files?: SentFile[]; projectId?: string }) {
   const views = questions.map(questionView)
   return (
     <motion.section {...appear} className="rounded-2xl border bg-card shadow-xs" data-testid="intake-answered">
@@ -175,6 +186,14 @@ export function AnsweredList({ questions, answers, notes }: { questions: IntakeQ
           <div className="grid gap-0.5 px-4 py-2.5 sm:grid-cols-[1fr_minmax(0,1fr)] sm:gap-4">
             <dt className="text-[12.5px] text-muted-foreground">Anything else</dt>
             <dd className="text-[13px] whitespace-pre-wrap">{notes}</dd>
+          </div>
+        )}
+        {files && files.length > 0 && projectId && (
+          <div className="grid gap-1 px-4 py-2.5 sm:grid-cols-[1fr_minmax(0,1fr)] sm:gap-4">
+            <dt className="text-[12.5px] text-muted-foreground">Files</dt>
+            <dd>
+              <SentFiles projectId={projectId} files={files} />
+            </dd>
           </div>
         )}
       </dl>

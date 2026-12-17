@@ -6,7 +6,7 @@ import type {
   Settings,
 } from '@/contracts/types'
 import { type EventOf, type SutraEvent, parseJsonl } from '@/model/events'
-import type { AgentStep, CallPrompt, CallRecord, CallTranscript, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
+import type { AgentStep, AttachmentKind, UploadResult, WithAttachments, CallPrompt, CallRecord, CallTranscript, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
 import { STEPS_AT_START, mockCallPrompt, mockCallSteps, mockCallTranscript, mockUnitCalls } from './mock-calls'
 import { ApiError } from '@/lib/toast'
 import { DEMO_FIXTURES } from './demo-fixtures'
@@ -353,12 +353,13 @@ export class MockSource implements SutraSource {
     })
   }
 
-  async createProject(req: NewProjectRequest): Promise<ProjectSummary> {
+  async createProject(req: NewProjectRequest & WithAttachments): Promise<ProjectSummary> {
     const id = `p-new-${++this.counter}`
     // A new project replays the split recording under the user's goal, so intake is interactive.
     const p = new Player(id, 'split', retarget(FIXTURES.split, id, req), this, true)
     this.players.set(id, p)
     p.start()
+    this.attach(p, 'goal', req.attachments)
     this.changed()
     return {
       id,
@@ -394,14 +395,17 @@ export class MockSource implements SutraSource {
     return p
   }
 
-  async answerIntake(projectId: string, answers: string[], notes = '') {
+  async answerIntake(projectId: string, answers: string[], notes = '', attachments?: string[]) {
+    this.attach(this.player(projectId), 'intake', attachments)
     this.player(projectId).resolveWaiting((e) => e.type === 'intake_answered', { answers, ...(notes ? { notes } : {}) } as Partial<SutraEvent>)
   }
 
-  async decideDesign(projectId: string, approved: boolean, editNotes = '', opts?: { sutra_decides?: boolean }) {
+  async decideDesign(projectId: string, approved: boolean, editNotes = '', opts?: { sutra_decides?: boolean; attachments?: string[] }) {
     // "Let Sutra decide" is a redesign, not a cancel.
     if (!approved && opts?.sutra_decides && !editNotes) editNotes = 'Let Sutra decide the structure'
     const p = this.player(projectId)
+    const designApproval = p.waitingFor?.type === 'approval_resolved' ? p.waitingFor.approval_id : null
+    if (designApproval) this.attach(p, `approval:${designApproval}`, opts?.attachments)
     const isDesignStep = (e: SutraEvent) =>
       e.type === 'design_decided' || (e.type === 'approval_resolved' && e.approval_id.includes('design'))
     if (approved) {
@@ -433,9 +437,10 @@ export class MockSource implements SutraSource {
     }
   }
 
-  async sendFollowUp(projectId: string, text: string) {
+  async sendFollowUp(projectId: string, text: string, _budget?: unknown, attachments?: string[]) {
     const p = this.player(projectId)
     const id = `f-mock-${++this.counter}`
+    this.attach(p, `follow-up:${id}`, attachments)
     p.emit({ type: 'follow_up_received', unit_id: null, follow_up_id: id, text } as SutraEvent)
     void (async () => {
       await sleep(900)
@@ -505,8 +510,64 @@ export class MockSource implements SutraSource {
     }
   }
 
-  async decideApproval(projectId: string, approvalId: string, req: ApprovalDecisionRequest) {
+  /** Staged uploads, like the server's `~/.sutra/uploads/`, with their bytes for thumbnails. */
+  readonly uploads = new Map<string, UploadResult & { blob: Blob; annotatedBlob?: Blob }>()
+  /** Sent files' bytes by workspace path (the mock's `files/raw`). */
+  private sentFiles = new Map<string, string>()
+
+  fileUrl(_projectId: string, path: string) {
+    return this.sentFiles.get(path) ?? null
+  }
+
+  async uploadFile(file: Blob, name: string, opts?: { annotates?: string; onProgress?: (fraction: number) => void }): Promise<UploadResult> {
+    const ext = name.toLowerCase().split('.').pop() ?? ''
+    if (/^(exe|dll|bin|zip|dmg|iso|mp4|mov)$/.test(ext)) throw new ApiError(415, `Sutra can't read .${ext} files`, 'POST /uploads')
+    if (file.size > 20 * 1024 * 1024) throw new ApiError(413, 'the file is over 20 MB', 'POST /uploads')
+    // A visible but short upload.
+    for (let i = 1; i <= 5; i++) {
+      await sleep(Math.min(120, 20 + file.size / 50000))
+      opts?.onProgress?.(i / 5)
+    }
+    if (opts?.annotates) {
+      const orig = this.uploads.get(opts.annotates)
+      if (!orig) throw new ApiError(404, 'unknown upload to annotate', 'POST /uploads')
+      orig.annotated = `${orig.name.replace(/\.[^.]+$/, '')}.annotated.png`
+      orig.annotatedBlob = file
+      return orig
+    }
+    const kind: AttachmentKind = /^(png|jpe?g|webp|gif)$/.test(ext) ? 'image' : ext === 'pdf' ? 'pdf' : /^(docx|xlsx|pptx)$/.test(ext) ? 'office' : 'text'
+    const stem = name.replace(/\.[^.]+$/, '')
+    const converted = kind !== 'office' ? [] : ext === 'xlsx' ? [`${stem}.Sheet1.csv`] : [`${stem}.md`]
+    const r = { upload_id: `up-${++this.counter}`, name, kind, size: file.size, converted, annotated: null, note: '', blob: file }
+    this.uploads.set(r.upload_id, r)
+    return r
+  }
+
+  /** Like the engine on send: copy into `inputs/<time>/` and record one `attachments_added` event. */
+  private attach(p: Player, messageRef: string, ids?: string[]) {
+    if (!ids?.length) return
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
+    const dir = `inputs/${stamp}`
+    const files: { path: string; name: string; kind: string; converted: string[]; annotated_of: string | null; note: string }[] = []
+    for (const id of ids) {
+      const u = this.uploads.get(id)
+      if (!u) continue
+      const path = `${dir}/${u.name}`
+      this.sentFiles.set(path, URL.createObjectURL(u.blob))
+      files.push({ path, name: u.name, kind: u.kind, converted: u.converted.map((c) => `${dir}/${c}`), annotated_of: null, note: u.note ?? '' })
+      if (u.annotated && u.annotatedBlob) {
+        const apath = `${dir}/${u.annotated}`
+        this.sentFiles.set(apath, URL.createObjectURL(u.annotatedBlob))
+        files.push({ path: apath, name: u.annotated, kind: 'image', converted: [], annotated_of: path, note: '' })
+      }
+      this.uploads.delete(id)
+    }
+    p.emit({ type: 'attachments_added', unit_id: null, message_ref: messageRef, files } as unknown as SutraEvent)
+  }
+
+  async decideApproval(projectId: string, approvalId: string, req: ApprovalDecisionRequest & WithAttachments) {
     const p = this.player(projectId)
+    this.attach(p, `approval:${approvalId}`, req.attachments)
     const ok = p.resolveWaiting(
       (e) => e.type === 'approval_resolved' && e.approval_id === approvalId,
       { approved: req.approved, scope: req.scope ?? null, choice: req.choice ?? '', note: req.note ?? '' } as Partial<SutraEvent>,

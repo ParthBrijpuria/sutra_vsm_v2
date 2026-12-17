@@ -288,6 +288,8 @@ export interface SutraState {
   approvals: Record<string, ApprovalModel>
   approvalOrder: string[]
   signals: SignalModel[]
+  /** Files sent with messages (`attachments_added`), oldest first. */
+  attachments: AttachmentGroup[]
   policyViolations: { seq: number; unitId: string | null; toolName: string; detail: string }[]
   followUps: Record<string, FollowUpModel>
   followUpOrder: string[]
@@ -348,6 +350,7 @@ export function emptyState(projectId = ''): SutraState {
     approvals: {},
     approvalOrder: [],
     signals: [],
+    attachments: [],
     policyViolations: [],
     followUps: {},
     followUpOrder: [],
@@ -362,4 +365,24 @@ export function emptyState(projectId = ''): SutraState {
     runReportPath: null,
     totals: { spent: { ...ZERO }, calls: 0, failedCalls: 0 },
   }
+}
+
+/** One sent file, as `AttachmentsAdded` records it (paths relative to the workspace). */
+export interface SentFile {
+  path: string
+  name: string
+  kind: 'image' | 'pdf' | 'text' | 'office' | string
+  converted: string[]
+  /** For an annotated image: the original's path. */
+  annotated_of: string | null
+  /** A conversion problem, shown beside the file. */
+  note: string
+}
+
+/** The files that came with one message. `messageRef` says which: "goal", "intake", "follow-up:<id>", "approval:<id>". */
+export interface AttachmentGroup {
+  seq: number
+  ts: string
+  messageRef: string
+  files: SentFile[]
 }

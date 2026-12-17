@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { Empty } from '@/components/common/bits'
 import { auditLine, firstSentence, hasMore } from '@/lib/short'
 import { AuditResultView } from './contract-parts'
+import { SentFiles } from '@/components/attachments/sent-files'
 
 export const TONE_DOT: Record<EventTone, string> = {
   neutral: 'bg-foreground/40',
@@ -76,6 +77,9 @@ export function Timeline({ state, projectId, unitSeqs }: { state: SutraState; pr
                 <span className={cn('min-w-0 flex-1 text-[12.5px] leading-snug', d.tone === 'muted' && 'text-muted-foreground')}>{short?.text ?? d.text}</span>
                 <span className="tabular mt-px shrink-0 text-[10.5px] text-faint group-hover:text-muted-foreground">+{since(start, e.ts) || '0s'}</span>
               </button>
+              {(e as { type: string }).type === 'attachments_added' && (
+                <SentFiles projectId={projectId} files={state.attachments.find((x) => x.seq === e.seq)?.files ?? []} className="mb-1 ml-6" />
+              )}
             </TimelineRow>
           )
         })}
@@ -110,6 +114,13 @@ function TimelineRow({ detail, children }: { detail?: ReactNode; children: React
 /** The short line for events people read at length (audits, rework, answers), with the rest as detail. */
 function shortForm(e: SutraEvent, state: SutraState): { text: string; detail?: ReactNode } | null {
   const name = (id: string | null | undefined) => (id && state.units[id]?.title) || id || 'project'
+  if ((e as { type: string }).type === 'attachments_added') {
+    const g = state.attachments.find((x) => x.seq === e.seq)
+    const n = g ? g.files.filter((f) => !g.files.some((o) => o.annotated_of === f.path)).length : 0
+    const ref = g?.messageRef ?? ''
+    const where = ref === 'goal' ? 'with the goal' : ref === 'intake' ? 'with your answers' : ref.startsWith('follow-up:') ? 'with a message' : ref.startsWith('approval:') ? 'with a decision' : ''
+    return { text: `You attached ${n === 1 ? 'a file' : `${n} files`} ${where}`.trim() }
+  }
   if (e.type === 'audit_completed') {
     const contract = state.units[e.result.unit_id]?.contract ?? null
     return {

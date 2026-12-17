@@ -122,8 +122,8 @@ export class LiveSource implements SutraSource {
     }
   }
 
-  answerIntake: SutraSource['answerIntake'] = (p, answers, notes) =>
-    call('POST', `/projects/${p}/intake/answers`, notes ? { answers, notes } : { answers })
+  answerIntake: SutraSource['answerIntake'] = (p, answers, notes, attachments) =>
+    call('POST', `/projects/${p}/intake/answers`, { answers, ...(notes ? { notes } : {}), ...(attachments?.length ? { attachments } : {}) })
   decideDesign: SutraSource['decideDesign'] = (p, approved, edit_notes = '', opts) =>
     call('POST', `/projects/${p}/design`, {
       approved,
@@ -131,9 +131,27 @@ export class LiveSource implements SutraSource {
       ...(opts?.structure ? { structure: opts.structure } : {}),
       ...(opts?.budget ? { budget: opts.budget } : {}),
       ...(opts?.sutra_decides ? { sutra_decides: true } : {}),
+      ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
     })
-  sendFollowUp: SutraSource['sendFollowUp'] = (p, text, budget) =>
-    call('POST', `/projects/${p}/follow-ups`, { text, budget: budget ?? null })
+  sendFollowUp: SutraSource['sendFollowUp'] = (p, text, budget, attachments) =>
+    call('POST', `/projects/${p}/follow-ups`, { text, budget: budget ?? null, ...(attachments?.length ? { attachments } : {}) })
+  fileUrl: SutraSource['fileUrl'] = (p, path) => `${API_BASE}/projects/${p}/files/raw?path=${encodeURIComponent(path)}`
+  uploadFile: SutraSource['uploadFile'] = (file, name, opts) =>
+    // XHR, not fetch, for upload progress.
+    new Promise((resolve, reject) => {
+      const form = new FormData()
+      form.append('file', file, name)
+      if (opts?.annotates) form.append('annotates', opts.annotates)
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', `${API_BASE}/uploads`)
+      xhr.upload.onprogress = (e) => e.lengthComputable && opts?.onProgress?.(e.loaded / e.total)
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText))
+        else reject(new ApiError(xhr.status, detailOf(xhr.responseText), 'POST /uploads'))
+      }
+      xhr.onerror = () => reject(new ApiError(0, '', 'POST /uploads'))
+      xhr.send(form)
+    })
   reclassifyFollowUp: SutraSource['reclassifyFollowUp'] = (p, f, kind) =>
     call('POST', `/projects/${p}/follow-ups/${f}/reclassify`, { kind })
   editChangeRequest: SutraSource['editChangeRequest'] = (p, c, text) =>

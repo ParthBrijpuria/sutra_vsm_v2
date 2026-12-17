@@ -297,6 +297,7 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
       return { text: 'Run report written', tone: 'good' }
     default: {
       const unknown = e as { type: string }
+      if (unknown.type === 'attachments_added') return { text: 'You attached files', tone: 'neutral' }
       return { text: unknown.type.replace(/_/g, ' '), tone: 'muted' }
     }
   }

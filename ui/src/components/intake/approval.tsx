@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
-import { AlertTriangle, Check, ChevronDown, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
 import type { AcceptanceCriterion, BudgetBundle, SplitProposal } from '@/contracts/types'
 import type { SutraState } from '@/model/state'
 import { getStore } from '@/store/store'
@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Disclosure } from '@/components/ui/disclosure'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { VsmView } from '@/components/vsm/lazy'
+import { AttachButton, AttachChips, AttachDropZone, useAttachments } from '@/components/attachments/attachments'
 import { previewState } from './intake-view'
 import { criterionTitle, identitySummary, readWarnings, type DesignFix, type DesignWarning, type StructureEdit } from './shapes'
 
@@ -102,7 +103,7 @@ export function DesignSummary({ state, draft, disabled }: { state: SutraState; d
           <ModeSwitch draft={draft} disabled={disabled} />
         </div>
         <div className={cn('grid gap-4', warnings.length > 0 && 'lg:grid-cols-[minmax(0,1fr)_240px]')}>
-          <StructureEditor draft={draft} disabled={disabled} />
+          <StructureEditor draft={draft} proposal={intake.structure} disabled={disabled} />
           {warnings.length > 0 && <Warnings warnings={warnings} draft={draft} projectId={projectId} disabled={disabled} />}
         </div>
         {draft.draft.edited && (
@@ -169,7 +170,27 @@ function ModeSwitch({ draft, disabled }: { draft: Draft; disabled?: boolean }) {
   )
 }
 
-function StructureEditor({ draft, disabled }: { draft: Draft; disabled?: boolean }) {
+/** The attachments S3 assigned to a proposed unit (`inputs`), matched by title, then by position. */
+function usesOf(p: SplitProposal | null, title: string, i: number): string[] {
+  const kids = (p?.children ?? []) as (SplitProposal['children'][number] & { inputs?: string[] })[]
+  const k = kids.find((c) => c.title === title) ?? kids[i]
+  return k?.inputs ?? []
+}
+
+/** "Uses: mockup.png, brief.docx" (docs/attachments.md 7). Display only: reassign through Edit. */
+function UsesLine({ paths }: { paths: string[] }) {
+  if (!paths.length) return null
+  const names = paths.map((p) => p.split('/').pop() ?? p)
+  return (
+    <div className="mt-1.5 flex min-w-0 items-center gap-1 text-[11.5px] text-muted-foreground" title={paths.join('\n')} data-testid="unit-uses">
+      <Paperclip className="size-3 shrink-0" aria-hidden />
+      <span className="shrink-0">Uses:</span>
+      <span className="min-w-0 truncate text-foreground/80">{names.join(', ')}</span>
+    </div>
+  )
+}
+
+function StructureEditor({ draft, proposal, disabled }: { draft: Draft; proposal: SplitProposal | null; disabled?: boolean }) {
   const s = draft.draft.structure
   if (!s.split)
     return (
@@ -197,6 +218,7 @@ function StructureEditor({ draft, disabled }: { draft: Draft; disabled?: boolean
               label={`Unit ${i + 1} goal`}
               onChange={(goal) => set(i, { goal })}
             />
+            <UsesLine paths={usesOf(proposal, u.title, i)} />
             <button
               type="button"
               disabled={disabled}
@@ -363,6 +385,7 @@ export function DecisionFooter({ projectId, draft, disabled }: { projectId: stri
   const [mode, setMode] = useState<'idle' | 'edit'>('idle')
   const [notes, setNotes] = useState('')
   const [confirm, setConfirm] = useState(false)
+  const att = useAttachments()
   const src = getStore().source
   const { structure, edited, budget } = draft.draft
   const invalid = structure.split && (structure.units.length < 2 || structure.units.some((u) => !u.title.trim()))
@@ -375,13 +398,20 @@ export function DecisionFooter({ projectId, draft, disabled }: { projectId: stri
     <div className="shrink-0 border-t bg-panel/95 backdrop-blur" data-testid="design-decision">
       <div className="mx-auto max-w-[760px] space-y-2.5 px-6 py-3">
         {mode === 'edit' && (
-          <Textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            autoFocus
-            placeholder="What should change? For example: keep it to one unit, or split research from writing."
-            className="min-h-16 text-[13px]"
-          />
+          <AttachDropZone att={att} className="rounded-md border focus-within:border-foreground/30">
+            <Textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              autoFocus
+              placeholder="What should change? For example: keep it to one unit, or split research from writing."
+              className="min-h-16 border-0 bg-transparent text-[13px] shadow-none focus-visible:ring-0 dark:bg-transparent"
+            />
+            <AttachChips att={att} className="px-2 pb-1.5" />
+            <div className="flex items-center px-1 pb-1">
+              <AttachButton att={att} className="size-6" />
+              {att.files.length === 0 && <span className="text-[11px] text-faint">Attach a sketch or file</span>}
+            </div>
+          </AttachDropZone>
         )}
         <div className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 flex-1 text-[12.5px] text-muted-foreground">
@@ -399,7 +429,10 @@ export function DecisionFooter({ projectId, draft, disabled }: { projectId: stri
                 <Button variant="ghost" size="sm" onClick={() => setMode('idle')}>
                   Back
                 </Button>
-                <Button size="sm" disabled={!notes.trim() || disabled} onClick={() => void src.decideDesign(projectId, false, notes.trim())}>
+                <Button size="sm" disabled={!notes.trim() || disabled || att.uploading} onClick={() => {
+                    void src.decideDesign(projectId, false, notes.trim(), att.ids.length ? { attachments: att.ids } : undefined)
+                    att.clear()
+                  }}>
                   Redesign
                 </Button>
               </>

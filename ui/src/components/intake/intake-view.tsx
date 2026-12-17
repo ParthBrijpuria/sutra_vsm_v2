@@ -14,6 +14,7 @@ import { Disclosure } from '@/components/ui/disclosure'
 import { DecisionFooter, DesignSummary, useApprovalDraft } from './approval'
 import { identitySummary } from './shapes'
 import { AnsweredList, QuestionCards } from './question-cards'
+import { SentFiles, filesFor } from '@/components/attachments/sent-files'
 
 export function showIntake(s: SutraState) {
   return s.project.status === 'intake' && !s.intake.decision?.approved && !s.project.cancelled
@@ -46,11 +47,12 @@ export function IntakeView({ state, projectId }: { state: SutraState; projectId:
         <IntakeSteps state={state} />
 
         <Bubble from="you">{project.goal}</Bubble>
+        {filesFor(state, 'goal').length > 0 && <SentFiles projectId={projectId} files={filesFor(state, 'goal')} align="end" className="-mt-4" />}
 
         {unanswered ? (
           <QuestionCards questions={intake.questions} projectId={projectId} disabled={replaying} />
         ) : intake.answers && intake.questions.length > 0 ? (
-          <AnsweredList questions={intake.questions} answers={intake.answers} notes={intake.notes} />
+          <AnsweredList questions={intake.questions} answers={intake.answers} notes={intake.notes} files={filesFor(state, 'intake')} projectId={projectId} />
         ) : null}
 
         <AnimatePresence>

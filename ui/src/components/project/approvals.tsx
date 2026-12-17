@@ -12,6 +12,8 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Empty, Section } from '@/components/common/bits'
 import { HeldCard } from './held'
+import { AttachButton, AttachChips, AttachDropZone, useAttachments } from '@/components/attachments/attachments'
+import { SentFiles, filesFor } from '@/components/attachments/sent-files'
 
 /** Units on hold, waiting for the user's note or Stop (oldest hold first). */
 export function heldUnits(s: SutraState) {
@@ -81,10 +83,14 @@ export function ApprovalsPanel({ state, projectId }: { state: SutraState; projec
         <Section title="Decided">
           <ul className="divide-y rounded-xl border">
             {resolved.map((a) => (
-              <li key={a.id} className="flex items-center gap-2.5 px-3 py-2.5 text-[12.5px]">
-                {a.status === 'approved' ? <Check className="size-3.5 shrink-0 text-final" /> : <X className="size-3.5 shrink-0 text-failed" />}
-                <span className="min-w-0 flex-1 truncate">{a.title}</span>
-                <span className="shrink-0 text-[11px] text-muted-foreground">{resolutionLabel(a)}</span>
+              <li key={a.id} className="space-y-1.5 px-3 py-2.5 text-[12.5px]">
+                <div className="flex items-center gap-2.5">
+                  {a.status === 'approved' ? <Check className="size-3.5 shrink-0 text-final" /> : <X className="size-3.5 shrink-0 text-failed" />}
+                  <span className="min-w-0 flex-1 truncate">{a.title}</span>
+                  <span className="shrink-0 text-[11px] text-muted-foreground">{resolutionLabel(a)}</span>
+                </div>
+                {a.resolution?.note && <p className="pl-6 text-[12px] text-muted-foreground">“{a.resolution.note}”</p>}
+                <SentFiles projectId={projectId} files={filesFor(state, `approval:${a.id}`)} className="pl-6" />
               </li>
             ))}
           </ul>
@@ -198,6 +204,7 @@ function AmendmentDiff({ amendment: m }: { amendment: CriteriaAmendment }) {
 export function ApprovalCard({ approval: a, state, projectId, disabled }: { approval: ApprovalModel; state: SutraState; projectId: string; disabled?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
+  const att = useAttachments()
   const unit = a.unitId ? state.units[a.unitId] : null
   const signal = a.signalId ? state.signals.find((s) => s.id === a.signalId) : null
   const cr = a.changeRequestId ? state.changeRequests[a.changeRequestId] : null
@@ -206,9 +213,11 @@ export function ApprovalCard({ approval: a, state, projectId, disabled }: { appr
   const amendment = criteriaAmendment(a, state)
 
   const decide = async (req: ApprovalDecisionRequest) => {
+    if (att.uploading) return
     setBusy(true)
     try {
-      await getStore().source.decideApproval(projectId, a.id, { ...req, note: note || req.note })
+      await getStore().source.decideApproval(projectId, a.id, { ...req, note: note || req.note, ...(att.ids.length ? { attachments: att.ids } : {}) })
+      att.clear()
     } finally {
       setBusy(false)
     }
@@ -256,8 +265,22 @@ export function ApprovalCard({ approval: a, state, projectId, disabled }: { appr
         {cr && (
           <blockquote className="rounded-lg border-l-2 border-delivered bg-subtle/60 px-3 py-2 text-[12.5px]">{cr.text}</blockquote>
         )}
-        {(a.kind === 'escalation' || a.kind === 'change_request') && (
-          <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note (optional)" className="min-h-0 resize-none text-[12.5px]" rows={1} />
+        {(a.kind === 'escalation' || a.kind === 'change_request' || a.kind === 'signal') && (
+          <AttachDropZone att={att} disabled={disabled} className="rounded-md border bg-transparent focus-within:border-foreground/30" >
+            <Textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Add a note (optional)"
+              className="min-h-0 resize-none border-0 bg-transparent text-[12.5px] shadow-none focus-visible:ring-0 dark:bg-transparent"
+              rows={1}
+              aria-label="Note"
+            />
+            <AttachChips att={att} className="px-2 pb-1.5" />
+            <div className="flex items-center px-1 pb-1">
+              <AttachButton att={att} disabled={disabled} className="size-6" />
+              {att.files.length === 0 && <span className="text-[11px] text-faint">Attach a screenshot or file</span>}
+            </div>
+          </AttachDropZone>
         )}
 
         <div className="flex flex-wrap gap-1.5 pt-0.5">

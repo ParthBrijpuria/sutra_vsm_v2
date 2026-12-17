@@ -10,6 +10,8 @@ import { cn } from '@/lib/utils'
 import { MoreText } from '@/components/ui/disclosure'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { AttachButton, AttachChips, AttachDropZone, useAttachments } from '@/components/attachments/attachments'
+import { SentFiles, filesFor } from '@/components/attachments/sent-files'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,7 +32,7 @@ export function ChatThread({ state, projectId }: { state: SutraState; projectId:
 
   return (
     <div className="space-y-5 px-4 py-4" data-testid="chat-thread">
-      {state.intake.questions.length > 0 && <IntakeHistory state={state} />}
+      {state.intake.questions.length > 0 && <IntakeHistory state={state} projectId={projectId} />}
       {followUps.length === 0 ? (
         <div className="rounded-xl border border-dashed px-4 py-5 text-[12.5px] leading-relaxed text-muted-foreground">
           {state.project.status === 'intake'
@@ -51,16 +53,29 @@ export function ChatThread({ state, projectId }: { state: SutraState; projectId:
   )
 }
 
-function IntakeHistory({ state }: { state: SutraState }) {
+function IntakeHistory({ state, projectId }: { state: SutraState; projectId: string }) {
   return (
     <div className="space-y-3">
       <div className="text-center text-[11px] text-faint">Intake</div>
+      {/* The goal's files need their message beside them, or they float without context. */}
+      {filesFor(state, 'goal').length > 0 && (
+        <div className="space-y-1.5">
+          <Bubble from="you">{state.project.goal}</Bubble>
+          <SentFiles projectId={projectId} files={filesFor(state, 'goal')} align="end" />
+        </div>
+      )}
       {state.intake.questions.map((q, i) => (
         <div key={i} className="space-y-2">
           <Bubble from="sutra">{q.question}</Bubble>
           {state.intake.answers?.[i] && <Bubble from="you">{state.intake.answers[i]}</Bubble>}
         </div>
       ))}
+      {(state.intake.notes || filesFor(state, 'intake').length > 0) && (
+        <div className="space-y-1.5">
+          {state.intake.notes && <Bubble from="you">{state.intake.notes}</Bubble>}
+          <SentFiles projectId={projectId} files={filesFor(state, 'intake')} align="end" />
+        </div>
+      )}
     </div>
   )
 }
@@ -92,6 +107,7 @@ function FollowUpItem({ f, state, projectId }: { f: FollowUpModel; state: SutraS
       <Bubble from="you" meta={clock(f.ts)}>
         {f.text}
       </Bubble>
+      <SentFiles projectId={projectId} files={filesFor(state, `follow-up:${f.id}`)} align="end" />
       {!f.classification ? (
         <div className="flex items-center gap-2 px-1 text-[12px] text-muted-foreground">
           <span className="sutra-shimmer">S5 is reading your message…</span>
@@ -219,6 +235,7 @@ export function Composer({ state, projectId }: { state: SutraState; projectId: s
   const [text, setText] = useState('')
   const [preset, setPreset] = useState<PresetName>('small')
   const [sending, setSending] = useState(false)
+  const att = useAttachments()
   const entry = useProjectEntry(projectId)
   const ref = useRef<HTMLTextAreaElement>(null)
   const intake = state.project.status === 'intake'
@@ -234,11 +251,12 @@ export function Composer({ state, projectId }: { state: SutraState; projectId: s
 
   const send = async () => {
     const t = text.trim()
-    if (!t || disabled) return
+    if (!t || disabled || att.uploading) return
     setSending(true)
     try {
-      await getStore().source.sendFollowUp(projectId, t, BUDGET_PRESETS[preset])
+      await getStore().source.sendFollowUp(projectId, t, BUDGET_PRESETS[preset], att.ids.length ? att.ids : undefined)
       setText('')
+      att.clear()
       if (entry && entry.cursor !== null) getStore().setCursor(projectId, null)
       navigate({ name: 'project', projectId, unitId: null, view: null })
     } finally {
@@ -258,7 +276,9 @@ export function Composer({ state, projectId }: { state: SutraState; projectId: s
 
   return (
     <div className="shrink-0 border-t bg-background p-3">
-      <div
+      <AttachDropZone
+        att={att}
+        disabled={disabled}
         className={cn(
           'rounded-xl border bg-card shadow-xs transition-[border-color,box-shadow] focus-within:border-foreground/30 focus-within:shadow-sm',
           disabled && 'opacity-60',
@@ -280,7 +300,9 @@ export function Composer({ state, projectId }: { state: SutraState; projectId: s
           aria-label="Message the project"
           className="block w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-[13px] leading-relaxed outline-none placeholder:text-faint"
         />
+        <AttachChips att={att} className="px-2 pt-1 pb-1.5" />
         <div className="flex items-center gap-1 px-2 pb-2">
+          <AttachButton att={att} disabled={disabled} className="size-6" />
           <DropdownMenu>
             <DropdownMenuTrigger
               disabled={disabled}
@@ -301,11 +323,11 @@ export function Composer({ state, projectId }: { state: SutraState; projectId: s
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button size="icon-sm" className="ml-auto rounded-lg" disabled={disabled || sending || !text.trim()} onClick={() => void send()} aria-label="Send">
+          <Button size="icon-sm" className="ml-auto rounded-lg" disabled={disabled || sending || !text.trim() || att.uploading} onClick={() => void send()} aria-label="Send">
             <ArrowUp />
           </Button>
         </div>
-      </div>
+      </AttachDropZone>
     </div>
   )
 }
