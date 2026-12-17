@@ -201,6 +201,17 @@ function AmendmentDiff({ amendment: m }: { amendment: CriteriaAmendment }) {
   )
 }
 
+/** The card's grey detail, minus what the card already shows: the signal's own detail, or the change request's text (quoted below). Anything extra is kept. */
+function cardDetail(detail: string | null | undefined, signalDetail?: string, requestText?: string): string {
+  const d = (detail ?? '').trim()
+  if (!d || d === signalDetail?.trim()) return ''
+  const t = requestText?.trim()
+  if (!t) return d
+  if (d === t) return ''
+  if (d.includes(t)) return d.replace(t, '').replace(/\s*["“”'‘’]\s*["“”'‘’]\s*/g, ' ').replace(/^[\s:·—–-]+|[\s:·—–-]+$/g, '').trim()
+  return d
+}
+
 export function ApprovalCard({ approval: a, state, projectId, disabled }: { approval: ApprovalModel; state: SutraState; projectId: string; disabled?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
@@ -211,6 +222,7 @@ export function ApprovalCard({ approval: a, state, projectId, disabled }: { appr
   const Icon = KIND_ICON[a.kind]
   const isSignal = a.kind === 'signal'
   const amendment = criteriaAmendment(a, state)
+  const detail = cardDetail(a.detail, signal?.detail, cr?.text)
 
   const decide = async (req: ApprovalDecisionRequest) => {
     if (att.uploading) return
@@ -254,7 +266,7 @@ export function ApprovalCard({ approval: a, state, projectId, disabled }: { appr
             <p className="text-[11.5px] text-muted-foreground">Accepting re-signs the contract and audits the same work once more. Rejecting keeps the criterion, and the unit reworks with your note.</p>
           </>
         ) : (
-          a.detail && a.detail !== signal?.detail && <p className="text-[12.5px] leading-relaxed break-words whitespace-pre-line text-muted-foreground">{onePrefix(a.detail)}</p>
+          detail && <p className="text-[12.5px] leading-relaxed break-words whitespace-pre-line text-muted-foreground">{onePrefix(detail)}</p>
         )}
         {a.kind === 'permission' && (a.toolName || a.toolInput) && (
           <pre className="scrollbar-thin overflow-x-auto rounded-lg bg-subtle px-2.5 py-2 font-mono text-[11.5px] leading-relaxed">
@@ -263,7 +275,10 @@ export function ApprovalCard({ approval: a, state, projectId, disabled }: { appr
           </pre>
         )}
         {cr && (
-          <blockquote className="rounded-lg border-l-2 border-delivered bg-subtle/60 px-3 py-2 text-[12.5px]">{cr.text}</blockquote>
+          <blockquote className="space-y-2 rounded-lg border-l-2 border-delivered bg-subtle/60 px-3 py-2 text-[12.5px]">
+            <p className="break-words whitespace-pre-line">{cr.text}</p>
+            <SentFiles projectId={projectId} files={filesFor(state, `follow-up:${cr.followUpId}`)} />
+          </blockquote>
         )}
         {(a.kind === 'escalation' || a.kind === 'change_request' || a.kind === 'signal') && (
           <AttachDropZone att={att} disabled={disabled} className="rounded-md border bg-transparent focus-within:border-foreground/30" >
