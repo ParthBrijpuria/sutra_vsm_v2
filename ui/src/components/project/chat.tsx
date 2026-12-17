@@ -239,7 +239,8 @@ export function Composer({ state, projectId }: { state: SutraState; projectId: s
   const entry = useProjectEntry(projectId)
   const ref = useRef<HTMLTextAreaElement>(null)
   const intake = state.project.status === 'intake'
-  const closed = state.project.cancelled
+  // cancelled now: a reopened project (a change request, running or ready again) takes messages
+  const closed = state.project.cancelled && state.project.status !== 'running' && state.project.status !== 'ready'
   const disabled = intake || closed
 
   useEffect(() => {

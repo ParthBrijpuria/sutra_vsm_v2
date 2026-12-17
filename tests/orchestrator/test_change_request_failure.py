@@ -82,3 +82,19 @@ async def test_a_log_stuck_before_the_fix_recovers_on_restart(tmp_path, clock, w
         assert ap.request.detail == "change cr-2"
     finally:
         await engine2.close()
+
+
+async def test_a_reopened_project_is_no_longer_cancelled(make_engine, new_project):
+    orch = await new_project(make_engine())
+    await orch.append(_signed(orch))
+    await running(orch)
+    await orch.fail_out_of_budget("u-root", "no turns left")
+    await orch.idle()
+    s = orch.state
+    assert s.is_cancelled() and s.project.status == ProjectStatus.FAILED
+    await orch.append(_queued(orch, "cr-1", 1))
+    await orch.idle()
+    [ap] = _cr_approvals(s)
+    await orch.resolve_approval(ap.id, approved=True)
+    await orch.idle()
+    assert not s.is_cancelled() and s.project.status == ProjectStatus.RUNNING

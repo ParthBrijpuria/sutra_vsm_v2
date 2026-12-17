@@ -149,3 +149,26 @@ describe('fold: contract additions', () => {
     expect(board.find((b) => b.decision.id === 'b2')?.supersededSeq).toBeNull()
   })
 })
+
+describe('fold: a cancelled project that reopens', () => {
+  it('is not cancelled once a change request starts or it runs again (real p-d444fced)', () => {
+    const last = FIXTURES.small[FIXTURES.small.length - 1]
+    let seq = last.seq
+    const base = () => ({ seq: ++seq, ts: last.ts, project_id: last.project_id, unit_id: null })
+    const cancelled = [
+      ...FIXTURES.small,
+      { ...base(), type: 'project_cancelled' },
+      { ...base(), type: 'project_status_changed', status: 'failed', reason: 'Out of budget' },
+    ] as typeof FIXTURES.small
+    expect(foldEvents(cancelled).project.cancelled).toBe(true)
+    const reopened = [
+      ...cancelled,
+      { ...base(), type: 'change_request_queued', change_request_id: 'cr-1', follow_up_id: 'f-1', text: 'fix', position: 1 },
+      { ...base(), type: 'change_request_started', change_request_id: 'cr-1' },
+      { ...base(), type: 'project_status_changed', status: 'running', reason: '' },
+    ] as typeof FIXTURES.small
+    const s = foldEvents(reopened)
+    expect(s.project.cancelled).toBe(false)
+    expect(Object.values(s.units).some((u) => u.cancelled)).toBe(false)
+  })
+})

@@ -335,6 +335,9 @@ class ProjectState:
         self._project().status = ev.status
         if ev.status == ProjectStatus.FAILED:
             self._end_running_change_request()
+        elif ev.status in (ProjectStatus.RUNNING, ProjectStatus.READY):  # reopened after a cancellation
+            self.cancelled = False
+            self.cancelled_units.clear()
         self._update_clock(ev.ts)
 
     # ------------------------------------------------------------ the wall clock of deadlines

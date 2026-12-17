@@ -127,6 +127,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
     case 'project_status_changed':
       s.project.status = e.status
       s.project.statusReason = e.reason ?? ''
+      if (e.status === 'running' || e.status === 'ready') reopen(s) // reopened after a cancellation
       break
     case 'project_paused':
       if (e.unit_id) {
@@ -615,6 +616,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
     }
     case 'change_request_started': {
       const cr = e.change_request_id ? s.changeRequests[e.change_request_id] : undefined
+      reopen(s) // a change request reopens a cancelled project (as the engine's projection does)
       if (cr) {
         cr.status = 'running'
         cr.startedSeq = e.seq
@@ -689,6 +691,12 @@ function markActive(s: SutraState, unitId: string | null | undefined, role: stri
   if (!unitId) return
   const u = s.units[unitId]
   if (u) u.lastActive[role as keyof UnitModel['lastActive']] = seq
+}
+
+/** The project reopened (a change request started, or it is running or ready again): nothing is cancelled now. */
+function reopen(s: SutraState): void {
+  s.project.cancelled = false
+  for (const u of Object.values(s.units)) u.cancelled = false
 }
 
 export function subtree(s: SutraState, id: string): string[] {
