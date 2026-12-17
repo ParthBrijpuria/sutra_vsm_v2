@@ -17,6 +17,7 @@ from sutra.core.domain import Role
 from sutra.core.events import Event
 from sutra.core.protocols import AgentResult, AgentTurn
 from sutra.core.views import UnitRunner, UnitView
+from sutra.vsm import attachments
 from sutra.vsm.prompts import load_template
 from sutra.vsm.structured import answer_of, schema_of
 
@@ -55,12 +56,20 @@ class BaseDriver:
     def turn_prompt(self, role: Role, turn: str, **values: Any) -> str:
         return load_template(role, self.prompts_dir).render_turn(turn, **values)
 
+    def with_files(self, prompt: str, view: UnitView, attached: list | None) -> str:
+        """The files sent with the message this turn answers (`attached`), then the safety-net line naming every
+        project attachment (docs/attachments.md)."""
+        return (prompt + attachments.block(attached or [], workspace=view.project.workspace)
+                + attachments.safety_line(view))
+
     async def act(self, runner: UnitRunner, view: UnitView, turn: str, *, role: Role | None = None,
-                  purpose: str | None = None, schema: dict | None = None, **values: Any) -> AgentResult:
+                  purpose: str | None = None, schema: dict | None = None, attached: list | None = None,
+                  **values: Any) -> AgentResult:
         """A tool-using turn (leaf work, answering a question). Returns the raw result. `schema`, when
-        given, asks for a structured report of how the turn ended (`--json-schema`)."""
+        given, asks for a structured report of how the turn ended (`--json-schema`). `attached`: the files sent
+        with the message this turn answers."""
         r = role or self.role
-        prompt = self.turn_prompt(r, turn, **values)
+        prompt = self.with_files(self.turn_prompt(r, turn, **values), view, attached)
         result = await runner.call(r, self.system_prompt(view, r),
                                    AgentTurn(prompt=prompt, purpose=purpose or turn, json_schema=schema))
         if not result.ok:
@@ -71,7 +80,7 @@ class BaseDriver:
                      role: Role | None = None, purpose: str | None = None,
                      check: Callable[[M], list[str]] | None = None,
                      advise: Callable[[M], list[str]] | None = None, ephemeral: bool = False,
-                     **values: Any) -> M:
+                     attached: list | None = None, **values: Any) -> M:
         """A decision turn through `--json-schema`. Validates the shape and, if given, `check`
         (domain rules); on problems, sends one repair turn in the same session listing them.
         `advise` lists soft problems: they ask for a repair while one is left, and never fail the
@@ -79,7 +88,7 @@ class BaseDriver:
         one-off session (no resume); its repair turn is ephemeral too, so the repair prompt restates the request."""
         r = role or self.role
         system = self.system_prompt(view, r)
-        prompt = self.turn_prompt(r, turn, **values)
+        prompt = self.with_files(self.turn_prompt(r, turn, **values), view, attached)
         schema = schema_of(model)
         label = purpose or turn
         first = prompt

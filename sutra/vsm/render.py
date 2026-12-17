@@ -74,6 +74,9 @@ def contract(c: Contract | None) -> str:
         check = f" (check: {a.check})" if a.check else " (judged)"
         lines.append(f"- [{a.id}] {a.description}{check}")
     lines.append(f"Budget: {budget(c.budget)}")
+    if c.inputs:
+        lines.append("Files the user attached for this work (read them; paths relative to the workspace): "
+                     + ", ".join(c.inputs))
     if c.notes:
         lines.append(f"Notes: {c.notes}")
     return "\n".join(lines)

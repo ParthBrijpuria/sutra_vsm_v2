@@ -443,6 +443,21 @@ def user_structure_problems(us, split: bool, proposal: SplitProposal | None) -> 
     return problems
 
 
+def known_inputs(proposal: SplitProposal, known: set[str], notes: list[str] | None = None) -> SplitProposal:
+    """Children's inputs limited to files the user actually attached (paths normalised to forward slashes)."""
+    kids = []
+    for c in proposal.children:
+        keep = []
+        for p in c.inputs:
+            q = p.replace("\\", "/").strip().lstrip("./")
+            if q in known and q not in keep:
+                keep.append(q)
+            elif notes is not None and q not in known:
+                notes.append(f"{c.title}: dropped input {p!r}, which isn't an attached file")
+        kids.append(c.model_copy(update={"inputs": keep}))
+    return proposal.model_copy(update={"children": kids})
+
+
 def titled(criteria) -> list:
     """Criteria with a short title for people (decision 5): the model's, else the description's first sentence."""
     from sutra.vsm.render import first_sentence

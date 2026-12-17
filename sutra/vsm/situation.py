@@ -42,11 +42,37 @@ def _folder(view: UnitView) -> str:
             "are relative to the workspace root, " + str(Path(view.project.workspace)) + ".")
 
 
+def proposed_inputs(view: UnitView) -> list[str]:
+    """The inputs S3 gave this unit in the proposal that created it, for a contract signed without them."""
+    from sutra.core import events as ev
+    kids = []
+    for e in view.history:
+        if isinstance(e, ev.DesignProposed | ev.StructureWritten) and e.structure is not None:
+            kids += e.structure.children
+        elif isinstance(e, ev.SplitProposed):
+            kids += e.proposal.children
+        elif isinstance(e, ev.SplitDecided) and e.verdict.counter is not None:
+            kids += e.verdict.counter.children
+        elif isinstance(e, ev.ChangeRouted) and e.route.new_child is not None:
+            kids += [e.route.new_child]
+    return next((list(c.inputs) for c in reversed(kids) if c.title == view.unit.title and c.inputs), [])
+
+
+def _files(view: UnitView) -> list[str]:
+    """The attached files this unit's contract assigns it, by absolute path (its cwd is its own folder)."""
+    inputs = (view.contract.inputs if view.contract is not None else []) or proposed_inputs(view)
+    if not inputs:
+        return []
+    return ["Files the user attached for your work (read-only; open them first): "
+            + ", ".join(str(Path(view.project.workspace) / p) for p in inputs)]
+
+
 def situation(view: UnitView, cv: ChildView | None = None) -> str:
     cv = cv if cv is not None else child_view(view)
     parts = [
         _folder(view),
         "Your contract:\n" + render.contract(view.contract),
+        *_files(view),
         "Your policy (every layer applies):\n" + render.policy_chain(view.policy_chain),
         "Your budget: " + render.unit_budget(view.budget),
     ]

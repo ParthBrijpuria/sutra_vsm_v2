@@ -163,6 +163,8 @@ class Contract(Model):
     budget: BudgetBundle
     provides: list[str] = Field(default_factory=list, description="InterfaceSpec ids this unit must publish")
     consumes: list[str] = Field(default_factory=list, description="InterfaceSpec ids delivered to this unit")
+    inputs: list[str] = Field(default_factory=list, description="Files the user attached that this unit works from "
+                              "(workspace paths under inputs/), as its parent's S3 assigned them")
     notes: str = ""
 
 
@@ -176,6 +178,8 @@ class ProposedChild(Model):
     budget: BudgetBundle
     provides: list[str] = Field(default_factory=list)
     consumes: list[str] = Field(default_factory=list)
+    inputs: list[str] = Field(default_factory=list, description="Workspace paths (under inputs/) of the attached files "
+                              "this child needs; copied into its contract")
 
 
 class SplitProposal(Model):
@@ -352,3 +356,27 @@ class DesignWarning(Model):
     code: str = Field(description="too_few_units | too_deep | budget_per_unit | scaled")
     text: str
     fixes: list[QuickFix] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------- attachments (docs/attachments.md)
+class AttachmentKind(StrEnum):
+    IMAGE = "image"
+    PDF = "pdf"
+    TEXT = "text"
+    OFFICE = "office"
+
+
+class AttachedFile(Model):
+    """A file the user attached to a message, copied into the workspace's inputs/ (read-only to units)."""
+
+    path: str = Field(description="Relative to the workspace, e.g. inputs/2026-12-18-101500/mockup.png")
+    name: str
+    kind: AttachmentKind
+    converted: list[str] = Field(default_factory=list, description="Office files: the readable conversions' paths")
+    annotated_of: str | None = Field(default=None, description="An annotated image: the original's path")
+    note: str = Field(default="", description="A conversion problem; the original is still attached")
+
+
+class MessageAttachments(Model):
+    message_ref: str = Field(description="goal | intake | follow-up:<id> | approval:<id>")
+    files: list[AttachedFile]

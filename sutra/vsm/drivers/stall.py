@@ -35,6 +35,7 @@ from sutra.core.domain import ProjectStatus, Role, UnitKind
 from sutra.core.protocols import AgentResult
 from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm.decisions import LeafOutcome, LeafStatus
+from sutra.vsm import attachments
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.drivers.escalation import OPTIONS, STUCK_PREFIX, WORDS_PREFIX, escalate, is_marker, marker_words
 from sutra.vsm.drivers.review import request_review, review_pending
@@ -276,8 +277,11 @@ class LeafWatchDriver(BaseDriver):
         if isinstance(event, ev.UnitReleased):
             if event.unit_id != me or event.by != "note" or not event.note.strip():
                 return []  # stop: the human decided; new work: it starts its own turn
+            held = max((e.seq for e in view.history if isinstance(e, ev.UnitHeld) and e.unit_id == me
+                        and e.seq < event.seq), default=0)
             result = await self.act(runner, view, "guidance", purpose="human guidance", schema=OUTCOME_SCHEMA,
-                                    note=event.note, situation=leaf_situation(view))
+                                    note=event.note, situation=leaf_situation(view),
+                                    attached=attachments.for_message(view.history, [], event.seq, held))
             return after_turn(self, view, result)
         if isinstance(event, ev.ApprovalResolved):
             if not event.approved or not event.approval_id.startswith(f"{STUCK_PREFIX}{me}-"):
@@ -298,8 +302,12 @@ class LeafWatchDriver(BaseDriver):
                     # "continue" with nothing new would rerun the same thing: the parent decides instead
                     return request_review(self, view, "A human answered its escalation \"continue\" without a note, "
                                                       "so its parent decides what changes.", "empty_note")
+            asked = next((e.seq for e in view.history if isinstance(e, ev.ApprovalRequested)
+                          and e.approval_id == event.approval_id), 0)
             result = await self.act(runner, view, "guidance", purpose="human guidance", schema=OUTCOME_SCHEMA,
-                                    note=event.note or "(no note: try again)", situation=leaf_situation(view))
+                                    note=event.note or "(no note: try again)", situation=leaf_situation(view),
+                                    attached=attachments.for_message(view.history, [event.approval_id], event.seq,
+                                                                     asked))
             return after_turn(self, view, result)
         if not (is_marker(event) and event.unit_id == me):
             return []

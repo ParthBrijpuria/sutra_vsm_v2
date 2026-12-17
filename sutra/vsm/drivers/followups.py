@@ -26,7 +26,7 @@ from sutra.core.documents import (
 )
 from sutra.core.domain import BudgetBundle, ProjectStatus, Role, UnitKind, UnitState
 from sutra.core.views import UnitRunner, UnitView
-from sutra.vsm import render
+from sutra.vsm import attachments, render
 from sutra.vsm.decisions import ChangePlan
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import Tree, unit_budget
@@ -50,6 +50,7 @@ class FollowUpDriver(BaseDriver):
             case ev.FollowUpReceived():
                 c = await self.decide(runner, view, "classify_follow_up", FollowUpClassification,
                                       purpose="classify follow-up", message=event.text,
+                                      attached=follow_up_files(view.history, event.follow_up_id),
                                       identity=render.identity(view.identity), status=view.project.status.value)
                 out: list = [ev.FollowUpClassified(**self.base(view, None), follow_up_id=event.follow_up_id,
                                                    classification=c)]
@@ -67,9 +68,18 @@ class FollowUpDriver(BaseDriver):
 
     async def answer(self, view: UnitView, runner: UnitRunner, follow_up_id: str, question: str) -> list:
         result = await self.act(runner, view, "answer_question", purpose="answer question", question=question,
-                                history=project_summary(view.history))
+                                history=project_summary(view.history),
+                                attached=follow_up_files(view.history, follow_up_id))
         return [ev.QuestionAnswered(**self.base(view, None), follow_up_id=follow_up_id,
                                     answer=result.text.strip() or "(no answer)")]
+
+
+def follow_up_files(history, follow_up_id: str) -> list:
+    """The files the user sent with one follow-up (docs/attachments.md)."""
+    asks = [e.seq for e in history if isinstance(e, ev.FollowUpReceived)]
+    me = next((e.seq for e in history if isinstance(e, ev.FollowUpReceived) and e.follow_up_id == follow_up_id), 0)
+    since = max((s for s in asks if s < me), default=0)
+    return attachments.for_message(history, [follow_up_id], me, since)
 
 
 class ChangeDriver(BaseDriver):

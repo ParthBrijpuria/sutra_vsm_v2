@@ -24,14 +24,14 @@ from sutra.core.documents import (
 )
 from sutra.core.domain import ProjectStatus, Role
 from sutra.core.views import UnitRunner, UnitView
-from sutra.vsm import feasibility, render
+from sutra.vsm import attachments, feasibility, render
 from sutra.vsm.decisions import FirstStructure
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import has_child_identity, intake_questions
 from sutra.vsm.manifest import MANIFEST_RULE
 from sutra.vsm.rubric import (
     check_proposal, cross_reference_conflicts, enforce_narrowing, joint_criteria_in, manifest_field_problems,
-    normalise_proposal, own_share_problems, process_criteria, process_criteria_in, slug, titled, titled_proposal,
+    known_inputs, normalise_proposal, own_share_problems, process_criteria, process_criteria_in, slug, titled, titled_proposal,
     user_structure_problems,
 )
 
@@ -82,6 +82,11 @@ def intake_notes(view: UnitView) -> str:
         (getattr(e, "notes", "") or "" for e in reversed(view.history) if isinstance(e, ev.IntakeAnswered)), ""))
 
 
+def attached_paths(view: UnitView) -> set[str]:
+    """Every attached file's workspace path, conversions included: what a child's inputs may name."""
+    return {p for f in attachments.from_view(view) for p in (f.path, *f.converted)}
+
+
 def sutra_decides(history) -> bool:
     """The user's latest redesign asked Sutra to decide the structure (DesignDecided.sutra_decides): S3 isn't bound."""
     last = next((e for e in reversed(history) if isinstance(e, ev.DesignDecided)), None)
@@ -119,6 +124,7 @@ def intake_inputs(view: UnitView) -> dict:
         "notes": intake_notes(view).strip() or "(none)",
         "edit_notes": f"\nThe user asked for a redesign with these notes; follow them:\n{redesign}" if redesign else "",
         "user_structure": render.user_structure(us, bound),
+        "attachments": attachments.assignable(view),
         "us": us if bound else None,
     }
 
@@ -167,7 +173,7 @@ class S5Driver(BaseDriver):
 
     async def ask_questions(self, view: UnitView, runner: UnitRunner) -> list:
         questions = await self.decide(runner, view, "intake_questions", IntakeQuestions, purpose="intake questions",
-                                      **self._policy_values(view))
+                                      attached=attachments.from_view(view), **self._policy_values(view))
         out: list = [ev.IntakeQuestionsAsked(**self.base(view, view.unit.id), questions=questions)]
         if not questions.questions:
             out += await self.form_identity(view, runner, answers=[], questions=questions)
@@ -178,6 +184,7 @@ class S5Driver(BaseDriver):
         qs = questions if questions is not None else intake_questions(view.history)
         redesign = f"\nThe user asked for a redesign with these notes; follow them:\n{edit_notes}" if edit_notes else ""
         identity = await self.decide(runner, view, "identity", IdentityStatement, purpose="identity",
+                                     attached=attachments.from_view(view),
                                      answers=render.qa(qs, answers), notes=notes.strip() or "(none)",
                                      edit_notes=redesign, **self._policy_values(view))
         if not identity.summary.strip():
@@ -260,8 +267,9 @@ class S3IntakeDriver(BaseDriver):
                                budget=render.budget(available), max_depth=view.settings.max_depth,
                                root_requirements=root_requirements_text(), unit_id=view.unit.id, **values)
         fixes: list[str] = []
-        structure = (titled_proposal(normalise_proposal(fs.structure, view.unit.id, view.unit.path,
-                                                        available=available, fixes=fixes))
+        structure = (known_inputs(titled_proposal(normalise_proposal(fs.structure, view.unit.id, view.unit.path,
+                                                                     available=available, fixes=fixes)),
+                                  attached_paths(view), fixes)
                      if fs.split and fs.structure else None)
         analysis = event.analysis
         if fixes:  # what Sutra fixed itself, shown with the design
@@ -329,7 +337,7 @@ class StructureDriver(BaseDriver):
                                identity=render.identity(view.identity), budget=render.budget(available),
                                max_depth=view.settings.max_depth, root_requirements=root_requirements_text(),
                                unit_id=view.unit.id, **values)
-        structure = titled_proposal(_apply_edit(normalise_proposal(fs.structure, view.unit.id, view.unit.path,
-                                                                   available=available), edit))
+        structure = known_inputs(titled_proposal(_apply_edit(normalise_proposal(
+            fs.structure, view.unit.id, view.unit.path, available=available), edit)), attached_paths(view))
         return [ev.StructureWritten(**self.base(view, view.unit.id), structure=structure,
                                     contract=root_contract(view, fs))]

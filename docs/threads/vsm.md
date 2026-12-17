@@ -267,6 +267,11 @@ Owns `sutra/vsm/`, `prompts/`, `tests/vsm/`, this file. Scope: BLUEPRINT.md "Thr
   - **Deeper levels:** a child the user said to split gets a policy rule ("The user asked for this split: … call propose_split with exactly …"). Its parent approves a matching proposal with no model call.
   - **Short first:** a "write short for people" rule in `_common.md`. Audit summaries open with a short line. Rework reasons start with a one-line title (S3's `ReworkAssignment.title`, or the audit headline).
   - Tests: `tests/vsm/test_intake_redesign.py`.
+- **Attachments (docs/attachments.md), the VSM part.** `sutra/vsm/attachments.py` reads `attachments_added` (by its type; `UnitView.attachments` when present).
+  - **Who reads the files:** `BaseDriver.act/decide(attached=…)` appends the files sent with the message the turn answers. Paths are absolute, because agents run in their unit folder. An annotated image comes first ("look at this one first"), then any conversions and notes. The receiving roles: S5 intake questions and identity (all files so far), S5 follow-up classify and answer (`follow-up:<id>`), and the leaf guidance turns for a held note and for an approval answer (`approval:<id>`, else the files recorded between the request and the answer).
+  - **Safety net:** every agent turn ends with one line naming every project attachment.
+  - **S3 assigns files:** `ProposedChild.inputs` and `Contract.inputs` (core, defaulted). first_structure and write_structure get the attachment list, and a system rule covers counters and route_change. Unknown paths are dropped with a note. `DesignProposed.structure.children[].inputs` is the approval's "Uses:" line.
+  - **The worker's situation** lists its contract inputs as absolute paths. It falls back to the creating proposal's inputs until Engine copies `child.inputs` into the contract (orchestrator/splits.py).
 
 ## From Engine
 - **Contract reviews and ephemeral turns (core 2e0d1bf):**

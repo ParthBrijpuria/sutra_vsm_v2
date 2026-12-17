@@ -148,3 +148,28 @@ def test_an_audit_reads_short_first():
     assert headline(k, ok, True, []) == "✓ 2/2"
     bad = [ok[0], CriterionResult(criterion_id="m2", passed=False, evidence="no link")]
     assert headline(k, bad, False, []) == "✗ failed: The page links to about.html."
+
+
+def test_attached_files_reach_the_receiving_role_and_every_turn():
+    from sutra.vsm import attachments
+    from vsm_helpers import FIXED_TS
+    added = {"type": "attachments_added", "seq": 3, "message_ref": "follow-up:f1", "files": [
+        {"path": "inputs/2026-12-18-101500/mockup.png", "name": "mockup.png", "kind": "image"},
+        {"path": "inputs/2026-12-18-101500/mockup.annotated.png", "name": "mockup.annotated.png", "kind": "image",
+         "annotated_of": "inputs/2026-12-18-101500/mockup.png"},
+        {"path": "inputs/2026-12-18-101500/brief.docx", "kind": "office",
+         "converted": ["inputs/2026-12-18-101500/brief.md"]}]}
+    fs = attachments.for_message([added], ["f1"], 4)
+    text = attachments.block(fs, workspace="C:/ws")
+    assert text.index("mockup.annotated.png") < text.index("mockup.png ")  # the annotated one first
+    assert "Look at this one first" in text and "C:/ws" in text.replace("\\", "/") and "brief.md" in text
+    assert attachments.for_message([added], ["f2"], 9, since=3) == []  # another message's files
+    assert attachments.block([]) == ""
+    from sutra.core.documents import ProposedChild
+    from sutra.vsm.rubric import known_inputs
+    p = _proposal("A", "B")
+    p = p.model_copy(update={"children": [p.children[0].model_copy(update={
+        "inputs": ["inputs\\2026-12-18-101500\\brief.md", "made/up.png"]}), p.children[1]]})
+    notes: list[str] = []
+    kept = known_inputs(p, {"inputs/2026-12-18-101500/brief.md"}, notes)
+    assert kept.children[0].inputs == ["inputs/2026-12-18-101500/brief.md"] and "made/up.png" in notes[0]
