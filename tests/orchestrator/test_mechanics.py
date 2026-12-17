@@ -12,7 +12,7 @@ from sutra.core import events as e
 from sutra.core.domain import BudgetBundle, ProjectStatus, Role, UnitState
 from sutra.core.protocols import AgentResult, RunErrorKind
 from sutra.core.settings import Settings
-from sutra.orchestrator import Engine, EngineError
+from sutra.orchestrator import Engine, EngineError, signals
 
 from .fakes import FnDriver, ScriptedRunner, call, create_children, ev, fail, ok, proposed
 
@@ -437,6 +437,7 @@ async def test_driver_failing_after_cancel_is_not_an_engine_error(make_engine, n
 async def test_deadline_counts_as_exhausted(make_engine, new_project, runner, clock):
     engine = make_engine([leaf_driver()])
     orch = await new_project(engine)
+    await running(orch)  # the deadline clock runs only while the project is Running
     [k] = await spawn_children(orch, 1)
     clock.advance(601)  # the child's 600 s have passed
     await poke(orch, k)
@@ -1415,12 +1416,12 @@ async def test_an_audit_waits_for_the_units_call_in_flight_and_then_sees_its_tur
     [ap] = s.pending_approvals("u-root")  # asked first, with the pool the human set
     assert ap.request.detail.startswith("Root has 0 of its 15 turns left"), ap.request.detail
     assert [c[0].role for c in runner.calls] == [Role.LEAF]  # the audit waits for the decision
+    # "continue" on a root with no turns left carries on: it is the grant, never a failure (real p-d444fced)
     await orch.resolve_approval(ap.id, approved=True, choice="continue")
     await orch.idle()
-    assert [c[0].role for c in runner.calls] == [Role.LEAF]  # never started
-    status = [x for x in s.history if x.type == "project_status_changed"][-1]
-    assert (status.status, status.reason) == (ProjectStatus.FAILED, "Out of budget: Root (no turns left)")
-    assert any(x.type == "progress_reported" and x.text == "audited ok=False" for x in s.history)
+    assert [x.reason for x in s.history if x.type == "budget_topped_up"] == [signals.ROOT_TOP_UP_REASON]
+    assert [c[0].role for c in runner.calls][:2] == [Role.LEAF, Role.S3_STAR]  # the audit ran on the granted turns
+    assert s.project.status == ProjectStatus.RUNNING
 
 
 async def test_a_change_requests_top_up_survives_a_restart(tmp_path, clock, workspace, new_project):

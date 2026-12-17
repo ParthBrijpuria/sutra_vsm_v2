@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from sutra.core import events as e
 from sutra.core.domain import BudgetBundle, Role
@@ -37,10 +37,8 @@ def own_remaining(state: ProjectState, unit_id: str) -> BudgetBundle:
 
 
 def deadline(state: ProjectState, unit_id: str) -> datetime | None:
-    started = state.allocated_at.get(unit_id)
-    if started is None:
-        return None
-    return started + timedelta(seconds=state.budgets[unit_id].allocated.seconds)
+    """The unit's wall-clock deadline, on the clock that only runs while the project is Running."""
+    return state.deadline_at.get(unit_id)
 
 
 def exhausted(state: ProjectState, unit_id: str, now: datetime) -> str | None:
@@ -53,7 +51,7 @@ def exhausted(state: ProjectState, unit_id: str, now: datetime) -> str | None:
     if r.turns <= 0:
         return "no turns left"
     d = deadline(state, unit_id)
-    if d is not None and now >= d:
+    if d is not None and state.clock_now(now) >= d:
         return "the deadline has passed"
     return None
 

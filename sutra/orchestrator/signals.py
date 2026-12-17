@@ -70,7 +70,9 @@ def low_budget(state: ProjectState, unit_id: str, settings: Settings, reason: st
         grant = root_top_up(state)
         detail += (f". Money is left: grant {grant.turns} more turns and {grant.seconds // 60} more minutes "
                    "(cost stays as set)?")
-        options = [GRANT, CONTINUE, STOP]
+        # Out of turns or time (a reason), "continue" can't carry on without more: grant or stop only. The
+        # engine treats a "continue" on such a signal as the grant (real p-d444fced: it failed the project).
+        options = [GRANT, STOP] if reason else [GRANT, CONTINUE, STOP]
     else:
         options = [CONTINUE, STOP]
     if (context := repeat_context(state, unit_id)) is not None:
@@ -83,15 +85,21 @@ def low_budget(state: ProjectState, unit_id: str, settings: Settings, reason: st
 
 ROOT_TOP_UP_SHARE = 0.25  # a root grant adds this share of the root's first allocation's turns and seconds
 ROOT_TOP_UP_REASON = "root low on turns or time: granted"
+MIN_TOP_UP_SECONDS = 600
 
 
 def root_top_up(state: ProjectState) -> BudgetBundle:
     """What a granted root low-budget signal adds: turns and seconds only, never cost (Q-E12)."""
     first = next((x.amount for x in state.history if isinstance(x, e.BudgetAllocated)
                   and x.unit_id == state.project.root_unit_id and x.from_unit_id is None), None)
-    base = first or state.budgets[state.project.root_unit_id].allocated
-    return BudgetBundle(cost_usd=0.0, turns=max(1, int(base.turns * ROOT_TOP_UP_SHARE)),
-                        seconds=int(base.seconds * ROOT_TOP_UP_SHARE))
+    b = state.budgets[state.project.root_unit_id]
+    base = first or b.allocated
+    # A grant always leaves the root able to work: it also covers turns already overspent (a call that ran past
+    # the pool), so the same signal never comes straight back. The deadline needs no such care: a grant extends
+    # it from now when it has passed (projection._extend_deadline).
+    overspent = max(0, b.spent.turns + b.delegated.turns - b.allocated.turns)
+    return BudgetBundle(cost_usd=0.0, turns=overspent + max(1, int(base.turns * ROOT_TOP_UP_SHARE)),
+                        seconds=max(MIN_TOP_UP_SECONDS, int(base.seconds * ROOT_TOP_UP_SHARE)))
 
 
 def _low_text(title: str, low: ledger.Low | None) -> str:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -179,7 +179,14 @@ class ProjectState:
 
         # budget
         self.budgets: dict[str, UnitBudget] = {}
-        self.allocated_at: dict[str, datetime] = {}  # first allocation: start of the wall-clock deadline
+        self.allocated_at: dict[str, datetime] = {}  # first allocation
+        # Wall-clock deadlines count running time only: the clock stops while the project isn't Running (intake,
+        # Ready, Failed) or is paused, and every deadline moves on by the stopped time when it starts again.
+        # Budget added later extends a deadline from max(deadline, the clock's now), so a grant always lands in
+        # the future (real p-d444fced: a change request 11 h after Ready met a deadline long gone, and every
+        # 30-minute grant left it in the past).
+        self.deadline_at: dict[str, datetime] = {}
+        self.clock_stopped_at: datetime | None = None
         self.low_budget_signalled: set[str] = set()  # cleared when the unit receives more budget
 
         # signals, approvals, runner
@@ -318,22 +325,48 @@ class ProjectState:
     def _on_project_created(self, ev: e.ProjectCreated) -> None:
         self.project = Project(id=ev.project_id, name=ev.name, goal=ev.goal, workspace=ev.workspace,
                                status=ProjectStatus.INTAKE, created_at=ev.ts)
+        self.clock_stopped_at = ev.ts  # intake: the clock starts with the work
         self.organisation_policy = ev.organisation_policy
         self.goal_brief = ev.goal_brief
         self.initial_budget = ev.budget
 
     def _on_project_status_changed(self, ev: e.ProjectStatusChanged) -> None:
         self._project().status = ev.status
+        self._update_clock(ev.ts)
+
+    # ------------------------------------------------------------ the wall clock of deadlines
+    def clock_now(self, now: datetime) -> datetime:
+        """`now` on the deadlines' clock: while it is stopped, the moment it stopped."""
+        return self.clock_stopped_at if self.clock_stopped_at is not None else now
+
+    def _update_clock(self, ts: datetime) -> None:
+        p = self.project
+        running = p is not None and p.status == ProjectStatus.RUNNING and not p.paused
+        if running and self.clock_stopped_at is not None:
+            idle = ts - self.clock_stopped_at
+            if idle.total_seconds() > 0:
+                self.deadline_at = {u: d + idle for u, d in self.deadline_at.items()}
+            self.clock_stopped_at = None
+        elif not running and self.clock_stopped_at is None:
+            self.clock_stopped_at = ts
+
+    def _extend_deadline(self, uid: str, seconds: int, ts: datetime) -> None:
+        now = self.clock_now(ts)
+        old = self.deadline_at.get(uid)
+        self.deadline_at[uid] = max(old, now) + timedelta(seconds=seconds) if old is not None else (
+            now + timedelta(seconds=seconds))
 
     def _on_project_paused(self, ev: e.ProjectPaused) -> None:
         if ev.unit_id is None:
             self._project().paused = True
+            self._update_clock(ev.ts)
         else:
             self.units[ev.unit_id].paused = True
 
     def _on_project_resumed(self, ev: e.ProjectResumed) -> None:
         if ev.unit_id is None:
             self._project().paused = False
+            self._update_clock(ev.ts)
         else:
             self.units[ev.unit_id].paused = False
 
@@ -501,6 +534,7 @@ class ProjectState:
         b.allocated = b.allocated + ev.amount
         b.reserve = b.reserve + ev.reserve
         self.allocated_at.setdefault(uid, ev.ts)
+        self._extend_deadline(uid, ev.amount.seconds, ev.ts)
         self.low_budget_signalled.discard(uid)
         if ev.from_unit_id is not None:
             p = self._budget(ev.from_unit_id)
@@ -522,6 +556,7 @@ class ProjectState:
         p.delegated = p.delegated + ev.amount
         b = self._budget(self._unit_id(ev))
         b.allocated = b.allocated + ev.amount
+        self._extend_deadline(self._unit_id(ev), ev.amount.seconds, ev.ts)
         self.low_budget_signalled.discard(self._unit_id(ev))
 
     def _on_budget_topped_up(self, ev: e.BudgetToppedUp) -> None:
@@ -530,6 +565,7 @@ class ProjectState:
             raise ValueError("budget top-up with no unit and no root")
         b = self._budget(uid)
         b.allocated = b.allocated + ev.amount
+        self._extend_deadline(uid, ev.amount.seconds, ev.ts)
         self.low_budget_signalled.discard(uid)
         cr = self.change_requests.get(ev.change_request_id)
         if cr is not None:

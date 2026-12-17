@@ -701,6 +701,9 @@ class ProjectOrchestrator:
         req = view.request
         if req.kind == e.ApprovalKind.SIGNAL:
             choice = ev.choice or (signals.GRANT if ev.approved and signals.GRANT in req.options else "")
+            if (choice == signals.CONTINUE and signals.GRANT in req.options and req.unit_id in s.units
+                    and s.units[req.unit_id].parent_id is None and ledger.exhausted(s, req.unit_id, now) is not None):
+                choice = signals.GRANT  # "continue" on a root that has run out of turns or time means carry on
             if choice == signals.GRANT and req.unit_id in s.units:
                 if s.units[req.unit_id].parent_id is None:  # the root: more turns and time, never money (Q-E12)
                     out.append(e.BudgetToppedUp(ts=now, project_id=self.project_id, unit_id=req.unit_id,
