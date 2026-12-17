@@ -319,7 +319,8 @@ class SuggestedFix(Model):
 
 class FailureAnalysis(Model):
     failed_unit_ids: list[UnitId]
-    cause: str
+    cause: str = Field(description="One short sentence (about 20 words at most) a person reads first")
+    details: str = Field(default="", description="Optional: a few Markdown bullets with what the log shows")
     completed_unit_ids: list[UnitId]
     suggestions: list[SuggestedFix]
 

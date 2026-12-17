@@ -237,6 +237,21 @@ def fund_accepted_children(plan: ChangePlan, tree: Tree, history, available: Bud
     return plan.model_copy(update={"routes": routes})
 
 
+def since_last_change(history, upto: int) -> str:
+    """A fact from the log, not a guess (real p-d444fced: S4 blamed an assembly deadline when the change request had
+    never started an agent call): what ran after the last change request started."""
+    start = next((e for e in reversed(history) if isinstance(e, ev.ChangeRequestStarted) and e.seq < upto), None)
+    if start is None:
+        return ""
+    calls = [e for e in history if isinstance(e, ev.AgentCallStarted) and start.seq < e.seq < upto]
+    if not calls:
+        return (f"\n\nAfter change request {start.change_request_id} started (event {start.seq}), no agent call ran "
+                "before the project stopped.")
+    last = calls[-1]
+    return (f"\n\nAfter change request {start.change_request_id} started (event {start.seq}), {len(calls)} agent "
+            f"call(s) ran; the last was {last.role} \"{last.purpose}\" on {last.unit_id} (event {last.seq}).")
+
+
 class FailureDriver(BaseDriver):
     role = Role.S4
     trigger_types = ("project_status_changed",)
@@ -259,10 +274,16 @@ class FailureDriver(BaseDriver):
                 problems.append("suggest at least one fix")
             return problems
 
-        facts = project_summary(view.history) + (f"\n\nWhy the project stopped: {event.reason}" if event.reason else "")
+        def advise(a: FailureAnalysis) -> list[str]:
+            n = len(a.cause.split())
+            return ([f"cause has {n} words: make it one short sentence (about 20 words) and move the rest to details"]
+                    if n > 30 else [])
+
+        facts = (project_summary(view.history) + (f"\n\nWhy the project stopped: {event.reason}" if event.reason else "")
+                 + since_last_change(view.history, event.seq))
         facts += "\n\nUnits whose work passed an audit: " + (", ".join(done) or "none")
         analysis = await self.decide(runner, view, "failure", FailureAnalysis, purpose="failure analysis",
-                                     check=check, failure_facts=facts)
+                                     check=check, advise=advise, failure_facts=facts)
         completed = sorted(set(analysis.completed_unit_ids) | set(done))
         analysis = analysis.model_copy(update={"completed_unit_ids": completed,
                                                "failed_unit_ids": [u for u in analysis.failed_unit_ids
