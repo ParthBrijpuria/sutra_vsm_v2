@@ -45,6 +45,7 @@ SHELL_TOOLS = ("Bash", "PowerShell")
 HOOK_MATCHER = "|".join([*FILE_TOOLS_PATH_KEYS, *SHELL_TOOLS])
 
 STATE_DIR = ".sutra"
+INPUTS_DIR = "inputs"  # the user's attachments (docs/attachments.md): readable by every unit, writable by none
 SCRATCH_DIR = "scratch"
 # Credential stores under the home directory: never readable by a unit.
 SECRET_HOME_PATHS = (
@@ -432,6 +433,7 @@ class Sandbox:
     def __post_init__(self) -> None:
         self._root = _norm(self.root)
         self._state = _norm(os.path.join(self.root, STATE_DIR))
+        self._inputs = _norm(os.path.join(self.root, INPUTS_DIR))
         roots = self.write_roots or (self.root,)
         self._writable = [_norm(r if os.path.isabs(r) else os.path.join(self.root, r)) for r in roots]
         self._secrets = [_norm(os.path.join(self.home, p)) for p in SECRET_HOME_PATHS]
@@ -481,6 +483,8 @@ class Sandbox:
             if any(_inside(full, s) for s in self._secrets):
                 return f"{raw} is a credentials store, which units may not read"
             return None
+        if _inside(full, self._inputs):
+            return f"{raw} is in inputs/, the user's attachments: read them, but write your own files elsewhere"
         if any(_inside(full, w) for w in self._writable):
             return None
         if _inside(full, self._root):

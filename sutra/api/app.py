@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
@@ -40,12 +40,14 @@ from sutra.core.api import (
     UnitNoteRequest,
     RunOutput,
     StreamMessage,
+    UploadInfo,
 )
 from sutra.core.domain import Role
 from sutra.core.settings import Settings
 from sutra.api.health import check_claude_cli
 from sutra.api.home import ProjectEntry, ProjectRegistry, save_settings
 from sutra.orchestrator import Engine, EngineError, ProjectOrchestrator
+from sutra.orchestrator.attachments import MAX_BYTES, UploadError, UploadStore
 from sutra.orchestrator.design import design_view
 from sutra.orchestrator.sessions import session_id
 from sutra.runner.claude import claude_projects_dir, cwd_slug
@@ -142,6 +144,17 @@ def event_json(ev: e.EventBase) -> dict:
 
 def create_app(services: Services) -> FastAPI:
     engine = services.engine
+    uploads = UploadStore(services.home)
+
+    def attach(ids: list[str]):
+        """Check the uploads now (unknown ids or too many fail before anything happens); copy them on send."""
+        if not ids:
+            return None
+        try:
+            uploads.check(ids)
+        except UploadError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return lambda workspace: uploads.take(ids, workspace)
     # the runner's step recorder (live listeners included); else one reading the same project databases
     steps = services.steps
     if steps is None:
@@ -191,7 +204,8 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(409, f"{folder} already holds a Sutra project")
         pid = f"p-{uuid.uuid4().hex[:8]}"
         orch = await engine.create_project(name=req.name, goal=req.goal, workspace=str(folder), budget=req.budget,
-                                           goal_brief=req.goal_brief, project_id=pid)
+                                           goal_brief=req.goal_brief, project_id=pid,
+                                           attach=attach(req.attachments))
         services.registry.add(ProjectEntry(id=pid, name=req.name, workspace=str(folder)))
         return summary(orch)
 
@@ -207,13 +221,13 @@ def create_app(services: Services) -> FastAPI:
     # ------------------------------------------------------------ intake and follow-ups
     @app.post("/api/projects/{pid}/intake/answers")
     async def intake_answers(pid: str, req: IntakeAnswersRequest):
-        await project(pid).answer_intake(req.answers, req.notes)
+        await project(pid).answer_intake(req.answers, req.notes, attach=attach(req.attachments))
         return {"ok": True}
 
     @app.post("/api/projects/{pid}/design")
     async def design(pid: str, req: DesignDecisionRequest):
         await project(pid).decide_design(req.approved, req.edit_notes, structure=req.structure, budget=req.budget,
-                                         sutra_decides=req.sutra_decides)
+                                         sutra_decides=req.sutra_decides, attach=attach(req.attachments))
         return {"ok": True}
 
     @app.get("/api/projects/{pid}/design")
@@ -225,7 +239,7 @@ def create_app(services: Services) -> FastAPI:
 
     @app.post("/api/projects/{pid}/follow-ups")
     async def follow_up(pid: str, req: FollowUpRequest):
-        return {"follow_up_id": await project(pid).follow_up(req.text, req.budget)}
+        return {"follow_up_id": await project(pid).follow_up(req.text, req.budget, attach=attach(req.attachments))}
 
     @app.post("/api/projects/{pid}/follow-ups/{fid}/reclassify")
     async def reclassify(pid: str, fid: str, req: ReclassifyRequest):
@@ -253,7 +267,7 @@ def create_app(services: Services) -> FastAPI:
         for orch in engine.projects.values():
             if approval_id in orch.state.approvals:
                 await orch.resolve_approval(approval_id, approved=req.approved, scope=req.scope, choice=req.choice,
-                                            note=req.note)
+                                            note=req.note, attach=attach(req.attachments))
                 return {"ok": True}
         raise HTTPException(404, f"unknown approval {approval_id}")
 
@@ -350,6 +364,23 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(404, "the file doesn't exist") from exc
         except OSError as exc:
             raise HTTPException(500, f"the file couldn't be opened: {exc}") from exc
+
+    @app.post("/api/uploads", response_model=UploadInfo)
+    async def upload(file: UploadFile, annotates: str | None = Form(default=None)):
+        data = await file.read(MAX_BYTES + 1)
+        try:
+            return await asyncio.to_thread(uploads.stage, file.filename or "file", data, annotates or None)
+        except UploadError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+
+    @app.get("/api/projects/{pid}/files/raw")
+    async def raw_file(pid: str, path: str, unit_id: str | None = None):
+        target = output_file(pid, OutputFileRequest(path=path, unit_id=unit_id))
+        if not target.is_file():
+            raise HTTPException(404, "the file doesn't exist")
+        # sandboxed: an HTML or SVG file in the workspace must not run script with the API's origin
+        return FileResponse(target, headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
+                                             "Content-Security-Policy": "sandbox"})
 
     @app.post("/api/projects/{pid}/files/open")
     async def open_output_file(pid: str, req: OutputFileRequest):

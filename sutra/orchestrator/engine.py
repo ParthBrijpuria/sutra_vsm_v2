@@ -30,7 +30,7 @@ from typing import Any
 
 from sutra.core import events as e
 from sutra.core.documents import (
-    FollowUpClassification, FollowUpKind, Policy, PolicyLayerKind, StructureEdit, Verdict,
+    AttachedFile, FollowUpClassification, FollowUpKind, Policy, PolicyLayerKind, StructureEdit, Verdict,
 )
 from sutra.core.domain import BudgetBundle, ProjectStatus, UnitKind, UnitState
 from sutra.core.protocols import AgentRunner, RoleDriver, WorkspaceManager
@@ -50,6 +50,7 @@ from sutra.store.sqlite import SqliteEventStore, StoreHub, Subscription
 log = logging.getLogger("sutra.orchestrator")
 
 ROOT_UNIT_ID = "u-root"
+Attach = Callable[[Path], list[AttachedFile]]  # copies a message's uploads into the workspace (attachments.py)
 ROOT_PATH = "units/root"
 # Runaway guard: this many events within RUNAWAY_SECONDS with no agent call in between means a driver loop
 # (e.g. an escalation answered and re-raised forever); the root gets a signal, which holds all work.
@@ -137,7 +138,8 @@ class Engine:
 
     # ------------------------------------------------------------ projects
     async def create_project(self, *, name: str, goal: str, workspace: str, budget: BudgetBundle,
-                             goal_brief: Policy, project_id: str | None = None) -> ProjectOrchestrator:
+                             goal_brief: Policy, project_id: str | None = None,
+                             attach: Attach | None = None) -> ProjectOrchestrator:
         project_id = project_id or f"p-{uuid.uuid4().hex[:8]}"
         if project_id in self.projects:
             raise EngineError(f"project {project_id} is already open")
@@ -152,14 +154,17 @@ class Engine:
             await ws.ensure_layout()
         now = self.clock.now()
         org = self.settings.organisation_policy
+        files = attach(Path(workspace)) if attach is not None else []
+        added = [e.AttachmentsAdded(ts=now, project_id=project_id, message_ref="goal", files=files)] if files else []
         await orch.append(
             e.ProjectCreated(ts=now, project_id=project_id, name=name, goal=goal, workspace=str(workspace),
                              budget=budget, goal_brief=goal_brief, organisation_policy=org),
+            *added,
             e.UnitCreated(ts=now, project_id=project_id, unit_id=ROOT_UNIT_ID, parent_id=None, depth=0,
                           title="Root", path=ROOT_PATH, policy=root_policy(org, goal_brief)),
             ledger.root_allocation(project_id, ROOT_UNIT_ID, budget, self.settings.reserve_fraction, now),
         )
-        await orch.wait_applied(3)
+        await orch.wait_applied(3 + len(added))
         return orch
 
     async def open_project(self, workspace: str, project_id: str) -> ProjectOrchestrator:
@@ -803,16 +808,25 @@ class ProjectOrchestrator:
         task.add_done_callback(self._side_tasks.discard)
 
     # ------------------------------------------------------------ requests from the user (API)
-    async def answer_intake(self, answers: list[str], notes: str = "") -> None:
+    def _attached(self, message_ref: str, attach: Attach | None) -> list[e.EventBase]:
+        """The message's attachments, copied into the workspace's inputs/ (docs/attachments.md)."""
+        if attach is None:
+            return []
+        files = attach(Path(self.state.project.workspace))
+        return [e.AttachmentsAdded(ts=self.now(), project_id=self.project_id, message_ref=message_ref,
+                                   files=files)] if files else []
+
+    async def answer_intake(self, answers: list[str], notes: str = "", attach: Attach | None = None) -> None:
         if self.state.project.status != ProjectStatus.INTAKE:
             raise EngineError("intake is over")
-        await self.append(e.IntakeAnswered(ts=self.now(), project_id=self.project_id,
+        await self.append(*self._attached("intake", attach), e.IntakeAnswered(ts=self.now(), project_id=self.project_id,
                                            unit_id=self.state.project.root_unit_id,
                                            answers=design.fill_defaults(self.state.intake_questions, answers),
                                            notes=notes.strip()))
 
     async def decide_design(self, approved: bool, edit_notes: str = "", *, structure: StructureEdit | None = None,
-                            budget: BudgetBundle | None = None, sutra_decides: bool = False) -> None:
+                            budget: BudgetBundle | None = None, sutra_decides: bool = False,
+                            attach: Attach | None = None) -> None:
         """The user's decision on the design (docs/intake-redesign.md). Approving may carry an edited structure
         (root S3 writes its contracts, then work starts) or a new project total (a quick fix)."""
         s = self.state
@@ -844,6 +858,8 @@ class ProjectOrchestrator:
                                           approval_id=a.id, approved=approved,
                                           choice="approve" if approved else ("edit" if edit_notes else "cancel"),
                                           note=edit_notes))
+        ref = f"approval:{pending[0].id}" if pending else "design"
+        out[:0] = self._attached(ref, attach)
         if top_up is not None:
             out.append(e.BudgetToppedUp(ts=now, project_id=self.project_id, unit_id=s.project.root_unit_id,
                                         amount=top_up, reason="raised at the design approval"))
@@ -855,9 +871,9 @@ class ProjectOrchestrator:
             out.append(self._status(ProjectStatus.FAILED, reason="Cancelled at intake"))
         await self.append(*out)
 
-    async def follow_up(self, text: str, budget: BudgetBundle | None = None) -> str:
+    async def follow_up(self, text: str, budget: BudgetBundle | None = None, attach: Attach | None = None) -> str:
         fid = f"f-{uuid.uuid4().hex[:8]}"
-        await self.append(e.FollowUpReceived(ts=self.now(), project_id=self.project_id, follow_up_id=fid, text=text,
+        await self.append(*self._attached(f"follow-up:{fid}", attach), e.FollowUpReceived(ts=self.now(), project_id=self.project_id, follow_up_id=fid, text=text,
                                              budget=budget))
         return fid
 
@@ -961,18 +977,19 @@ class ProjectOrchestrator:
             await self.wait_applied(stored[-1].seq)
 
     async def resolve_approval(self, approval_id: str, *, approved: bool, scope: e.ApprovalScope | None = None,
-                               choice: str = "", note: str = "") -> None:
+                               choice: str = "", note: str = "", attach: Attach | None = None) -> None:
         view = self.state.approvals.get(approval_id)
         if view is None:
             raise EngineError(f"unknown approval {approval_id}")
         if not view.pending:
             raise EngineError(f"approval {approval_id} is already resolved")
         if view.request.kind == e.ApprovalKind.DESIGN:
-            await self.decide_design(approved, note)
+            await self.decide_design(approved, note, attach=attach)
             return
         if view.request.kind == e.ApprovalKind.PERMISSION and approved and scope is None:
             scope = e.ApprovalScope.ONCE
-        await self.append(e.ApprovalResolved(ts=self.now(), project_id=self.project_id, unit_id=view.request.unit_id,
+        await self.append(*self._attached(f"approval:{approval_id}", attach),
+                          e.ApprovalResolved(ts=self.now(), project_id=self.project_id, unit_id=view.request.unit_id,
                                              approval_id=approval_id, approved=approved, scope=scope, choice=choice,
                                              note=note))
 

@@ -537,6 +537,17 @@ startup check for the Claude CLI.
     - `budget` is the new project total. The engine appends `budget_topped_up` (reason "raised at the design
       approval") before `design_decided`, and on a split design root S3 rewrites the contracts for the new budget.
   - The design approval's `detail` ends with "(N warnings)" when there are any.
+- **Attachments (docs/attachments.md):**
+  - Upload: `POST /api/uploads`, multipart `file`, optional form field `annotates=<upload_id>`, returns `UploadInfo`.
+  - Sending: `attachments: [upload_id]` (at most 10) on project create, intake answers, design, follow-ups and
+    approvals.
+  - The event: `attachments_added {message_ref, files: [AttachedFile]}` goes just before the message's own event.
+    `message_ref` is `goal`, `intake`, `follow-up:<id>` or `approval:<id>`.
+  - Where the files go: `<ws>/inputs/<YYYY-MM-DD-HHMMSS>/`. Units may read them, and the sandbox refuses writes
+    there.
+  - Serving: `GET /files/raw?path=` (read-only, `CSP: sandbox`). `/files/open` takes `unit_id: null` for `inputs/`
+    paths.
+  - Office conversion: python-docx, openpyxl and python-pptx (added to pyproject).
 
 ## In progress
 - Nothing. Phase 2 Engine items done (real runs of scenarios 6 and 8 are for the orchestrator).

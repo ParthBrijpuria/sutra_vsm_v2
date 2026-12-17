@@ -20,6 +20,7 @@ from pydantic import Field
 
 from sutra.core.documents import (
     BoardDecision,
+    MessageAttachments,
     Conflict,
     Contract,
     IdentityStatement,
@@ -60,6 +61,8 @@ class UnitView(Model):
     )
     identity: IdentityStatement | None = Field(default=None, description="The project's identity statement")
     intake_answers: list[str] = Field(default_factory=list)
+    attachments: list[MessageAttachments] = Field(default_factory=list,
+                                                  description="Every attachment in the project, in log order")
     intake_notes: str = Field(default="", description="The user's free notes at intake ('Anything else?')")
     analysis: S4Analysis | None = Field(default=None, description="Latest S4 analysis recorded on this unit")
     budget: UnitBudget

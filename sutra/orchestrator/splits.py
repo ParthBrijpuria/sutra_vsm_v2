@@ -91,7 +91,7 @@ def child_events(state: ProjectState, parent_id: str, children: list[ProposedChi
                                      reserve=BudgetBundle.zero()))  # the guard sets the reserve
         out.append(e.ContractSigned(ts=ts, project_id=pid, unit_id=uid, contract=Contract(
             id=f"k-{uid}", unit_id=uid, goal=child.goal, acceptance=child.acceptance, budget=child.budget,
-            provides=list(child.provides), consumes=list(child.consumes))))
+            provides=list(child.provides), consumes=list(child.consumes), inputs=list(child.inputs))))
     return out, names
 
 

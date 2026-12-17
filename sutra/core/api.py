@@ -7,6 +7,8 @@ REST (all JSON, prefix /api):
   GET    /api/projects/{id}/events?after=N   -> list[Event]
   POST   /api/projects/{id}/intake/answers   IntakeAnswersRequest
   POST   /api/projects/{id}/design           DesignDecisionRequest
+  POST   /api/uploads                        multipart file (+ annotates=<upload_id>) -> UploadInfo
+  GET    /api/projects/{id}/files/raw?path=  the file, read-only (thumbnails)
   GET    /api/projects/{id}/design           -> DesignView (the design waiting for approval, its warnings and quick fixes)
   POST   /api/projects/{id}/follow-ups       FollowUpRequest -> {"follow_up_id": str}
   POST   /api/projects/{id}/follow-ups/{fid}/reclassify  ReclassifyRequest
@@ -43,7 +45,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from sutra.core.documents import DesignWarning, FollowUpKind, Policy, QuickFix, StructureEdit
+from sutra.core.documents import AttachmentKind, DesignWarning, FollowUpKind, Policy, QuickFix, StructureEdit
 from sutra.core.domain import BudgetBundle, Model, ProjectStatus, Role
 from sutra.core.events import ApprovalScope, DesignProposed, Event
 
@@ -65,12 +67,14 @@ class NewProjectRequest(Model):
     workspace: str = Field(description="Existing folder, or a new folder to create")
     budget: BudgetBundle
     goal_brief: Policy
+    attachments: list[str] = Field(default_factory=list, max_length=10, description="upload_ids from POST /api/uploads")
 
 
 class IntakeAnswersRequest(Model):
     answers: list[str] = Field(default_factory=list,
                                description='One per question; "" (or a missing one) means use its default')
     notes: str = Field(default="", description="'Anything else?': free notes for the design")
+    attachments: list[str] = Field(default_factory=list, max_length=10, description="upload_ids from POST /api/uploads")
 
 
 class DesignDecisionRequest(Model):
@@ -82,6 +86,17 @@ class DesignDecisionRequest(Model):
     budget: BudgetBundle | None = Field(default=None, description="Approve with this new project total (a quick fix)")
     sutra_decides: bool = Field(default=False, description="With approved=false: redesign, not bound by the user's "
                                 "structure (the 'let Sutra decide' quick fix)")
+    attachments: list[str] = Field(default_factory=list, max_length=10, description="upload_ids from POST /api/uploads")
+
+
+class UploadInfo(Model):
+    upload_id: str
+    name: str
+    kind: AttachmentKind
+    size: int
+    converted: list[str] = Field(default_factory=list, description="Office files: names of the conversions")
+    annotated: str | None = Field(default=None, description="The annotated PNG's name, once one is uploaded")
+    note: str = Field(default="", description="A conversion problem; the original is still attached")
 
 
 class QuickFixAction(Model):
@@ -107,6 +122,7 @@ class DesignView(Model):
 class FollowUpRequest(Model):
     text: str
     budget: BudgetBundle | None = Field(default=None, description="Change requests: the top-up (Q59)")
+    attachments: list[str] = Field(default_factory=list, max_length=10, description="upload_ids from POST /api/uploads")
 
 
 class ReclassifyRequest(Model):
@@ -127,6 +143,7 @@ class ApprovalDecisionRequest(Model):
     scope: ApprovalScope | None = None
     choice: str = ""
     note: str = ""
+    attachments: list[str] = Field(default_factory=list, max_length=10, description="upload_ids from POST /api/uploads")
 
 
 class HealthStatus(Model):

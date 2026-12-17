@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sutra.core import events as e
 from sutra.store.session_ids import session_id
 from sutra.core.documents import (
+    MessageAttachments,
     BoardDecision,
     ChangeRoute,
     Conflict,
@@ -144,6 +145,7 @@ class ProjectState:
         self.intake_questions: IntakeQuestions | None = None
         self.intake_answers: list[str] | None = None
         self.intake_notes: str = ""
+        self.attachments: list[MessageAttachments] = []
         self.identity: IdentityStatement | None = None
         self.design: e.DesignProposed | None = None
         self.design_decision: e.DesignDecided | None = None
@@ -348,6 +350,9 @@ class ProjectState:
     def _on_intake_answered(self, ev: e.IntakeAnswered) -> None:
         self.intake_answers = ev.answers
         self.intake_notes = ev.notes
+
+    def _on_attachments_added(self, ev: e.AttachmentsAdded) -> None:
+        self.attachments.append(MessageAttachments(message_ref=ev.message_ref, files=list(ev.files)))
 
     def _on_identity_proposed(self, ev: e.IdentityProposed) -> None:
         self.identity = ev.identity

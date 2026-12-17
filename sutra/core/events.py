@@ -16,6 +16,7 @@ from typing import Annotated, Literal, Union, get_args
 from pydantic import Field, TypeAdapter
 
 from sutra.core.documents import (
+    AttachedFile,
     AuditResult,
     BoardDecision,
     ChangeRoute,
@@ -85,6 +86,14 @@ class IntakeAnswered(EventBase):
     type: Literal["intake_answered"] = "intake_answered"
     answers: list[str] = Field(description="One per question; the engine fills a skipped one with its default")
     notes: str = Field(default="", description="The user's free notes ('Anything else?')")
+
+
+class AttachmentsAdded(EventBase):
+    """Files the user attached to one message, appended just before the message's own event."""
+
+    type: Literal["attachments_added"] = "attachments_added"
+    message_ref: str = Field(description="goal | intake | follow-up:<follow_up_id> | approval:<approval_id>")
+    files: list[AttachedFile]
 
 
 class IdentityProposed(EventBase):
@@ -563,7 +572,7 @@ class RunReportWritten(EventBase):
 Event = Annotated[
     Union[
         ProjectCreated, ProjectStatusChanged, ProjectPaused, ProjectResumed, ProjectCancelled,
-        IntakeQuestionsAsked, IntakeAnswered, IdentityProposed, DesignProposed, DesignDecided, StructureWritten,
+        IntakeQuestionsAsked, IntakeAnswered, AttachmentsAdded, IdentityProposed, DesignProposed, DesignDecided, StructureWritten,
         UnitCreated, ChildIdentityWritten, UnitKindChanged, ContractSigned, ContractReviewRequested, ContractReviewed, UnitHeld, UnitReleased, AnalysisRecorded, SplitProposed, SplitDecided,
         UnitStateChanged, CheckRecorded,
         InterfaceRegistered, InterfacePublished, UnitBlocked, UnitUnblocked, BoardDecisionPosted,
