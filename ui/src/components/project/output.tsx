@@ -29,6 +29,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Chip, Empty, Mono, Section } from '@/components/common/bits'
 import { Disclosure } from '@/components/ui/disclosure'
 import { firstSentence } from '@/lib/short'
+import { Markdown, fixText } from '@/lib/mini-md'
 import { PROJECT_STATUS_LABEL } from '@/model/labels'
 import { IdentityCard } from './identity-card'
 import { ReworkText } from './contract-parts'
@@ -49,6 +50,19 @@ export function OutputPanel({ state, projectId }: { state: SutraState; projectId
 
 // ------------------------------------------------------------------ failure view (Q63)
 
+/**
+ * Short first, detail on demand: `cause` is one bold line and `details` (Markdown) sits behind "Show details".
+ * Older analyses have one long `cause` and no `details`: its first sentence is the headline, the rest the details.
+ */
+export function failureText(f: SutraState['failure'], fallback: string): { headline: string; details: string } {
+  const cause = fixText((f?.cause ?? fallback).trim())
+  const details = fixText(((f as { details?: string } | null)?.details ?? '').trim())
+  if (details) return { headline: cause, details }
+  if (cause.length <= 160 && !cause.includes('\n')) return { headline: cause, details: '' }
+  const headline = firstSentence(cause, 400).replace(/…$/, '')
+  return { headline, details: cause.startsWith(headline) ? cause.slice(headline.length).trim() : cause }
+}
+
 export function FailureView({ state, projectId }: { state: SutraState; projectId: string }) {
   const f = state.failure
   const [sent, setSent] = useState<string | null>(null)
@@ -58,48 +72,59 @@ export function FailureView({ state, projectId }: { state: SutraState; projectId
     await getStore().source.sendFollowUp(projectId, text, BUDGET_PRESETS.medium)
     navigate({ name: 'project', projectId, unitId: null, view: null })
   }
+  const { headline, details } = failureText(f, state.project.statusReason ?? 'No cause recorded yet.')
+  const unitChips = (ids: string[], tone: 'failed' | 'final') =>
+    ids.map((id) => (
+      <button
+        key={id}
+        type="button"
+        onClick={() => navigate({ name: 'project', projectId, unitId: id, view: null })}
+        className="inline-flex max-w-full items-center gap-1.5 rounded-md border bg-card px-2 py-0.5 text-[12px] font-medium transition-colors hover:border-foreground/30"
+      >
+        <span className={cn('size-1.5 shrink-0 rounded-full', tone === 'failed' ? 'bg-failed' : 'bg-final')} />
+        <span className="truncate">{name(id)}</span>
+      </button>
+    ))
   return (
     <section className="space-y-4 rounded-xl border border-failed/35 bg-[color-mix(in_oklch,var(--background),var(--state-failed)_4%)] p-4" data-testid="failure-view">
       <div className="flex items-start gap-2.5">
         <CircleAlert className="mt-0.5 size-4 shrink-0 text-failed" />
-        <div className="space-y-1">
-          <h3 className="text-[14px] font-semibold">The project failed</h3>
-          <p className="text-[12.5px] leading-relaxed text-muted-foreground">{f?.cause ?? state.project.statusReason ?? 'No cause recorded yet.'}</p>
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="text-[11px] font-medium tracking-wide text-failed uppercase">The project failed</div>
+          <h3 className="text-[14px] leading-snug font-semibold" data-testid="failure-cause">{headline}</h3>
+          {details && (
+            <Disclosure summary="Show details" summaryClassName="text-[12px] text-muted-foreground" testId="failure-details">
+              <Markdown text={details} className="pt-1 text-muted-foreground" />
+            </Disclosure>
+          )}
         </div>
       </div>
       {f && (
         <>
-          <div className="grid grid-cols-2 gap-3 text-[12px]">
-            <div className="space-y-1.5">
-              <div className="text-[11px] text-muted-foreground">Failed here</div>
-              {f.failed_unit_ids.map((id) => (
-                <button key={id} type="button" onClick={() => navigate({ name: 'project', projectId, unitId: id, view: null })} className="block text-left font-medium text-failed hover:underline">
-                  {name(id)}
-                </button>
-              ))}
+          <dl className="space-y-2.5 border-t border-failed/15 pt-3 text-[12px]">
+            <div className="space-y-1">
+              <dt className="text-[11.5px] text-muted-foreground">Failed here</dt>
+              <dd className="flex flex-wrap gap-1.5">
+                {f.failed_unit_ids.length ? unitChips(f.failed_unit_ids, 'failed') : <span className="text-faint">No unit failed its own work</span>}
+              </dd>
             </div>
-            <div className="space-y-1.5">
-              <div className="text-[11px] text-muted-foreground">Completed, still usable</div>
-              {f.completed_unit_ids.length ? (
-                f.completed_unit_ids.map((id) => (
-                  <div key={id} className="font-medium text-final">
-                    {name(id)}
-                  </div>
-                ))
-              ) : (
-                <div className="text-faint">Nothing yet</div>
-              )}
+            <div className="space-y-1">
+              <dt className="text-[11.5px] text-muted-foreground">Completed, still usable</dt>
+              <dd className="flex flex-wrap gap-1.5">
+                {f.completed_unit_ids.length ? unitChips(f.completed_unit_ids, 'final') : <span className="text-faint">Nothing yet</span>}
+              </dd>
             </div>
-          </div>
+          </dl>
           {f.suggestions.length > 0 && (
             <div className="space-y-2">
-              <div className="text-[11px] text-muted-foreground">Suggested fixes · each one sends a change request; only the failed branch reopens</div>
+              <div className="text-[11.5px] text-muted-foreground">Suggested fixes · each sends a change request; only the failed branch reopens</div>
               {f.suggestions.map((sg) => (
                 <button
                   key={sg.title}
                   type="button"
                   disabled={sent !== null}
                   onClick={() => void send(sg.change_request)}
+                  title={fixText(sg.change_request)}
                   className={cn(
                     'group flex w-full items-start gap-2.5 rounded-lg border bg-card px-3 py-2.5 text-left transition-colors hover:border-foreground/30 disabled:opacity-60',
                     sent === sg.change_request && 'border-final/50',
@@ -107,10 +132,10 @@ export function FailureView({ state, projectId }: { state: SutraState; projectId
                 >
                   <Sparkles className="mt-0.5 size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground" />
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[12.5px] font-medium">{sg.title}</span>
-                    <span className="block text-[11.5px] text-muted-foreground">{sg.change_request}</span>
+                    <span className="block text-[12.5px] font-medium">{fixText(sg.title)}</span>
+                    <span className="line-clamp-2 text-[11.5px] text-muted-foreground">{fixText(sg.change_request)}</span>
                   </span>
-                  <span className="shrink-0 self-center text-[11px] text-muted-foreground group-hover:text-foreground">{sent === sg.change_request ? 'Sent' : 'Send'}</span>
+                  <span className="shrink-0 self-center rounded-md border px-2 py-0.5 text-[11px] text-muted-foreground group-hover:text-foreground">{sent === sg.change_request ? 'Sent' : 'Send'}</span>
                 </button>
               ))}
             </div>

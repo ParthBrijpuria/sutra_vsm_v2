@@ -6,6 +6,7 @@ import { TRIGGER_LABEL } from '@/model/labels'
 import { clock } from '@/lib/format'
 import { onePrefix } from '@/lib/short'
 import { cn } from '@/lib/utils'
+import { failureText } from './output'
 
 interface Banner {
   key: string
@@ -24,7 +25,8 @@ export function Banners({ state, projectId }: { state: SutraState; projectId: st
       key: 'failed',
       tone: 'bad',
       icon: CircleAlert,
-      text: state.failure?.cause ?? `The project failed${p.statusReason ? `: ${p.statusReason}` : ''}`,
+      // Short first: the analysis's headline; the rest is on the Output tab.
+      text: state.failure ? failureText(state.failure, '').headline : `The project failed${p.statusReason ? `: ${p.statusReason}` : ''}`,
       action: { label: 'See what to fix', view: 'output' },
     })
   }
