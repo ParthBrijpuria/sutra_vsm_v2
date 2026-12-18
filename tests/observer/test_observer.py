@@ -228,3 +228,25 @@ async def test_runner_runs_outside_the_ledger_with_no_tools(tmp_path):
     assert argv[argv.index("--model") + 1] == "sonnet" and argv[argv.index("--max-budget-usd") + 1] == "0.4000"
     assert "--json-schema" in argv and "--mcp-config" in argv and "--strict-mcp-config" in argv
     assert "mcp__sutra-observer__read_file" in argv[argv.index("--allowedTools") + 1]
+
+
+async def test_flow_resumes_a_stuck_backfill_and_says_why_it_cannot(tmp_path):
+    """Real p-d444fced: a /flow on a server with no observer runner wrote progress, and later servers never
+    captioned (has_data latched). Any /flow with uncaptioned steps kicks a job; every refusal is logged."""
+    import asyncio
+
+    obs, agents, state = make_observer(tmp_path, cost=0.01)
+    obs.store("p").set_captioned_through("p", 0)  # the latch: observer data exists, nothing captioned
+    obs.flow("p")
+    await asyncio.gather(*obs._tasks.values())
+    assert agents.caption_calls > 0 and set(obs.store("p").captions("p")) == {x.step_id for x in build_steps(state)}
+
+    idle, _, _ = make_observer(tmp_path / "idle", cost=0.01)
+    idle.runner = None
+    idle.flow("p")
+    assert [kind for _, kind, _ in idle.store("p").errors("p")] == ["caption"]
+    assert "no observer runner" in idle.store("p").errors("p")[0][2]
+
+    capped, _, _ = make_observer(tmp_path / "capped", cost=0.01, cap=0.0)
+    assert await capped.caption_once("p") is False
+    assert "capped" in capped.store("p").errors("p")[0][2]

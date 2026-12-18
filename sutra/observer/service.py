@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
@@ -17,8 +18,9 @@ from sutra.observer import agents
 from sutra.observer.context import AskContext, CaptionContext, Meter, Step, StepContext, ThreadMessage
 from sutra.observer.runner import ObserverCallError
 from sutra.observer.steps import _subtree_owner, build_steps, compact_event, flow, lane_of
-from sutra.observer.store import ObserverStore
+from sutra.observer.store import OBSERVER_DB, ObserverStore
 from sutra.observer.tools import ObserverTools, mask
+from sutra.workspace.sandbox import STATE_DIR
 from sutra.store.calls import CallRecord, unit_calls
 
 log = logging.getLogger("sutra.observer")
@@ -81,6 +83,7 @@ class Observer:
         self._stores: dict[str, ObserverStore] = {}
         self._tasks: dict[str, asyncio.Task] = {}
         self._again: set[str] = set()
+        self._noted: dict[str, str] = {}
         self._skipped: dict[str, set[str]] = {}  # steps a caption job returned nothing for (not retried this run)
         self._feed: asyncio.Task | None = None
         self.listeners: set[Callable[[str, dict[str, Any]], None]] = set()
@@ -137,6 +140,13 @@ class Observer:
     def start(self) -> None:
         if self._feed is None:
             self._feed = asyncio.create_task(self._watch(), name="observer-feed")
+        for pid, orch in list(self.engine.projects.items()):  # projects already observed: finish their captions
+            try:
+                ws = orch.state.project.workspace if orch.state.project else None
+                if ws and (Path(ws) / STATE_DIR / OBSERVER_DB).exists() and self.pending_steps(pid):
+                    self.kick(pid)
+            except Exception:  # noqa: BLE001  one odd project must not stop the others
+                log.warning("observer start for %s failed", pid, exc_info=True)
 
     async def _watch(self) -> None:
         sub = self.engine.hub.subscribe(None)
@@ -147,9 +157,21 @@ class Observer:
         finally:
             sub.close()
 
+    def note(self, pid: str, kind: str, reason: str) -> None:
+        """Why the observer didn't caption: the server log and observer.db, once per reason per project."""
+        if self._noted.get(pid) == reason:
+            return
+        self._noted[pid] = reason
+        log.warning("observer %s for %s: %s", kind, pid, reason)
+        try:
+            self.store(pid).log_error(pid, kind, reason)
+        except Exception:  # noqa: BLE001  a project that isn't loaded has no store to write to
+            log.debug("could not record observer note", exc_info=True)
+
     def kick(self, pid: str) -> None:
         """Caption what's new. One job per project at a time; a kick while one runs makes it go again after."""
         if self.runner is None:  # no observer runner configured (tests, or a build without the CLI)
+            self.note(pid, "caption", "no observer runner (a fake runner, or the CLI isn't configured)")
             return
         task = self._tasks.get(pid)
         if task is not None and not task.done():
@@ -228,10 +250,11 @@ class Observer:
     async def caption_once(self, pid: str) -> bool:
         """One caption call over the oldest uncaptioned steps. True when more are waiting."""
         if pid not in self.engine.projects:
+            log.warning("observer caption for %s: project not loaded", pid)
             return False
         store = self.store(pid)
         if self._capped(pid):
-            store.set_captioned_through(pid, store.captioned_through(pid))  # observer data exists: no re-backfill
+            self.note(pid, "caption", "capped: the observer's meter is at its cap")
             return False
         state = self._orch(pid).state
         steps = build_steps(state)
@@ -275,14 +298,13 @@ class Observer:
 
     # ------------------------------------------------------------ reads (the API)
     def flow(self, pid: str, level: str | None = None) -> dict[str, Any]:
-        """The Flow at a level; the first read of a project with no observer data starts the backfill."""
+        """The Flow at a level; any read with uncaptioned finished steps starts a caption job (the backfill)."""
         state = self._orch(pid).state
         store = self.store(pid)
-        if not store.has_data(pid):
-            store.set_captioned_through(pid, 0)
+        if self.pending_steps(pid):  # backfill, or anything a dropped trigger left behind
             self.kick(pid)
-        f = flow(state, level, captions=store.captions(pid), cards=store.cards(pid), meter=store.meter(pid),
-                 captioned_through_seq=store.captioned_through(pid))
+        f = flow(state, level, captions=store.captions(pid), cards=unit_lane_cards(state, store.cards(pid)),
+                 meter=store.meter(pid), captioned_through_seq=store.captioned_through(pid))
         return f.model_dump(mode="json")
 
     def summary(self, pid: str, call_id: str) -> dict[str, Any]:
@@ -384,6 +406,19 @@ class Observer:
         msg = ThreadMessage(role="assistant", text_md=text, evidence=evidence,
                             as_of_seq=min(answer.as_of_seq or ctx.as_of_seq, ctx.as_of_seq), cost_usd=round(tap.cost, 4))
         return store.add_message(pid, place, msg).model_dump(mode="json")
+
+
+def unit_lane_cards(state: Any, cards: dict[str, str]) -> dict[str, str]:
+    """A child unit's lane one level up says what the unit did: when the captioner wrote no card for it, use the
+    unit's own Work card, else its S3 card."""
+    out = dict(cards)
+    for uid, unit in state.units.items():
+        key = f"{unit.parent_id}/unit:{uid}"
+        if unit.parent_id and not out.get(key):
+            line = cards.get(f"{uid}/work") or cards.get(f"{uid}/s3")
+            if line:
+                out[key] = line
+    return out
 
 
 def mask_event(ev: dict[str, Any]) -> dict[str, Any]:
