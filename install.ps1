@@ -12,7 +12,8 @@
 # Run through `| iex` it must never `exit` (that would close the user's window), so everything is in one function.
 
 function Install-SutraVsm {
-    $ErrorActionPreference = 'Stop'
+    # 'Continue': in Windows PowerShell 5.1 a native command's stderr (uv prints progress there) would stop the script
+    $ErrorActionPreference = 'Continue'
     $ProgressPreference = 'SilentlyContinue'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
@@ -39,7 +40,7 @@ function Install-SutraVsm {
     Write-Host "Looking for the latest Sutra VSM release in $repo..."
     $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'sutra-vsm-install' }
     if ($env:GITHUB_TOKEN) { $headers.Authorization = "Bearer $env:GITHUB_TOKEN" }
-    $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=100" -Headers $headers
+    $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=100" -Headers $headers -ErrorAction Stop
     $tag = $null; $url = $null
     foreach ($r in $releases) {
         $name = [string]$r.tag_name
@@ -60,7 +61,7 @@ function Install-SutraVsm {
     if ($LASTEXITCODE -ne 0) {
         throw 'uv tool install failed. If Sutra VSM is running, stop it (Ctrl+C in its window) and run this again.'
     }
-    uv tool update-shell 2>$null | Out-Null
+    uv tool update-shell *> $null
     $toolBin = (uv tool dir --bin).Trim()
     if ($toolBin -and ($env:Path -split ';') -notcontains $toolBin) { $env:Path = "$toolBin;$env:Path" }
 
@@ -68,7 +69,7 @@ function Install-SutraVsm {
     Write-Host ''
     $claude = Get-Command claude -ErrorAction SilentlyContinue
     if ($claude) {
-        $v = (& $claude.Source --version 2>$null | Select-Object -Last 1)
+        $v = (& $claude.Source --version | Select-Object -Last 1)
         Write-Host "Claude Code: $v"
     } else {
         Write-Host "Sutra VSM needs Claude Code, which isn't installed yet:"
