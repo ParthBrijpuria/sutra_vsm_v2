@@ -34,7 +34,7 @@ export function Sidebar({ route }: { route: Route }) {
       )}
     >
       <div className="flex h-12 items-center gap-2 px-4">
-        <Logo className="size-5" />
+        <Logo className="size-6" />
         <span className="text-[15px] font-semibold tracking-tight">Sutra</span>
       </div>
 

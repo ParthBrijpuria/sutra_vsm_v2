@@ -18,7 +18,7 @@ export function HomeView() {
   return (
     <div className="flex flex-1 items-center justify-center p-8" data-testid="welcome">
       <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }} className="max-w-[440px] space-y-5 text-center">
-        <Logo className="mx-auto size-9 text-muted-foreground" />
+        <Logo className="mx-auto size-10" />
         <div className="space-y-2">
           <h1 className="text-[22px] font-semibold tracking-[-0.02em]">Start your first project</h1>
           <p className="text-[13.5px] leading-relaxed text-muted-foreground">
