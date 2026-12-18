@@ -86,7 +86,7 @@ export function SetupScreen({ onContinue }: { onContinue: () => void }) {
             {setup.steps.map((s, i) => (
               <li key={i} className="flex gap-3 text-[13px] leading-relaxed">
                 <span className="tabular mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-medium text-muted-foreground">{i + 1}</span>
-                <Markdown text={s} className="min-w-0 flex-1 [&_code]:whitespace-nowrap" />
+                <Markdown text={stepMarkdown(s)} className="min-w-0 flex-1 [&_code]:whitespace-nowrap" />
               </li>
             ))}
           </ol>
@@ -103,6 +103,18 @@ export function SetupScreen({ onContinue }: { onContinue: () => void }) {
       </div>
     </div>
   )
+}
+
+/**
+ * The server sets commands off with two spaces ("run  claude  in PowerShell"), not backticks: show those
+ * parts as code. A step that already has backticks is left as it is.
+ */
+function stepMarkdown(step: string): string {
+  if (step.includes('`')) return step
+  return step
+    .split(/ {2,}/)
+    .map((part, i) => (i % 2 ? `\`${part.trim()}\`` : part))
+    .join(' ')
 }
 
 const DISMISS_KEY = 'sutra.update-dismissed'
