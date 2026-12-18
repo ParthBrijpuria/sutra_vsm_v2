@@ -2,50 +2,24 @@
 
 **Give it a goal. It builds an organisation of Claude agents to deliver it, and shows you every step.**
 
-![The VSM view of a running project](docs/images/vsm-view.png)
-
-Sutra VSM is built on Stafford Beer's **Viable System Model**, a design for organisations that can manage
-themselves. One agent working through a long task loses track, overspends and checks its own work. Sutra VSM sets up
-the roles a well-run team has instead:
-
-| System | Role | What it does in a run |
-|---|---|---|
-| **S5** | Policy | Asks you a few questions, then writes the project's identity: purpose, limits and what "done" means. |
-| **S4** | Strategist | Looks ahead: what the work involves, whether to split it, and what could go wrong. |
-| **S3** | Manager | Decides the structure, hands out the work, integrates the results and sends back what isn't good enough. |
-| **S3\*** | Auditor | Independently checks finished work against the acceptance criteria. |
-| **S2** | Coordinator | Stops units from clashing: who owns which file, what depends on what, and the shared board. |
-| **S1** | Units | Do the actual work in a sandboxed workspace. A unit with big work becomes a whole VSM of its own. |
-
-When something goes badly wrong (the budget runs low, a policy is broken, audits keep failing), an
-**algedonic signal** goes straight to the top and the run pauses for your decision.
-
----
-
-## What you get
-
-- **A live VSM view:** the organisation as it forms, its units nested inside one another, each with its status,
-  spend and messages.
-- **A Flow view:** every step of the run as swim lanes (S5, S4, S3, S3\*, S2 and each unit), with plain-English
-  captions, so you can see what happened and who contributed what.
-
-  ![The Flow view](docs/images/flow-view.png)
-- **Ask anything:** an ask bar that answers questions like "why did S3 split this?" or "what caused that signal?"
-  from the run's own record, with links to the evidence.
-- **Budgets you control:** dollars, turns and time per project. Sutra VSM keeps a reserve and stops before it
-  overspends.
-- **Your machine, your account:** everything runs locally through Claude Code on your own Claude subscription or API
-  key. Projects are stored in `~/.sutra-vsm`.
-- **One-click updates:** a banner tells you when a new version is out and gives you the command.
-
-> Sutra VSM is separate from Sutra Pro, which lives in this repo's `sutra-pro/` folder. It has its own data folder
-> (`~/.sutra-vsm`) and port (8321), so both can be installed side by side.
-
----
-
 ## Install
 
-### Before you start
+### Install with Claude (easiest)
+
+Let Claude do it. Open Claude Code (or any coding agent that can run commands) and paste:
+
+```text
+Install Sutra VSM for me by following
+https://raw.githubusercontent.com/sankalpasawa/sutra/main/sutra-vsm/INSTALL.md
+exactly. Check each step's result before going on, and stop and tell me if a step fails or needs me
+(for example, logging in to Claude). When it is done, start it and tell me the address it prints.
+```
+
+**For AI agents:** the exact steps, with checks and failure handling, are in [INSTALL.md](INSTALL.md).
+
+### Install it yourself
+
+**Before you start, you need:**
 
 - **A computer:** macOS, Linux or Windows 10/11.
 - **[Claude Code](https://docs.claude.com/en/docs/claude-code), installed and logged in.** If it isn't, the installer
@@ -54,7 +28,7 @@ When something goes badly wrong (the budget runs low, a policy is broken, audits
 You don't need Python, Node or git. The installer handles Python for you through
 [uv](https://docs.astral.sh/uv/).
 
-### 1. Run the installer
+#### 1. Run the installer
 
 **macOS / Linux:** open Terminal and paste
 
@@ -76,7 +50,7 @@ The installer:
 
 It ends with `Sutra VSM … is installed. Start it with: sutra-vsm`.
 
-### 2. Start it
+#### 2. Start it
 
 Open a **new** terminal window, so it picks up the new command, and run
 
@@ -87,7 +61,7 @@ sutra-vsm
 Your browser opens at **http://127.0.0.1:8321**. If something else is using that port, Sutra VSM picks the next free
 one and prints the address. Keep the terminal open while you use it; press `Ctrl+C` there to stop it.
 
-### 3. Run your first goal
+#### 3. Run your first goal
 
 1. Click **New project**, type a goal (e.g. *"Write a small CLI todo app in Python with tests"*) and pick a budget.
    Start small: the **$2** preset is enough to see a full run.
@@ -113,18 +87,44 @@ If Claude Code is missing or logged out, Sutra VSM shows a setup screen instead 
 
 ---
 
-## Install with Claude
+## What it is
 
-Let Claude do it. Open Claude Code (or any coding agent that can run commands) and paste:
+![The VSM view of a running project](docs/images/vsm-view.png)
 
-```text
-Install Sutra VSM for me by following
-https://raw.githubusercontent.com/sankalpasawa/sutra/main/sutra-vsm/INSTALL.md
-exactly. Check each step's result before going on, and stop and tell me if a step fails or needs me
-(for example, logging in to Claude). When it is done, start it and tell me the address it prints.
-```
+Sutra VSM is built on Stafford Beer's **Viable System Model**, a design for organisations that can manage
+themselves. One agent working through a long task loses track, overspends and checks its own work. Sutra VSM sets up
+the roles a well-run team has instead:
 
-**For AI agents:** the exact steps, with checks and failure handling, are in [INSTALL.md](INSTALL.md).
+| System | Role | What it does in a run |
+|---|---|---|
+| **S5** | Policy | Asks you a few questions, then writes the project's identity: purpose, limits and what "done" means. |
+| **S4** | Strategist | Looks ahead: what the work involves, whether to split it, and what could go wrong. |
+| **S3** | Manager | Decides the structure, hands out the work, integrates the results and sends back what isn't good enough. |
+| **S3\*** | Auditor | Independently checks finished work against the acceptance criteria. |
+| **S2** | Coordinator | Stops units from clashing: who owns which file, what depends on what, and the shared board. |
+| **S1** | Units | Do the actual work in a sandboxed workspace. A unit with big work becomes a whole VSM of its own. |
+
+When something goes badly wrong (the budget runs low, a policy is broken, audits keep failing), an
+**algedonic signal** goes straight to the top and the run pauses for your decision.
+
+## What you get
+
+- **A live VSM view:** the organisation as it forms, its units nested inside one another, each with its status,
+  spend and messages.
+- **A Flow view:** every step of the run as swim lanes (S5, S4, S3, S3\*, S2 and each unit), with plain-English
+  captions, so you can see what happened and who contributed what.
+
+  ![The Flow view](docs/images/flow-view.png)
+- **Ask anything:** an ask bar that answers questions like "why did S3 split this?" or "what caused that signal?"
+  from the run's own record, with links to the evidence.
+- **Budgets you control:** dollars, turns and time per project. Sutra VSM keeps a reserve and stops before it
+  overspends.
+- **Your machine, your account:** everything runs locally through Claude Code on your own Claude subscription or API
+  key. Projects are stored in `~/.sutra-vsm`.
+- **Update notices:** a banner tells you when a new version is out and gives you the command to run.
+
+> Sutra VSM is separate from Sutra Pro, which lives in this repo's `sutra-pro/` folder. It has its own data folder
+> (`~/.sutra-vsm`) and port (8321), so both can be installed side by side.
 
 ---
 
