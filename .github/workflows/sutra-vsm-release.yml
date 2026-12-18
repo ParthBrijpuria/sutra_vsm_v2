@@ -103,13 +103,15 @@ jobs:
 
       - name: Tests
         working-directory: ${{ env.APP_DIR }}
+        timeout-minutes: 15
         env:
           SUTRA_VSM_NO_UPDATE_CHECK: "1"
         run: |
           git config --global user.name "sutra-vsm ci"
           git config --global user.email "ci@example.invalid"
           uv sync --locked --python "$PYTHON_VERSION"
-          uv run pytest -q
+          # -v names each test as it runs; a test stuck for 120 s dumps every thread's stack
+          uv run pytest -v -o faulthandler_timeout=120 -o log_cli=false
 
       - name: Build the wheel
         working-directory: ${{ env.APP_DIR }}
