@@ -271,3 +271,11 @@
   .sutra-glow, .sutra-dot-on, .sutra-shimmer, .sutra-flow, .sutra-march, .sutra-edge-in, .sutra-fade-in { animation: none; }
   .sutra-shimmer { color: var(--muted-foreground); background: none; }
 }
+
+/* Observer: steps an answer cites glow in the lanes (docs/observer.md 9). */
+@keyframes flow-glow {
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in oklch, var(--state-working) 55%, transparent), 0 0 14px 2px color-mix(in oklch, var(--state-working) 30%, transparent); }
+  50% { box-shadow: 0 0 0 2px color-mix(in oklch, var(--state-working) 85%, transparent), 0 0 22px 4px color-mix(in oklch, var(--state-working) 40%, transparent); }
+}
+.flow-glow { animation: flow-glow 1.8s ease-in-out infinite; border-color: color-mix(in oklch, var(--state-working) 70%, transparent); }
+@media (prefers-reduced-motion: reduce) { .flow-glow { animation: none; box-shadow: 0 0 0 2px color-mix(in oklch, var(--state-working) 70%, transparent); } }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, Circle, CircleCheck, CircleX, MessageSquareText, Wrench, X } from 'lucide-react'
 import type { Role } from '@/contracts/types'
 import type { SutraEvent } from '@/model/events'
@@ -14,6 +14,11 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Empty } from '@/components/common/bits'
 import { TONE_DOT } from './timeline'
+import { useObserverUi, setObserverUi } from '@/model/observer-ui'
+import { Markdown } from '@/lib/mini-md'
+import { AskInput, CappedNote, Messages, followEvidence, useThread } from '@/components/flow/ask'
+import type { CallSummary } from '@/source/types'
+import { Loader2, MessagesSquare } from 'lucide-react'
 
 /**
  * A role's panel (docs/vsm-view.md, decision 14): the role's calls in this unit, newest first. Each
@@ -126,8 +131,9 @@ function useRecords(projectId: string, unitId: string, role: Role, calls: RoleCa
 }
 
 // ---------------------------------------------------------------- a call
-type Tab = 'steps' | 'transcript' | 'instructions' | 'message' | 'events'
+type Tab = 'summary' | 'steps' | 'transcript' | 'instructions' | 'message' | 'events'
 const TABS: [Tab, string][] = [
+  ['summary', 'Summary'],
   ['steps', 'Steps'],
   ['transcript', 'Transcript'],
   ['instructions', 'Instructions'],
@@ -150,12 +156,22 @@ function CallRow({
   cursor: Cursor
   projectId: string
 }) {
-  const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<Tab>('steps')
+  const { focusCall } = useObserverUi(projectId)
+  const focused = focusCall === call.callId
+  const [open, setOpen] = useState(focused)
+  const [tab, setTab] = useState<Tab>('summary')
+  const row = useRef<HTMLLIElement>(null)
+  // A step clicked in Flow opens its call here, at Summary.
+  useEffect(() => {
+    if (!focused) return
+    setOpen(true)
+    setTab('summary')
+    requestAnimationFrame(() => row.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+  }, [focused])
   const f = call.finished
   const running = !f
   return (
-    <li className="rounded-xl border" data-testid="role-call" data-call={call.callId} data-status={!f ? 'running' : f.ok ? 'ok' : 'failed'}>
+    <li ref={row} className={cn('rounded-xl border', focused && 'ring-2 ring-foreground/25')} data-testid="role-call" data-call={call.callId} data-status={!f ? 'running' : f.ok ? 'ok' : 'failed'}>
       <button type="button" className="flex w-full items-start gap-2 px-3 py-2.5 text-left" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <ChevronRight className={cn('mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
         <div className="min-w-0 flex-1">
@@ -183,6 +199,9 @@ function CallRow({
             ))}
           </TabsList>
           <div className="px-3 py-2.5">
+            <TabsContent value="summary">
+              <SummaryTab projectId={projectId} call={call} />
+            </TabsContent>
             <TabsContent value="steps">
               <StepsTab projectId={projectId} call={call} cursor={cursor} />
             </TabsContent>
@@ -220,6 +239,73 @@ function Note({ children, testId }: { children: ReactNode; testId?: string }) {
     <p className="py-1 text-[12px] text-faint" data-testid={testId}>
       {children}
     </p>
+  )
+}
+
+// ---------------------------------------------------------------- summary and ask (docs/observer.md 8–9)
+const SUMMARY_ROWS: [keyof Omit<CallSummary, 'call_id'>, string][] = [
+  ['asked', 'Asked'],
+  ['did', 'Did'],
+  ['decided', 'Decided'],
+  ['produced', 'Produced'],
+]
+
+function SummaryTab({ projectId, call }: { projectId: string; call: RoleCall }) {
+  const source = useStore((s) => s.source)
+  const tick = useStore((s) => s.observerTick[projectId] ?? 0)
+  const sum = useLoad(`${projectId}|${call.callId}|${call.finished ? 'done' : 'running'}|${tick}`, () => source.callSummary(projectId, call.callId))
+  const data = sum.data && !('pending' in sum.data) ? sum.data : null
+  return (
+    <div className="space-y-3" data-testid="call-summary">
+      {data ? (
+        <dl className="space-y-2">
+          {SUMMARY_ROWS.map(([k, label]) =>
+            data[k] ? (
+              <div key={k} className="grid grid-cols-[64px_1fr] gap-2">
+                <dt className="pt-px text-[11px] font-medium text-muted-foreground">{label}</dt>
+                <dd>
+                  <Markdown text={data[k]} className="text-[12.5px]" />
+                </dd>
+              </div>
+            ) : null,
+          )}
+        </dl>
+      ) : sum.error ? (
+        <Note>No summary: {sum.error}</Note>
+      ) : (
+        <p className="flex items-center gap-2 py-1 text-[12px] text-muted-foreground" data-testid="summary-pending">
+          <Loader2 className="size-3.5 animate-spin" />
+          {call.finished ? 'The observer is writing this summary… the raw tabs have everything meanwhile.' : 'Summarised once the call finishes.'}
+        </p>
+      )}
+      <AskAgent projectId={projectId} callId={call.callId} />
+    </div>
+  )
+}
+
+function AskAgent({ projectId, callId }: { projectId: string; callId: string }) {
+  const [open, setOpen] = useState(false)
+  const t = useThread(projectId, `call:${callId}`)
+  const has = t.messages.length > 0
+  if (!open && !has)
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="flex items-center gap-1.5 rounded-md border px-2 py-1 text-[12px] text-muted-foreground hover:border-foreground/30 hover:text-foreground" data-testid="ask-agent">
+        <MessagesSquare className="size-3.5" /> Ask about this agent
+      </button>
+    )
+  return (
+    <div className="space-y-2 border-t pt-2.5" data-testid="ask-agent-thread">
+      <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+        <MessagesSquare className="size-3.5" /> Ask about this agent
+      </div>
+      <Messages messages={t.messages} thinking={t.thinking} onEvidence={(e, all) => {
+        setObserverUi(projectId, { glow: all.filter((x) => x.kind === 'step' || x.kind === 'call').map((x) => (x.kind === 'call' ? `call:${x.ref}` : x.ref)) })
+        followEvidence(projectId, [], e)
+      }} />
+      {t.capped && <CappedNote text={t.capped} onRaise={() => void t.raiseCap()} />}
+      {t.error && <p className="text-[11.5px] text-failed">{t.error}</p>}
+      <AskInput onAsk={(q) => void t.ask(q)} disabled={t.thinking} placeholder="Why did it do that? What did it read?" autoFocus={!has} />
+    </div>
   )
 }
 

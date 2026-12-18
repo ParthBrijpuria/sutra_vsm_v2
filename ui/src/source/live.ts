@@ -1,7 +1,7 @@
 import type { ProjectSummary, Role, Settings, StreamMessage } from '@/contracts/types'
 import { API_BASE } from '@/config'
 import { parseEvent, type SutraEvent } from '@/model/events'
-import type { AgentStep, CallPrompt, CallRecord, CallTranscript, OpenResult, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
+import type { ObserverFrame, ObserverMessage, AgentStep, CallPrompt, CallRecord, CallTranscript, OpenResult, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
 import { ApiError } from '@/lib/toast'
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -88,6 +88,10 @@ export class LiveSource implements SutraSource {
           // Not in the contract yet: Runtime adds the frame (docs/vsm-view.md, "Live steps").
           const step = (msg as unknown as { agent_step?: AgentStep }).agent_step
           if (step) h.onAgentStep?.(step)
+        } else if ((msg as { type?: string }).type === 'observer' || (msg.kind as string) === 'observer') {
+          // docs/observer.md: `{"type": "observer", "kind": "captions"|"cards"|"summary"|"meter", ...}`.
+          const f = msg as unknown as ObserverFrame
+          h.onObserver?.({ ...f, kind: ((f as { type?: string }).type === 'observer' ? f.kind : (f as { observer_kind?: ObserverFrame['kind'] }).observer_kind ?? 'captions') })
         } else if (msg.kind === 'backlog_done') {
           flush()
           h.onBacklogDone?.()
@@ -121,6 +125,17 @@ export class LiveSource implements SutraSource {
       ws?.close()
     }
   }
+
+  // ---------------------------------------------------------------- observer (docs/observer.md, "API")
+  observerFlow: SutraSource['observerFlow'] = (p, level) => call('GET', `/projects/${p}/observer/flow${level ? `?level=${encodeURIComponent(level)}` : ''}`)
+  callSummary: SutraSource['callSummary'] = (p, callId) => call('GET', `/projects/${p}/observer/calls/${encodeURIComponent(callId)}/summary`)
+  observerThread: SutraSource['observerThread'] = async (p, place) => {
+    const r = await call<ObserverMessage[] | { messages: ObserverMessage[] }>('GET', `/projects/${p}/observer/threads?place=${encodeURIComponent(place)}`)
+    return Array.isArray(r) ? r : (r?.messages ?? [])
+  }
+  observerAsk: SutraSource['observerAsk'] = (p, place, question, selected_step_id) =>
+    call('POST', `/projects/${p}/observer/threads`, { place, question, ...(selected_step_id ? { selected_step_id } : {}) })
+  observerRaiseCap: SutraSource['observerRaiseCap'] = (p, add_usd) => call('POST', `/projects/${p}/observer/cap`, { add_usd })
 
   answerIntake: SutraSource['answerIntake'] = (p, answers, notes, attachments) =>
     call('POST', `/projects/${p}/intake/answers`, { answers, ...(notes ? { notes } : {}), ...(attachments?.length ? { attachments } : {}) })

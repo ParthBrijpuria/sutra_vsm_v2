@@ -21,6 +21,8 @@ export interface StreamHandlers {
    * once the server streams steps (an `agent_step` frame on /api/stream); until then never called.
    */
   onAgentStep?: (s: AgentStep) => void
+  /** An `observer` frame (docs/observer.md): captions, cards, a summary or the meter changed. */
+  onObserver?: (f: ObserverFrame) => void
   onBacklogDone?: () => void
   onStatus?: (status: 'connecting' | 'open' | 'closed') => void
 }
@@ -37,7 +39,7 @@ export interface TranscriptLine {
  * Everything the UI asks of the engine. `MockSource` implements it over the fixtures;
  * `LiveSource` over REST + WebSocket (sutra/core/api.py).
  */
-export interface SutraSource {
+export interface SutraSource extends ObserverApi {
   readonly kind: 'mock' | 'live'
   listProjects(): Promise<ProjectSummary[]>
   /** `attachments`: upload ids from `uploadFile` (docs/attachments.md). */
@@ -210,4 +212,88 @@ export interface UploadResult {
   annotated?: string | null
   /** A conversion problem: shown on the chip, the file still attaches. */
   note?: string
+}
+
+// ---------------------------------------------------------------- the observer (docs/observer.md, "API")
+export type LaneKind = 'you' | 'system' | 'unit' | 'work'
+export interface FlowLane {
+  lane_id: string
+  kind: LaneKind
+  role?: Role | null
+  unit_id?: string | null
+  title: string
+  card: { line?: string | null; stats: Record<string, number | string> }
+}
+export interface FlowStep {
+  step_id: string
+  lane_id: string
+  kind: 'call' | 'code'
+  call_id?: string | null
+  role?: Role | null
+  unit_id: string | null
+  seq_from: number
+  seq_to: number
+  ts_start: string
+  ts_end?: string | null
+  title: string
+  caption?: string | null
+  importance: 'key' | 'detail'
+  trouble: 'red' | 'amber' | null
+  is_split: boolean
+  event_seqs: number[]
+}
+export interface FlowLink {
+  from_step: string
+  to_step: string
+  kind: string
+}
+export interface ObserverMeter {
+  spent_usd: number
+  cap_usd: number
+  capped: boolean
+}
+export interface FlowData {
+  level_unit_id: string
+  lanes: FlowLane[]
+  steps: FlowStep[]
+  links: FlowLink[]
+  meter: ObserverMeter
+  captioned_through_seq: number
+  last_seq: number
+}
+export interface CallSummary {
+  call_id: string
+  asked: string
+  did: string
+  decided: string
+  produced: string
+}
+export interface Evidence {
+  kind: 'step' | 'event' | 'call' | 'file'
+  ref: string
+  label: string
+}
+export interface ObserverMessage {
+  role: 'user' | 'assistant'
+  text_md: string
+  evidence: Evidence[]
+  as_of_seq?: number | null
+  cost_usd?: number | null
+  ts?: string | null
+}
+/** `run`, or `call:<call_id>`. */
+export type ObserverPlace = string
+/** A live `observer` frame: captions, cards, a summary or the meter changed after a caption job. */
+export interface ObserverFrame {
+  kind: 'captions' | 'cards' | 'summary' | 'meter'
+  [k: string]: unknown
+}
+
+export interface ObserverApi {
+  observerFlow(projectId: string, level: string | null): Promise<FlowData>
+  callSummary(projectId: string, callId: string): Promise<CallSummary | { pending: true }>
+  observerThread(projectId: string, place: ObserverPlace): Promise<ObserverMessage[]>
+  /** The answer message; may take a while. Rejects with 409 when the observer is capped. */
+  observerAsk(projectId: string, place: ObserverPlace, question: string, selectedStepId?: string | null): Promise<ObserverMessage>
+  observerRaiseCap(projectId: string, addUsd: number): Promise<ObserverMeter>
 }

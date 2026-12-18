@@ -220,6 +220,23 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
 - Real-backend check (`sutra --fake`, its own port and SUTRA_HOME): files land in `<ws>/inputs/<stamp>/` with `.annotated.png` and the converted `.md`; thumbnails load through `/files/raw`; a pasted image follows a follow-up; a real `.exe` gets 415 and an oversize file the 20 MB error. The engine sniffs content, so a tiny text-only `.exe` is accepted as text. Follow-ups: an annotated copy shows under its original's name with the pencil badge (chips and "Uses: mockup.png (marked up)"), and a failed file shows its icon, not a broken thumbnail.
 - Seen in the mock: one Approve on the design resolves `ap-design` but leaves `design_decided` waiting (this was already so; it needs a second approve).
 
+**Observer (docs/observer.md), UI part.** Done. Checked by build and by screenshots in light and dark: the mock (`p-split`) and the real API (Engine 6dcb738, `sutra --fake` on its own port, with a copy of p-d444fced). No new tests.
+- A VSM | Flow switch sits at the top of the canvas (`flow/flow-canvas.tsx`) and is kept in localStorage `sutra.canvas-mode`. The VSM view is unchanged apart from the split badge.
+- Flow (`flow/flow-view.tsx`): swim lanes You, S5–S2, then the child units (or Work), with time running down.
+  - Each lane has a sticky contribution card (the Haiku line, or the stats alone). Lanes with nothing in view shrink to 112 px.
+  - Lane chips: Project shows key steps in every lane; S5…S2 or a unit shows that lane, all steps. "Show all steps" is a toggle.
+  - Step boxes show the caption (or the title), red/amber trouble, a Split tag, and a chevron that opens the events inside.
+  - SVG connectors are measured from the boxes. Unit lane titles drill in, using the VSM breadcrumbs.
+  - The meter reads "Observer $x / $1.00", with Raise cap +$1 when capped.
+- A call step opens its role panel in the rail at the new first tab **Summary** (Asked · Did · Decided · Produced, or a pending note). The Flow stays at its level. A code step opens a small event card.
+- Ask (`flow/ask.tsx`): "Ask about this agent" in every call panel uses the thread `call:<id>`.
+  - The ask bar is docked under the Flow canvas and uses the thread `run`. Answers appear above it, with evidence chips that select the step; cited steps glow (`.flow-glow`).
+  - It shows a thinking state, a capped note with Raise cap, and errors (503: "observer isn't available").
+- The split badge "split ×N · why?" is on VSM unit nodes and the top bar. It opens `SplitDialog`: the proposal, S4's analysis, S3's verdict and reason, and the 8 factor scores. The unit panel's Splits section uses the same body.
+- Live: the `observer` WS frame bumps `observerTick`. `/flow` refetches 700 ms after new events or frames, and at once when the level changes.
+- Mock: `model/flow-build.ts` mirrors `steps.py` client-side (lanes, steps, links, trouble, captions, cards). Asks cite trouble steps. `observerSpend()` caps it for screenshots.
+- Gotcha: newer Chromium returns a Promise from `scrollIntoView`, so an expression-bodied `useEffect(() => el.scrollIntoView())` crashes React on unmount. Use a block body.
+
 ## Waiting on others (not blocking)
 
 Nothing.

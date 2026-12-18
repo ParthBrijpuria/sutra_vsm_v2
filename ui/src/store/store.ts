@@ -34,6 +34,8 @@ export class SutraStore {
   runOutput: Record<string, { stream: 'stdout' | 'stderr'; text: string }[]> = {}
   /** Streamed steps of agent calls, by call id (newest last). Not part of the event log. */
   steps: Record<string, AgentStep[]> = {}
+  /** Bumped per project on every `observer` frame, so Flow and summaries refetch. */
+  observerTick: Record<string, number> = {}
   /** The project list couldn't be fetched: the backend is down or restarting. */
   serverDown = false
   private listeners = new Set<Listener>()
@@ -136,6 +138,10 @@ export class SutraStore {
         if (list.length > STEPS_PER_CALL) list.splice(0, list.length - STEPS_PER_CALL)
         this.emit()
       },
+      onObserver: () => {
+        this.observerTick[p.id] = (this.observerTick[p.id] ?? 0) + 1
+        this.emit()
+      },
       onBacklogDone: () => {
         p.backlogDone = true
         this.emit()
@@ -146,6 +152,12 @@ export class SutraStore {
         this.emit()
       },
     })
+  }
+
+  /** Something observer-side changed here (an answer, a raised cap): refetch Flow and summaries. */
+  bumpObserver(id: string) {
+    this.observerTick[id] = (this.observerTick[id] ?? 0) + 1
+    this.emit()
   }
 
   /** Throw away a project's events and stream them again (mock restart). */

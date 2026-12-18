@@ -8,6 +8,8 @@ import type { ApprovalModel, SutraState } from '@/model/state'
 import { FileChip } from '@/components/common/file-chip'
 import { STATE_LABEL } from '@/model/labels'
 import { cn } from '@/lib/utils'
+import { SplitBadge } from '@/components/project/split-card'
+import { setObserverUi } from '@/model/observer-ui'
 import { STATE_COLOR } from '@/components/graph/colors'
 import { useVsm } from './context'
 import { CIRCLE } from './layout'
@@ -390,7 +392,11 @@ export const ChildNode = memo(function ChildNode({ data }: NodeProps<ChildNodeT>
           {waiting && <span className="absolute -top-0.5 -right-0.5 flex size-5 items-center justify-center rounded-full bg-blocked text-white dark:text-black"><Hand className="size-3" /></span>}
         </div>
       </Clickable>
-      <div className="mt-1.5 h-4 text-[11px] text-muted-foreground">{below > 0 ? `${below} ${below === 1 ? 'unit' : 'units'} inside` : u.kind === 'viable' ? 'splitting' : ''}</div>
+      {u.splits.length > 0 && below > 0 && !preview ? (
+        <SplitBadge state={state} unitId={u.id} onOpen={() => setObserverUi(state.project.id, { splitCard: u.id })} className="mt-1" />
+      ) : (
+        <div className="mt-1.5 h-4 text-[11px] text-muted-foreground">{below > 0 ? `${below} ${below === 1 ? 'unit' : 'units'} inside` : u.kind === 'viable' ? 'splitting' : ''}</div>
+      )}
     </motion.div>
   )
 })

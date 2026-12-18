@@ -39,7 +39,7 @@ export function Crumbs({ state, at, onAt }: { state: SutraState; at: string; onA
 }
 
 /** The path and the unit title over the canvas (the title opens the unit panel), and the help button. */
-export function TopBar({ state, at, onUnit, onHelp, crumbs }: { state: SutraState; at: string; onUnit: (id: string) => void; onHelp: () => void; crumbs?: ReactNode }) {
+export function TopBar({ state, at, onUnit, onHelp, crumbs, extra }: { state: SutraState; at: string; onUnit: (id: string) => void; onHelp: () => void; crumbs?: ReactNode; extra?: ReactNode }) {
   const u = state.units[at]
   return (
     <Panel position="top-left" className="!m-3 flex max-w-[calc(100%-220px)] items-center gap-1 max-sm:max-w-[calc(100%-24px)]">
@@ -58,6 +58,7 @@ export function TopBar({ state, at, onUnit, onHelp, crumbs }: { state: SutraStat
       <Button variant="ghost" size="icon-sm" className="bg-panel/80 backdrop-blur" onClick={onHelp} aria-label="How Sutra organises work">
         <CircleHelp />
       </Button>
+      {extra}
     </Panel>
   )
 }

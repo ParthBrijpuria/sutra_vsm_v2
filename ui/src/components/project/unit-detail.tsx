@@ -7,6 +7,7 @@ import { getStore, useProjectEntry } from '@/store/store'
 import type { TranscriptLine } from '@/source/types'
 import { clock, since } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { SplitBody } from './split-card'
 import { Button } from '@/components/ui/button'
 import { BudgetTable, CallFailure, Chip, Empty, Mono, Section } from '@/components/common/bits'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
@@ -242,31 +243,8 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
       {unit.splits.length > 0 && (
         <Section title="Splits">
           {unit.splits.map((sp) => (
-            <div key={sp.seq} className="space-y-2 rounded-xl border p-3">
-              <div className="text-[12.5px]">
-                <span className="font-medium">{sp.proposal.children.map((ch) => ch.title).join(', ')}</span>
-                <span className="text-muted-foreground"> · {sp.proposal.driver}{sp.midWork ? ' · mid-work' : ''}</span>
-              </div>
-              <p className="text-[12px] text-muted-foreground">{sp.proposal.reason}</p>
-              {sp.verdict && (
-                <>
-                  <div className="text-[12px]">
-                    S3 verdict: <span className={cn('font-medium', sp.verdict.verdict === 'approve' ? 'text-final' : 'text-blocked')}>{sp.verdict.verdict}</span> · {sp.verdict.reason}
-                  </div>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-                    {sp.verdict.scores.map((sc) => (
-                      <div key={sc.factor} className="flex items-center gap-2 text-[11px]" title={sc.note}>
-                        <span className="flex-1 truncate text-muted-foreground">{sc.factor.replace(/_/g, ' ')}</span>
-                        <span className="flex gap-[2px]">
-                          {[1, 2, 3, 4, 5].map((n) => (
-                            <span key={n} className={cn('h-1.5 w-2 rounded-sm', n <= sc.score ? 'bg-foreground/60' : 'bg-subtle')} />
-                          ))}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
+            <div key={sp.seq} className="rounded-xl border p-3">
+              <SplitBody unit={unit} split={sp} />
             </div>
           ))}
         </Section>

@@ -6,9 +6,12 @@ import type {
   Settings,
 } from '@/contracts/types'
 import { type EventOf, type SutraEvent, parseJsonl } from '@/model/events'
-import type { AgentStep, AttachmentKind, UploadResult, WithAttachments, CallPrompt, CallRecord, CallTranscript, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
+import type { CallSummary, FlowData, ObserverMessage, ObserverMeter, AgentStep, AttachmentKind, UploadResult, WithAttachments, CallPrompt, CallRecord, CallTranscript, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
 import { STEPS_AT_START, mockCallPrompt, mockCallSteps, mockCallTranscript, mockUnitCalls } from './mock-calls'
 import { ApiError } from '@/lib/toast'
+import { foldEvents } from '@/model/fold'
+import { describe } from '@/model/labels'
+import { buildFlow } from '@/model/flow-build'
 import { DEMO_FIXTURES } from './demo-fixtures'
 
 const raw = import.meta.glob('../../../fixtures/events/*.jsonl', {
@@ -777,6 +780,89 @@ export class MockSource implements SutraSource {
     const p = this.player(projectId)
     const created = p.emitted.find((e) => e.type === 'project_created') as EventOf<'project_created'> | undefined
     return `# Run report\n\n${created?.goal ?? ''}\n\n(The mock source builds this view from events; the engine writes the full report.)`
+  }
+
+  // ---------------------------------------------------------------- observer (docs/observer.md), built from the events
+  private obsMeter = new Map<string, ObserverMeter>()
+  private obsThreads = new Map<string, ObserverMessage[]>()
+  private meterOf(projectId: string): ObserverMeter {
+    let m = this.obsMeter.get(projectId)
+    if (!m) this.obsMeter.set(projectId, (m = { spent_usd: 0, cap_usd: 1, capped: false }))
+    return m
+  }
+  /** Scripts: spend observer money, e.g. to see the capped state. */
+  observerSpend(projectId: string, usd: number) {
+    const m = this.meterOf(projectId)
+    m.spent_usd = Math.min(m.cap_usd, m.spent_usd + usd)
+    m.capped = m.spent_usd >= m.cap_usd
+  }
+  private flowOf(projectId: string, level: string | null): FlowData {
+    const events = this.player(projectId).emitted
+    const f = buildFlow(events, foldEvents(events, projectId), level)
+    const m = this.meterOf(projectId)
+    const spent = Math.min(m.cap_usd, f.meter.spent_usd + m.spent_usd)
+    f.meter = { spent_usd: +spent.toFixed(3), cap_usd: m.cap_usd, capped: m.capped || spent >= m.cap_usd }
+    if (f.meter.capped) for (const st of f.steps) if (st.kind === 'call' && st.seq_from > (events.length * 2) / 3) st.caption = null
+    return f
+  }
+  async observerFlow(projectId: string, level: string | null) {
+    await sleep(120)
+    return this.flowOf(projectId, level)
+  }
+  async callSummary(projectId: string, callId: string): Promise<CallSummary | { pending: true }> {
+    const events = this.player(projectId).emitted
+    const start = events.find((e) => e.type === 'agent_call_started' && e.call_id === callId) as EventOf<'agent_call_started'> | undefined
+    if (!start) throw new ApiError(404, `unknown call ${callId}`, 'GET summary')
+    const end = events.find((e) => e.type === 'agent_call_finished' && e.call_id === callId)
+    if (!end) return { pending: true }
+    const s = foldEvents(events, projectId)
+    const inside = events.filter((e) => e.seq > start.seq && e.seq < end.seq && e.unit_id === start.unit_id && !['budget_consumed', 'check_recorded'].includes(e.type))
+    const lines = inside.map((e) => describe(e, s)).filter((d) => !d.quiet).map((d) => d.text)
+    const files = inside.flatMap((e) => (e.type === 'deliverable_submitted' ? e.paths : []))
+    const unit = s.units[start.unit_id ?? '']?.title ?? 'the project'
+    return {
+      call_id: callId,
+      asked: `${unit} asked its ${start.role === 'leaf' ? 'worker' : start.role.toUpperCase()} to handle "${start.purpose}".`,
+      did: lines.length ? lines.slice(0, 2).join('; ') + '.' : 'Worked through the request without visible events.',
+      decided: lines.length > 2 ? lines.slice(2, 4).join('; ') + '.' : 'No separate decision recorded.',
+      produced: files.length ? files.map((f) => `\`${f}\``).join(', ') : 'No files.',
+    }
+  }
+  async observerThread(projectId: string, place: string) {
+    return structuredClone(this.obsThreads.get(`${projectId}|${place}`) ?? [])
+  }
+  async observerAsk(projectId: string, place: string, question: string, selected?: string | null): Promise<ObserverMessage> {
+    const m = this.meterOf(projectId)
+    if (m.capped) throw new ApiError(409, 'The observer reached its $1.00 cap. Raise the cap to ask more.', 'POST threads')
+    const key = `${projectId}|${place}`
+    const thread = this.obsThreads.get(key) ?? []
+    thread.push({ role: 'user', text_md: question, evidence: [], ts: new Date().toISOString() })
+    this.obsThreads.set(key, thread)
+    await sleep(1400)
+    const f = this.flowOf(projectId, null)
+    const callId = place.startsWith('call:') ? place.slice(5) : null
+    const focus = callId ? f.steps.filter((x) => x.call_id === callId) : f.steps.filter((x) => x.trouble || x.step_id === selected).slice(0, 3)
+    const cited = focus.length ? focus : f.steps.filter((x) => x.importance === 'key').slice(-2)
+    const asOf = f.last_seq
+    const answer: ObserverMessage = cited.length
+      ? {
+          role: 'assistant',
+          text_md: `From the log, as of step ${asOf}:\n\n${cited.map((x) => `- ${x.caption ?? x.title} (${x.lane_id.replace('unit:', '')})`).join('\n')}\n\nThat is what the log shows; anything beyond it would be a guess.`,
+          evidence: cited.map((x) => ({ kind: 'step' as const, ref: x.step_id, label: (x.caption ?? x.title).slice(0, 48) })),
+          as_of_seq: asOf,
+          cost_usd: 0.03,
+          ts: new Date().toISOString(),
+        }
+      : { role: 'assistant', text_md: "I can't find that in the log.", evidence: [], as_of_seq: asOf, cost_usd: 0.01, ts: new Date().toISOString() }
+    m.spent_usd = +(m.spent_usd + (answer.cost_usd ?? 0)).toFixed(3)
+    thread.push(answer)
+    return structuredClone(answer)
+  }
+  async observerRaiseCap(projectId: string, addUsd: number) {
+    const m = this.meterOf(projectId)
+    m.cap_usd += addUsd
+    m.capped = m.spent_usd >= m.cap_usd
+    return { ...this.flowOf(projectId, null).meter }
   }
 
   async getSettings() {
