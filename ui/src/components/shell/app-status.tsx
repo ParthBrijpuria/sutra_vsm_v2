@@ -93,6 +93,12 @@ export function SetupScreen({ onContinue }: { onContinue: () => void }) {
             ))}
           </ol>
         )}
+        {/* A server started before the install keeps its old PATH, so Check again can't see the new claude. */}
+        {!setup.claude_installed && (
+          <p className="mt-4 text-[12px] leading-relaxed text-muted-foreground [&_code]:whitespace-nowrap" data-testid="setup-restart-hint">
+            Just installed it? Restart Sutra VSM (<code className="rounded bg-muted px-1 py-px font-mono text-[11.5px]">Ctrl+C</code> in its terminal, then run <code className="rounded bg-muted px-1 py-px font-mono text-[11.5px]">sutra-vsm</code> again) and check again.
+          </p>
+        )}
         <div className="mt-7 flex items-center gap-2">
           <Button onClick={() => void checkSetup()} disabled={checking} data-testid="setup-check">
             {checking ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
