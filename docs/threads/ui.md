@@ -235,6 +235,9 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
 - The split badge "split ×N · why?" is on VSM unit nodes and the top bar. It opens `SplitDialog`: the proposal, S4's analysis, S3's verdict and reason, and the 8 factor scores. The unit panel's Splits section uses the same body.
 - Live: the `observer` WS frame bumps `observerTick`. `/flow` refetches 700 ms after new events or frames, and at once when the level changes.
 - Mock: `model/flow-build.ts` mirrors `steps.py` client-side (lanes, steps, links, trouble, captions, cards). Asks cite trouble steps. `observerSpend()` caps it for screenshots.
+- Follow-up (review): lanes share the width. Busy lanes are `minmax(120px, 1fr)` and empty ones `minmax(72px, 0.4fr)`; the canvas scrolls sideways only below those minimums. Step text wraps to 3 lines (all of it on hover), with tags below it.
+  - In Flow the right panel hides until something opens in it (a call, a unit, a view) or the "Panel" toggle shows it. At 1440 that fits all 9 chess lanes.
+  - Lane cards without a Haiku line show a line from the steps ("5 calls; last: S3 · integrate"). Stats use singular and plural ("1 decision").
 - Gotcha: newer Chromium returns a Promise from `scrollIntoView`, so an expression-bodied `useEffect(() => el.scrollIntoView())` crashes React on unmount. Use a block body.
 
 **Packaging (docs/packaging.md), UI part.** Done. Built against the Contracts shapes: Runtime's `/api/version`, `/api/setup` and `/api/update` were not on main yet. Checked by build and by screenshots in light and dark (mock), with no new tests.

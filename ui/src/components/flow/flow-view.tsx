@@ -46,8 +46,23 @@ export function FlowLanes({
   const single = lanes.length === 1
   // A lane with nothing in view stays, but narrow, so the busy lanes fit on screen.
   const busy = new Set(steps.map((s) => s.lane_id))
-  const width = (l: FlowLane) => (single ? 'minmax(360px, 560px)' : busy.has(l.lane_id) ? 'minmax(172px, 212px)' : '112px')
-  const grid = { gridTemplateColumns: `48px ${lanes.map(width).join(' ')}` }
+  // Lanes share the width (the whole run at a glance); the canvas scrolls sideways only when even the
+  // minimums don't fit.
+  const width = (l: FlowLane) => (single ? 'minmax(360px, 560px)' : busy.has(l.lane_id) ? 'minmax(120px, 1fr)' : 'minmax(72px, 0.4fr)')
+  const grid = { gridTemplateColumns: `44px ${lanes.map(width).join(' ')}` }
+  // Until the observer writes a lane's line, a plain one from the steps: "7 calls; last: S5 · identity".
+  const fallback = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const l of flow.lanes) {
+      const mine = flow.steps.filter((x) => x.lane_id === l.lane_id)
+      const calls = mine.filter((x) => x.kind === 'call')
+      const last = (calls.length ? calls : mine).at(-1)
+      if (!last) continue
+      const head = calls.length ? plural(calls.length, 'call') : plural(mine.length, 'step')
+      m.set(l.lane_id, `${head}; last: ${last.caption ?? last.title}`)
+    }
+    return m
+  }, [flow])
 
   // Connectors: measured from the rendered boxes, redrawn when the layout changes.
   const box = useRef<HTMLDivElement>(null)
@@ -89,15 +104,15 @@ export function FlowLanes({
   })
 
   return (
-    <div className="min-w-max px-4 pb-48" data-testid="flow-lanes">
+    <div className="min-w-fit px-3 pb-48" data-testid="flow-lanes">
       {/* Lane headers with their contribution cards: they stay in view while the steps scroll. */}
-      <div className="sticky top-0 z-10 grid gap-x-3 bg-background/92 pt-2 pb-2 backdrop-blur" style={grid}>
+      <div className="sticky top-0 z-10 grid gap-x-2 bg-background/92 pt-2 pb-2 backdrop-blur" style={grid}>
         <div />
         {lanes.map((l) => (
-          <LaneHead key={l.lane_id} lane={l} state={state} onDrill={onDrill} quiet={!single && !busy.has(l.lane_id)} />
+          <LaneHead key={l.lane_id} lane={l} state={state} onDrill={onDrill} quiet={!single && !busy.has(l.lane_id)} fallback={fallback.get(l.lane_id) ?? null} />
         ))}
       </div>
-      <div ref={box} className="relative grid gap-x-3 gap-y-1.5" style={grid}>
+      <div ref={box} className="relative grid gap-x-2 gap-y-1.5" style={grid}>
         <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" aria-hidden>
           <defs>
             <marker id="flow-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -122,7 +137,7 @@ export function FlowLanes({
         ))}
         {steps.map((s, r) => (
           <Fragment key={s.step_id}>
-            <div className="tabular self-start pt-2 text-right text-[10.5px] whitespace-nowrap text-faint" style={{ gridColumn: 1, gridRow: r + 1 }}>
+            <div className="tabular self-start pt-2 text-right text-[10px] whitespace-nowrap text-faint" style={{ gridColumn: 1, gridRow: r + 1 }}>
               {short(s.ts_start)}
             </div>
             <div style={{ gridColumn: col(s.lane_id) + 2, gridRow: r + 1 }} className="relative z-[1] min-w-0">
@@ -151,30 +166,37 @@ export function FlowLanes({
 }
 
 const STAT_LABEL: Record<string, string> = {
-  files: 'files',
-  files_delivered: 'files',
-  turns: 'turns',
-  calls: 'calls',
-  audits_passed: 'audits passed',
-  audits_failed: 'audits failed',
+  files: 'file',
+  files_delivered: 'file',
+  turns: 'turn',
+  calls: 'call',
+  audits_passed: 'audit passed',
+  audits_failed: 'audit failed',
   rework: 'rework',
-  decisions: 'decisions',
-  messages: 'messages',
-  approvals: 'approvals',
-  split: 'splits',
+  decisions: 'decision',
+  messages: 'message',
+  approvals: 'approval',
+  split: 'split',
+}
+
+/** "1 call", "7 calls"; "2 audits passed". */
+function plural(n: number, one: string): string {
+  if (n === 1 || one === 'rework') return `${n} ${one}`
+  const [w, ...rest] = one.split(' ')
+  return [`${n} ${w}s`, ...rest].join(' ')
 }
 
 /** The card's stats as short parts: money first, zeros dropped, the unit's state left to the canvas. */
 function stats(lane: FlowLane): string[] {
   const all = Object.entries(lane.card.stats ?? {}).filter(([k, v]) => k !== 'state' && v !== 0 && v !== '' && v !== null)
   const cost = all.filter(([k]) => k === 'cost' || k === 'cost_usd').map(([, v]) => money(Number(v)))
-  return [...cost, ...all.filter(([k]) => k !== 'cost' && k !== 'cost_usd').map(([k, v]) => `${v} ${STAT_LABEL[k] ?? k.replace(/_/g, ' ')}`)]
+  return [...cost, ...all.filter(([k]) => k !== 'cost' && k !== 'cost_usd').map(([k, v]) => (typeof v === 'number' ? plural(v, STAT_LABEL[k] ?? k.replace(/_/g, ' ')) : `${v} ${k.replace(/_/g, ' ')}`))]
 }
 
-function LaneHead({ lane, state, onDrill, quiet }: { lane: FlowLane; state: SutraState; onDrill: (id: string) => void; quiet?: boolean }) {
+function LaneHead({ lane, state, onDrill, quiet, fallback }: { lane: FlowLane; state: SutraState; onDrill: (id: string) => void; quiet?: boolean; fallback: string | null }) {
   const unit = lane.kind === 'unit' && lane.unit_id ? state.units[lane.unit_id] : null
   const code = lane.kind === 'system' ? (lane.role === 's3*' ? 'S3*' : lane.role?.toUpperCase()) : null
-  const line = lane.card.line ? fixText(lane.card.line) : null
+  const line = lane.card.line ? fixText(lane.card.line) : fallback
   const st = stats(lane)
   return (
     <div className="min-w-0 rounded-lg border bg-card px-2.5 py-2 shadow-xs" data-testid="flow-lane" data-lane={lane.lane_id}>
@@ -252,19 +274,20 @@ function StepBox({
       {step.trouble && <span className={cn('absolute inset-y-0 left-0 w-[3px]', step.trouble === 'red' ? 'bg-failed' : 'bg-blocked')} aria-hidden />}
       <div className="flex items-start gap-1">
         <button type="button" onClick={onClick} className="min-w-0 flex-1 px-2.5 py-1.5 text-left" title={step.caption ? `${step.caption}\n${step.title}` : step.title}>
-          <span className="flex items-center gap-1.5">
-            {step.is_split && (
-              <span className="flex shrink-0 items-center gap-0.5 rounded bg-working/12 px-1 text-[10px] font-medium text-working">
-                <GitFork className="size-2.5" /> Split
+          {/* The text gets the full width (up to 3 lines; all of it on hover and in the panel); tags go below. */}
+          <span className={cn('line-clamp-3 text-[12px] leading-snug', step.trouble === 'red' && 'text-failed', step.kind === 'code' && !step.trouble && 'text-muted-foreground')}>{text}</span>
+          {(sub || unit || step.is_split) && (
+            <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[10.5px] text-faint">
+              {step.is_split && (
+                <span className="flex shrink-0 items-center gap-0.5 rounded bg-working/12 px-1 text-[10px] font-medium text-working">
+                  <GitFork className="size-2.5" /> Split
+                </span>
+              )}
+              {step.kind === 'call' && !step.caption && <Sparkles className="size-2.5 shrink-0" aria-label="Not captioned yet" />}
+              <span className="min-w-0 truncate">
+                {unit && <>{unit} · </>}
+                {sub}
               </span>
-            )}
-            {step.kind === 'call' && !step.caption && <Sparkles className="size-3 shrink-0 text-faint" aria-label="Not captioned yet" />}
-            <span className={cn('line-clamp-2 text-[12px] leading-snug', step.trouble === 'red' && 'text-failed', step.kind === 'code' && !step.trouble && 'text-muted-foreground')}>{text}</span>
-          </span>
-          {(sub || unit) && (
-            <span className="mt-0.5 block truncate text-[10.5px] text-faint">
-              {unit && <>{unit} · </>}
-              {sub}
             </span>
           )}
         </button>

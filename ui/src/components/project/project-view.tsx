@@ -51,6 +51,14 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
   const ui = useObserverUi(projectId)
   const flowMode = ui.mode === 'flow'
   const { flow, error: flowError, refresh: refreshFlow } = useFlow(projectId, at, flowMode && !!at)
+  // In Flow the side panel hides unless something is opened in it (a call, a unit, a view) or asked for.
+  const railShown = !flowMode || (!!state && showIntake(state)) || ui.panel || !!route.role || !!route.unitId || !!route.view
+  const togglePanel = () => {
+    if (railShown) {
+      setObserverUi(projectId, { panel: false })
+      if (route.role || route.unitId || route.view) go({})
+    } else setObserverUi(projectId, { panel: true })
+  }
   const codeStep = flowMode && flow && ui.selected ? (flow.steps.find((s) => s.step_id === ui.selected && s.kind === 'code') ?? null) : null
   const onStep = (s: FlowStep) => {
     if (ui.selected === s.step_id && s.kind === 'code') return selectStep(projectId, null)
@@ -133,6 +141,8 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
                         events={events}
                         projectId={projectId}
                         crumbs={<Crumbs state={state} at={at} onAt={onAt} />}
+                        panelOpen={railShown}
+                        onPanel={togglePanel}
                         title={
                           <button type="button" className="min-w-0 truncate rounded-md px-2 py-1 text-[13px] font-semibold tracking-[-0.01em] hover:bg-accent" onClick={() => onUnit(at)}>
                             {state.units[at]?.title ?? at}
@@ -205,7 +215,7 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
             />
           </div>
         </div>
-        <RightRail state={state} events={events} projectId={projectId} route={route} at={at} />
+        {railShown && <RightRail state={state} events={events} projectId={projectId} route={route} at={at} />}
         <SplitDialog state={state} unitId={ui.splitCard} onClose={() => setObserverUi(projectId, { splitCard: null })} />
       </div>
     </div>

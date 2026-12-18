@@ -231,7 +231,7 @@ export function buildFlow(events: readonly SutraEvent[], s: SutraState, levelIn:
       ln.card.line = `${u.title}: ${u.submissions.length ? `delivered ${u.submissions.at(-1)?.paths.length ?? 0} file(s)` : 'nothing delivered yet'}${u.reworkCount ? ` after ${u.reworkCount} rework` : ''}; ${passed}/${u.audits.length} audits passed.`
     } else if (ln.kind === 'system') {
       ln.card.stats = { calls: calls.length, cost: +cost.toFixed(2), decisions: mine.filter((x) => x.importance === 'key').length }
-      if (calls.length) ln.card.line = `${calls.length} call(s); last: ${calls.at(-1)?.caption ?? calls.at(-1)?.title}`
+      if (calls.length) ln.card.line = `${calls.length} call${calls.length === 1 ? "" : "s"}; last: ${calls.at(-1)?.caption ?? calls.at(-1)?.title}`
     } else if (ln.kind === 'you') {
       ln.card.stats = { messages: mine.length }
       ln.card.line = mine.length ? `${mine.filter((x) => x.trouble === 'amber').length} approval(s) asked of you` : null

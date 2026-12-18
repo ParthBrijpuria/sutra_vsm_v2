@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Loader2, Workflow, Network } from 'lucide-react'
+import { Loader2, Workflow, Network, PanelRightClose, PanelRightOpen } from 'lucide-react'
 import type { SutraEvent } from '@/model/events'
 import type { SutraState } from '@/model/state'
 import { setObserverUi, useObserverUi, type CanvasMode } from '@/model/observer-ui'
@@ -74,6 +74,8 @@ export function FlowCanvas({
   onStep,
   onDrill,
   onRefresh,
+  panelOpen,
+  onPanel,
 }: {
   flow: FlowData | null
   error: string | null
@@ -85,6 +87,8 @@ export function FlowCanvas({
   onStep: (s: FlowStep) => void
   onDrill: (unitId: string) => void
   onRefresh: () => void
+  panelOpen: boolean
+  onPanel: () => void
 }) {
   const ui = useObserverUi(projectId)
   const chips: { id: string | null; label: string }[] = [{ id: null, label: 'Project' }]
@@ -99,7 +103,20 @@ export function FlowCanvas({
           {title}
         </nav>
         <ModeSwitch projectId={projectId} />
-        <div className="ml-auto">{flow && <MeterChip flow={flow} projectId={projectId} onRaised={onRefresh} />}</div>
+        <div className="ml-auto flex items-center gap-2">
+          {flow && <MeterChip flow={flow} projectId={projectId} onRaised={onRefresh} />}
+          <button
+            type="button"
+            onClick={onPanel}
+            className="flex h-8 items-center gap-1.5 rounded-lg border bg-panel/90 px-2.5 text-[12px] text-muted-foreground shadow-xs backdrop-blur hover:text-foreground max-lg:hidden"
+            aria-pressed={panelOpen}
+            title={panelOpen ? 'Hide the side panel: more room for lanes' : 'Show the side panel (activity, chat)'}
+            data-testid="flow-panel-toggle"
+          >
+            {panelOpen ? <PanelRightClose className="size-3.5" /> : <PanelRightOpen className="size-3.5" />}
+            Panel
+          </button>
+        </div>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 pt-2.5 pb-1">
         {chips.map((c) => (

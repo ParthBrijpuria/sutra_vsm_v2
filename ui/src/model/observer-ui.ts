@@ -16,6 +16,8 @@ export interface ObserverUi {
   focusCall: string | null
   /** A unit whose split card is open ("split ×N · why?"). */
   splitCard: string | null
+  /** Flow only: the right panel shown with nothing opened in it (it hides by default to give lanes room). */
+  panel: boolean
 }
 
 const MODE_KEY = 'sutra.canvas-mode'
@@ -32,7 +34,7 @@ function initialMode(): CanvasMode {
 
 function get(projectId: string): ObserverUi {
   let u = byProject.get(projectId)
-  if (!u) byProject.set(projectId, (u = { mode: initialMode(), lane: null, showAll: false, selected: null, glow: [], focusCall: null, splitCard: null }))
+  if (!u) byProject.set(projectId, (u = { mode: initialMode(), lane: null, showAll: false, selected: null, glow: [], focusCall: null, splitCard: null, panel: false }))
   return u
 }
 
