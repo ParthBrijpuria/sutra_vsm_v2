@@ -11,7 +11,8 @@
 # ORDER. guard (tag vs pyproject), then in parallel: tests (pytest -n auto; needs no UI) and ui (npm build) -> wheel
 # (uv build with the UI inside) -> smoke (install the wheel in a fresh venv on Linux, macOS and Windows; it must print
 # its version and serve the API and the UI). release (wheel + .sha256) waits for tests and smoke: a wheel that fails
-# either is never attached.
+# either is never attached. verify-install (after release, non-blocking) runs the real install.sh / install.ps1
+# against this release on all three systems and checks `sutra-vsm --version`.
 #
 # A tag can hold shell metacharacters, so it reaches scripts only through env:, quoted, never as ${{ }} in script text.
 name: sutra-vsm-release
@@ -181,7 +182,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-15, windows-latest]
     steps:
       - uses: astral-sh/setup-uv@v5
 
@@ -274,3 +275,49 @@ jobs:
             Or with uv directly: `uv tool install --python 3.12 https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag || github.ref_name }}/sutra_vsm-${{ needs.guard.outputs.version }}-py3-none-any.whl`
 
             Each file has a `.sha256` next to it.
+
+  # The release exists now; this proves the installers users run, on all three systems. Non-blocking: a failure here
+  # is reported on the run but doesn't undo the release.
+  verify-install:
+    name: verify-install (${{ matrix.os }})
+    needs: [guard, release]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install.sh (macOS, Linux)
+        if: runner.os != 'Windows'
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          SUTRA_VSM_REPO: ${{ github.repository }}
+          SUTRA_VSM_TAG: ${{ inputs.tag || github.ref_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          set -euo pipefail
+          sh install.sh
+          got="$("$HOME/.local/bin/sutra-vsm" --version)"
+          echo "$got"
+          [ "$got" = "sutra-vsm $VERSION" ] || { echo "::error::installed sutra-vsm says '$got'"; exit 1; }
+
+      - name: install.ps1 (Windows PowerShell 5.1, as `irm ... | iex` runs it)
+        if: runner.os == 'Windows'
+        working-directory: ${{ env.APP_DIR }}
+        shell: powershell
+        env:
+          SUTRA_VSM_REPO: ${{ github.repository }}
+          SUTRA_VSM_TAG: ${{ inputs.tag || github.ref_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          $exe = Join-Path $env:USERPROFILE '.local\bin\sutra-vsm.exe'
+          $got = (& $exe --version)
+          Write-Host $got
+          if ($got -ne "sutra-vsm $env:VERSION") { Write-Error "installed sutra-vsm says '$got'"; exit 1 }
