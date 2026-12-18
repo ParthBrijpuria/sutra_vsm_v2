@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { unitCode, unitLabel } from '@/model/unit-code'
 import { Panel } from '@xyflow/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronRight, CircleHelp, X } from 'lucide-react'
@@ -28,8 +29,9 @@ export function Crumbs({ state, at, onAt }: { state: SutraState; at: string; onA
             className="min-w-0 truncate rounded-md px-1.5 py-1 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
             onClick={() => onAt(id)}
             data-testid={`crumb-${id}`}
+            title={unitLabel(state, id)}
           >
-            {state.units[id]?.title ?? id}
+            {unitCode(state, id) ?? state.units[id]?.title ?? id}
           </button>
           <ChevronRight className="size-3.5 shrink-0 text-faint" aria-hidden />
         </span>
@@ -52,7 +54,7 @@ export function TopBar({ state, at, onUnit, onHelp, crumbs, extra }: { state: Su
           title={`Open ${u?.title ?? at}'s panel`}
           data-testid="vsm-title"
         >
-          {u?.title ?? at}
+          {unitLabel(state, at)}
         </button>
       </nav>
       <Button variant="ghost" size="icon-sm" className="bg-panel/80 backdrop-blur" onClick={onHelp} aria-label="How Sutra organises work">

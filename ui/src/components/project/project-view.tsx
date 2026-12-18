@@ -21,6 +21,7 @@ import { FlowCanvas, ModeSwitch } from '@/components/flow/flow-canvas'
 import { CodeStepCard, selectStep } from '@/components/flow/flow-view'
 import { AskDock } from '@/components/flow/ask'
 import { useFlow } from '@/components/flow/use-flow'
+import { unitLabel } from '@/model/unit-code'
 import { SplitDialog, SplitBadge } from './split-card'
 import type { FlowStep } from '@/source/types'
 
@@ -145,7 +146,7 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
                         onPanel={togglePanel}
                         title={
                           <button type="button" className="min-w-0 truncate rounded-md px-2 py-1 text-[13px] font-semibold tracking-[-0.01em] hover:bg-accent" onClick={() => onUnit(at)}>
-                            {state.units[at]?.title ?? at}
+                            {unitLabel(state, at)}
                           </button>
                         }
                         onStep={onStep}

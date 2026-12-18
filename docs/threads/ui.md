@@ -247,6 +247,10 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
 - The version shows as `v0.1.0` in the sidebar footer, small and muted.
 - Mock: `?setup=missing|logout` and `?update=newer` fake the states.
 
+**VSM unit codes.** Done. `model/unit-code.ts` (`unitCode`, `unitLabel`) numbers child units S1.1, S1.2, … in creation order (the fold's `children`, appended on `unit_created`). Nested units extend the code: S1.1.1, and so on. The root has no code.
+- Used in: Flow chips (the code, then the name cut short, with the full name on hover); unit lane headers (the code in bold, the name small and grey); step subtitles in unit lanes ("S1.2 · start work"); the code-step card; breadcrumbs (Root › S1.2, then the current unit as "S1.2 Name"); VSM child circles (the code above the name); and the unit and role panel headers.
+- Note for the orchestrator: `sutra/api/static`, a gitignored local copy of the packaged UI (17:54), takes priority over `ui/dist` in `find_ui_dir()`. Any server started from this checkout serves that stale UI until it is refreshed or removed.
+
 ## Waiting on others (not blocking)
 
 Nothing.

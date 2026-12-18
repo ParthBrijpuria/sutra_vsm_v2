@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { unitLabel } from '@/model/unit-code'
 import { ChevronRight, Circle, CircleCheck, CircleX, MessageSquareText, Wrench, X } from 'lucide-react'
 import type { Role } from '@/contracts/types'
 import type { SutraEvent } from '@/model/events'
@@ -65,7 +66,7 @@ export function RolePanel({
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <button type="button" className="text-[11px] text-muted-foreground hover:text-foreground hover:underline" onClick={onUnit}>
-              {unit?.title ?? unitId}
+              {unitLabel(state, unitId)}
             </button>
             <h2 className="mt-0.5 flex items-baseline gap-2 text-[16px] font-semibold tracking-[-0.01em]">
               {info.name}
@@ -82,7 +83,7 @@ export function RolePanel({
       </header>
       <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
         {calls.length === 0 ? (
-          <Empty>{info.name} hasn't made any calls in {unit?.title ?? 'this unit'} yet.</Empty>
+          <Empty>{info.name} hasn't made any calls in {unit ? unitLabel(state, unitId) : 'this unit'} yet.</Empty>
         ) : (
           <ol className="space-y-2 p-4">
             {calls.map((c) => (

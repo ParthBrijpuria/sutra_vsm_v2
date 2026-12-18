@@ -1,4 +1,5 @@
 import { memo, useEffect, useState, type ReactNode } from 'react'
+import { unitCode } from '@/model/unit-code'
 import type { Node, NodeProps } from '@xyflow/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Hand, User } from 'lucide-react'
@@ -361,6 +362,7 @@ export const ChildNode = memo(function ChildNode({ data }: NodeProps<ChildNodeT>
   const failed = u.failed || highlight.has(u.id)
   const color = failed ? 'var(--state-failed)' : waiting ? 'var(--state-blocked)' : STATE_COLOR[u.state]
   const below = u.children.length
+  const code = unitCode(state, u.id)
   const stateText = preview ? 'Planned' : failed ? 'Failed' : u.cancelled ? 'Cancelled' : u.held ? 'Needs your note' : waiting ? 'Waiting on you' : u.blockedOn ? 'Waiting for an interface' : STATE_LABEL[u.state]
   return (
     <motion.div
@@ -374,7 +376,7 @@ export const ChildNode = memo(function ChildNode({ data }: NodeProps<ChildNodeT>
       animate={{ x: 0, y: 0, scale: 1, opacity: 1 }}
       transition={{ type: 'spring', stiffness: 170, damping: 22, mass: 0.9 }}
     >
-      <Clickable label={`Open ${u.title}`} onClick={() => onChild(u.id)} disabled={preview} className="flex !h-auto !w-auto justify-center rounded-full">
+      <Clickable label={`Open ${code ? `${code} ` : ''}${u.title}`} onClick={() => onChild(u.id)} disabled={preview} className="flex !h-auto !w-auto justify-center rounded-full">
         <div className="relative rounded-full" style={{ width: CIRCLE, height: CIRCLE }}>
           <Glow on={working} color="var(--state-working)" radius="rounded-full" />
           <Flash id={`child:${u.id}`} radius="rounded-full" />
@@ -383,6 +385,7 @@ export const ChildNode = memo(function ChildNode({ data }: NodeProps<ChildNodeT>
             className={cn('flex h-full w-full flex-col items-center justify-center gap-1 rounded-full border-2 bg-card px-3 text-center shadow-xs transition-colors', !preview && 'hover:bg-subtle')}
             style={{ borderColor: `color-mix(in oklch, ${color} 70%, transparent)`, opacity: u.cancelled ? 0.55 : 1 }}
           >
+            {code && <span className="text-[10.5px] leading-none font-semibold text-muted-foreground" data-testid="unit-code">{code}</span>}
             <span className="line-clamp-2 text-[12.5px] leading-tight font-semibold tracking-[-0.01em]">{u.title}</span>
             <span className="text-[10.5px] font-medium" style={{ color }}>
               {stateText}

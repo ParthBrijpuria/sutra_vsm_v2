@@ -7,6 +7,7 @@ import { setObserverUi, useObserverUi } from '@/model/observer-ui'
 import { clock, money } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { FlowData, FlowLane, FlowStep } from '@/source/types'
+import { unitCode, unitLabel } from '@/model/unit-code'
 import { TONE_DOT } from '@/components/project/timeline'
 import { fixText } from '@/lib/mini-md'
 
@@ -196,6 +197,8 @@ function stats(lane: FlowLane): string[] {
 function LaneHead({ lane, state, onDrill, quiet, fallback }: { lane: FlowLane; state: SutraState; onDrill: (id: string) => void; quiet?: boolean; fallback: string | null }) {
   const unit = lane.kind === 'unit' && lane.unit_id ? state.units[lane.unit_id] : null
   const code = lane.kind === 'system' ? (lane.role === 's3*' ? 'S3*' : lane.role?.toUpperCase()) : null
+  // A unit lane leads with its VSM code (S1.2), its name small and grey after it, like "S3" beside S3.
+  const uc = unit ? unitCode(state, unit.id) : null
   const line = lane.card.line ? fixText(lane.card.line) : fallback
   const st = stats(lane)
   return (
@@ -203,8 +206,20 @@ function LaneHead({ lane, state, onDrill, quiet, fallback }: { lane: FlowLane; s
       <div className="flex items-baseline gap-1.5">
         {lane.kind === 'you' && <User className="size-3 shrink-0 self-center text-muted-foreground" />}
         {unit ? (
-          <button type="button" className="min-w-0 truncate text-left text-[12.5px] font-semibold hover:underline" onClick={() => onDrill(unit.id)} title={`Open ${unit.title}'s flow`}>
-            {lane.title}
+          <button
+            type="button"
+            className="flex min-w-0 items-baseline gap-1.5 text-left hover:underline"
+            onClick={() => onDrill(unit.id)}
+            title={`Open ${uc ? `${uc} ` : ''}${unit.title}'s flow`}
+          >
+            {uc ? (
+              <>
+                <span className="shrink-0 text-[12.5px] font-semibold">{uc}</span>
+                <span className="min-w-0 truncate text-[10.5px] text-faint">{unit.title}</span>
+              </>
+            ) : (
+              <span className="min-w-0 truncate text-[12.5px] font-semibold">{lane.title}</span>
+            )}
           </button>
         ) : (
           <span className="min-w-0 truncate text-[12.5px] font-semibold">{lane.title}</span>
@@ -247,14 +262,17 @@ function StepBox({
   state: SutraState
   events: readonly SutraEvent[]
 }) {
-  const text = fixText(step.caption ?? step.title)
-  const sub = step.caption ? step.title : null
+  // In a unit's lane the step's title leads with the unit's code ("S1.2 · start work"), as S5's do ("S5 · intake").
+  const laneCode = lane?.kind === 'unit' ? unitCode(state, lane.unit_id) : null
+  const title = laneCode ? `${laneCode} · ${step.title.replace(/^(Work|Workers|Worker|S1) · /, '')}` : step.title
+  const text = fixText(step.caption ?? title)
+  const sub = step.caption ? title : null
   const inner = useMemo(() => {
     if (!expanded) return []
     const set = new Set(step.event_seqs)
     return events.filter((e) => set.has(e.seq)).map((e) => ({ e, d: describe(e, state) }))
   }, [expanded, step.event_seqs, events, state])
-  const unit = step.unit_id && lane?.kind === 'unit' && step.unit_id !== lane.unit_id ? state.units[step.unit_id]?.title : null
+  const unit = step.unit_id && lane?.kind === 'unit' && step.unit_id !== lane.unit_id ? unitLabel(state, step.unit_id) : null
   return (
     <div
       className={cn(
@@ -273,7 +291,7 @@ function StepBox({
     >
       {step.trouble && <span className={cn('absolute inset-y-0 left-0 w-[3px]', step.trouble === 'red' ? 'bg-failed' : 'bg-blocked')} aria-hidden />}
       <div className="flex items-start gap-1">
-        <button type="button" onClick={onClick} className="min-w-0 flex-1 px-2.5 py-1.5 text-left" title={step.caption ? `${step.caption}\n${step.title}` : step.title}>
+        <button type="button" onClick={onClick} className="min-w-0 flex-1 px-2.5 py-1.5 text-left" title={step.caption ? `${step.caption}\n${title}` : title}>
           {/* The text gets the full width (up to 3 lines; all of it on hover and in the panel); tags go below. */}
           <span className={cn('line-clamp-3 text-[12px] leading-snug', step.trouble === 'red' && 'text-failed', step.kind === 'code' && !step.trouble && 'text-muted-foreground')}>{text}</span>
           {(sub || unit || step.is_split) && (
@@ -331,7 +349,7 @@ export function CodeStepCard({ step, state, events, onClose }: { step: FlowStep;
         <CornerDownRight className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <div className="text-[11px] text-muted-foreground">
-            {step.lane_id.replace('unit:', '')} · {clock(step.ts_start)}
+            {step.lane_id.startsWith('unit:') ? unitLabel(state, step.lane_id.slice(5)) : step.lane_id === 'you' ? 'You' : step.lane_id.toUpperCase()} · {clock(step.ts_start)}
           </div>
           <div className={cn('text-[13px] font-medium', step.trouble === 'red' && 'text-failed')}>{fixText(step.caption ?? step.title)}</div>
         </div>

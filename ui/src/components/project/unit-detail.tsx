@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { unitLabel } from '@/model/unit-code'
 import { Check, CircleDashed, Pause, Play, Square, X } from 'lucide-react'
 import type { AuditResult, Role } from '@/contracts/types'
 import type { SutraState, UnitModel } from '@/model/state'
@@ -37,10 +38,10 @@ export function UnitDetail({ state, projectId, unit, onClose }: { state: SutraSt
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <div className="text-[11px] text-muted-foreground">
-              {parent ? `${parent.title} → ` : 'Root unit · '}
+              {parent ? `${unitLabel(state, parent.id)} → ` : 'Root unit · '}
               {unit.kind === 'viable' ? `viable system · ${unit.children.length} units` : 'leaf unit'}
             </div>
-            <h2 className="mt-0.5 truncate text-[16px] font-semibold tracking-[-0.01em]">{unit.title}</h2>
+            <h2 className="mt-0.5 truncate text-[16px] font-semibold tracking-[-0.01em]">{unitLabel(state, unit.id)}</h2>
           </div>
           <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close unit detail">
             <X />

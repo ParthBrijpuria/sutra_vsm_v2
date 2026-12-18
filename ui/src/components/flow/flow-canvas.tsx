@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { getStore } from '@/store/store'
 import type { FlowData, FlowStep } from '@/source/types'
 import { FlowLanes } from './flow-view'
+import { unitCode } from '@/model/unit-code'
 
 /** VSM | Flow (docs/observer.md 1), over the canvas in both modes. */
 export function ModeSwitch({ projectId, className }: { projectId: string; className?: string }) {
@@ -91,8 +92,16 @@ export function FlowCanvas({
   onPanel: () => void
 }) {
   const ui = useObserverUi(projectId)
-  const chips: { id: string | null; label: string }[] = [{ id: null, label: 'Project' }]
-  for (const l of flow?.lanes ?? []) if (l.kind !== 'you') chips.push({ id: l.lane_id, label: l.kind === 'system' ? (l.role === 's3*' ? 'S3*' : (l.role ?? '').toUpperCase()) : l.title })
+  // A unit's chip: its VSM code, then its name cut short (the full name on hover).
+  const chips: { id: string | null; label: string; name?: string }[] = [{ id: null, label: 'Project' }]
+  for (const l of flow?.lanes ?? []) {
+    if (l.kind === 'you') continue
+    if (l.kind === 'system') chips.push({ id: l.lane_id, label: l.role === 's3*' ? 'S3*' : (l.role ?? '').toUpperCase() })
+    else {
+      const code = l.kind === 'unit' ? unitCode(state, l.unit_id) : null
+      chips.push(code ? { id: l.lane_id, label: code, name: state.units[l.unit_id!]?.title ?? l.title } : { id: l.lane_id, label: l.title })
+    }
+  }
   const you = flow?.lanes.find((l) => l.kind === 'you')
   if (you) chips.push({ id: you.lane_id, label: 'You' })
   return (
@@ -125,13 +134,15 @@ export function FlowCanvas({
             type="button"
             onClick={() => setObserverUi(projectId, { lane: c.id })}
             className={cn(
-              'max-w-[180px] truncate rounded-full border px-2.5 py-0.5 text-[12px] transition-colors',
+              'flex max-w-[200px] items-center gap-1 rounded-full border px-2.5 py-0.5 text-[12px] transition-colors',
               ui.lane === c.id ? 'border-foreground bg-foreground text-background' : 'bg-card text-muted-foreground hover:border-foreground/30 hover:text-foreground',
             )}
             data-testid="lane-chip"
             aria-pressed={ui.lane === c.id}
+            title={c.name ? `${c.label} ${c.name}` : undefined}
           >
-            {c.label}
+            <span className={cn('shrink-0', c.name && 'font-medium')}>{c.label}</span>
+            {c.name && <span className="min-w-0 truncate">{c.name}</span>}
           </button>
         ))}
         <label className={cn('ml-auto flex items-center gap-1.5 text-[12px] text-muted-foreground', ui.lane !== null && 'opacity-50')} title={ui.lane !== null ? 'One lane shows all its steps' : undefined}>
