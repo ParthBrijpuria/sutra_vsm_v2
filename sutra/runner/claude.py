@@ -203,8 +203,16 @@ class ClaudeCodeRunner:
     async def _run_once(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool,
                         builder: StepBuilder | None = None) -> tuple[AgentResult, str]:
         """One CLI process. Returns the parsed result and the raw output (for recovery checks)."""
+        try:
+            command = self.command()
+        except ClaudeNotFound:
+            # Sutra starts without Claude Code (its setup screen says what to do); a call before then fails cleanly,
+            # as AUTH so it isn't retried. Looked up again on the next call, so installing it needs no restart of runs.
+            return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.AUTH,
+                               error="Claude Code isn't installed. Install it and log in (Sutra's setup screen shows "
+                                     "how), then retry."), ""
         files = self._write_session_files(spec, write_roots=await self._write_roots(spec))
-        argv = self.command() + self.build_args(spec, turn, resume=resume, files=files)
+        argv = command + self.build_args(spec, turn, resume=resume, files=files)
         started = time.monotonic()
         try:
             proc = await asyncio.create_subprocess_exec(

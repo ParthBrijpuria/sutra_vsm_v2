@@ -350,3 +350,16 @@ def test_process_job_refuses_its_own_process_group():
     finally:
         child.kill()
         child.wait()
+
+
+async def test_a_call_without_claude_installed_fails_cleanly(tmp_path, monkeypatch):
+    """Sutra starts without Claude Code; a turn before setup is an AUTH result (not retried), never an exception."""
+    import sutra.runner.claude as claude_mod
+
+    monkeypatch.setattr(claude_mod.shutil, "which", lambda name: None)
+    r = ClaudeCodeRunner(InMemoryEventStore(), state_dir=tmp_path / "state")
+    try:
+        result = await r.run_turn(make_spec(cwd=str(tmp_path)), AgentTurn(prompt="p"), resume=False)
+    finally:
+        await r.aclose()
+    assert not result.ok and result.error_kind == RunErrorKind.AUTH and "isn't installed" in result.error

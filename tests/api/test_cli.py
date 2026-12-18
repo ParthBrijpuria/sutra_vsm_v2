@@ -31,13 +31,32 @@ def test_logged_in_detection(monkeypatch, tmp_path):
     assert health._has_credentials()
 
 
-def test_main_refuses_to_start_without_cli(monkeypatch, capsys):
+def test_main_starts_with_claude_missing(monkeypatch, capsys, tmp_path):
+    """No Claude Code: the steps go to the terminal and the server starts anyway (the UI's setup screen takes over)."""
     async def missing():
         return HealthStatus(claude_cli_found=False, logged_in=False, detail="The Claude Code CLI was not found.")
 
+    served = {}
+
+    class FakeServices:
+        ui_dir = None
+        update = None
+
+        def __init__(self):
+            self.on_shutdown = []
+
+    monkeypatch.setenv("SUTRA_VSM_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("SUTRA_VSM_NO_UPDATE_CHECK", "1")
     monkeypatch.setattr(cli, "check_claude_cli", missing)
-    assert cli.main(["--no-browser"]) == 1
-    assert "can't start" in capsys.readouterr().err
+    monkeypatch.setattr(cli, "build_services", lambda home=None, fake_script=None: FakeServices())
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda app, **k: served.update(k))
+    monkeypatch.setattr("sutra.api.app.create_app", lambda services: "app")
+    assert cli.main(["--no-browser", "--port", "8399"]) == 0
+    assert served["port"] == 8399
+    err = capsys.readouterr().err
+    assert "Install Claude Code" in err and "starts anyway" in err
 
 
 def test_settings_and_registry_files(tmp_path):

@@ -2,6 +2,8 @@
 
     sutra-vsm [--version] [--host 127.0.0.1] [--port N] [--no-browser] [--skip-check] [--fake [SCRIPT]]
 
+If Claude Code is missing or logged out it prints the setup steps and starts anyway: the UI's setup screen takes over.
+
 Without --port it listens on 8321, or the next free port if that one is taken, and prints the URL.
 Data lives in ~/.sutra-vsm (SUTRA_VSM_HOME overrides); the first start copies ~/.sutra into it.
 
@@ -142,7 +144,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=None,
                         help=f"the port to listen on (default {DEFAULT_PORT}, or the next free one)")
     parser.add_argument("--no-browser", action="store_true", help="don't open the browser")
-    parser.add_argument("--skip-check", action="store_true", help="start even if the Claude CLI check fails")
+    parser.add_argument("--skip-check", action="store_true",
+                        help="don't print the Claude Code setup steps (Sutra starts either way)")
     parser.add_argument("--fake", nargs="?", const=DEMO, default=None, metavar="SCRIPT",
                         help="no Claude CLI: a demo runner that completes any goal, or a FakeRunner script")
     args = parser.parse_args(argv)
@@ -155,10 +158,16 @@ def main(argv: list[str] | None = None) -> int:
         health = asyncio.run(check_claude_cli())
         if health.claude_cli_found:
             print(f"Claude Code CLI {health.claude_cli_version or '(version unknown)'}")
-        if not (health.claude_cli_found and health.logged_in):
-            print(f"Sutra can't start: {health.detail}", file=sys.stderr)
-            if not args.skip_check:
-                return 1
+        if not (health.claude_cli_found and health.logged_in) and not args.skip_check:
+            # Start anyway: the browser opens on the setup screen (/api/setup), which walks through the same steps.
+            from sutra.api.release import setup_steps
+
+            installed = health.claude_cli_found
+            print(f"Claude Code isn't ready: {health.detail}", file=sys.stderr)
+            for i, step in enumerate(setup_steps(installed, bool(health.logged_in) if installed else None), 1):
+                print(f"  {i}. {step}", file=sys.stderr)
+            print("Sutra starts anyway and shows these steps in the browser; agents run once Claude Code is ready.",
+                  file=sys.stderr)
 
     import uvicorn
 
