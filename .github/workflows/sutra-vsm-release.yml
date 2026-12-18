@@ -1,0 +1,241 @@
+# Build the sutra-vsm wheel (with the UI inside) and attach it to a GitHub Release (docs/packaging.md).
+# Modelled on sankalpasawa/sutra's sutra-pro-release-wheel.yml.
+#
+# THE SAME FILE WORKS IN TWO REPOSITORIES: APP_DIR is where the app lives, `.` here and `sutra-vsm` in
+# sankalpasawa/sutra. Nothing else changes when it moves.
+#
+# TAGS. sutra-vsm-vX.Y.Z, or sutra-vsm-vX.Y.Z-<suffix> (rc.1, beta.2, ...) for a PRERELEASE. The X.Y.Z must equal
+# [project].version in pyproject.toml: a prerelease ships the target version's wheel. A release is never marked Latest:
+# in sankalpasawa/sutra /releases/latest belongs to the older product.
+#
+# ORDER. guard (tag vs pyproject) -> build (UI, pytest, wheel) -> smoke (install the wheel in a fresh venv on Linux,
+# macOS and Windows; it must print its version and serve the API and the UI) -> release (wheel + .sha256). A wheel that
+# fails the smoke test is never attached.
+#
+# A tag can hold shell metacharacters, so it reaches scripts only through env:, quoted, never as ${{ }} in script text.
+name: sutra-vsm-release
+
+on:
+  push:
+    tags: ["sutra-vsm-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build and attach the wheel to (must already exist)"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  APP_DIR: "."
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: sutra-vsm-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag must match pyproject.toml
+        id: tag
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in
+            sutra-vsm-v*) ;;
+            *) echo "::error::the tag must start with sutra-vsm-v"; exit 1 ;;
+          esac
+          full="${TAG#sutra-vsm-v}"
+          version="${full%%-*}"
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::the tag's version is not X.Y.Z[-suffix]"; exit 1; }
+          declared="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          [ "$version" = "$declared" ] || { echo "::error::tag says $version but pyproject.toml says $declared"; exit 1; }
+          if [ "$full" != "$version" ]; then prerelease=true; else prerelease=false; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "version $version, prerelease $prerelease"
+
+      - name: A dispatched tag must already exist
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null || { echo "::error::tag $TAG does not exist"; exit 1; }
+
+  build:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ${{ env.APP_DIR }}/ui/package-lock.json
+
+      - name: Build the UI into the package (sutra/api/static; not in git)
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          set -euo pipefail
+          (cd ui && npm ci --no-audit --no-fund && npm run build)
+          rm -rf sutra/api/static
+          cp -R ui/dist sutra/api/static
+          test -f sutra/api/static/index.html
+
+      - name: Tests
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          SUTRA_VSM_NO_UPDATE_CHECK: "1"
+        run: |
+          git config --global user.name "sutra-vsm ci"
+          git config --global user.email "ci@example.invalid"
+          uv sync --locked --python "$PYTHON_VERSION"
+          uv run pytest -q
+
+      - name: Build the wheel
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          uv build
+          wheel="dist/sutra_vsm-$VERSION-py3-none-any.whl"
+          test -f "$wheel" || { echo "::error::expected $wheel"; ls dist; exit 1; }
+          # everything the app reads at runtime is inside
+          python3 - "$wheel" <<'PY'
+          import sys, zipfile
+          names = set(zipfile.ZipFile(sys.argv[1]).namelist())
+          need = ["sutra/api/static/index.html", "sutra/prompts/s5.md", "sutra/prompts/observer_ask.md", "sutra/cli.py"]
+          missing = [n for n in need if n not in names]
+          if missing:
+              sys.exit(f"missing from the wheel: {missing}")
+          print(f"{len(names)} files, all required ones present")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: ${{ env.APP_DIR }}/dist/*.whl
+          if-no-files-found: error
+
+  smoke:
+    name: smoke (${{ matrix.os }})
+    needs: [guard, build]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel
+          path: wheel
+
+      - name: Install the wheel in a fresh venv, start it, ask it for its version and its UI
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+          SUTRA_VSM_NO_UPDATE_CHECK: "1"
+        run: |
+          set -euo pipefail
+          uv venv "$RUNNER_TEMP/fresh" --python "$PYTHON_VERSION"
+          bin="$RUNNER_TEMP/fresh/bin"; ext=""
+          if [ "$RUNNER_OS" = Windows ]; then bin="$RUNNER_TEMP/fresh/Scripts"; ext=".exe"; fi
+          uv pip install --python "$bin/python$ext" wheel/*.whl
+          cd "$RUNNER_TEMP"
+          got="$("$bin/sutra-vsm$ext" --version)"
+          [ "$got" = "sutra-vsm $VERSION" ] || { echo "::error::--version said '$got'"; exit 1; }
+          export SUTRA_VSM_HOME="$RUNNER_TEMP/home"
+          "$bin/sutra-vsm$ext" --no-browser --skip-check > server.log 2>&1 &
+          server=$!
+          ok=""
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8321/api/version > version.json 2>/dev/null; then ok=1; break; fi
+            sleep 1
+          done
+          cat server.log
+          [ -n "$ok" ] || { echo "::error::the server did not answer on 8321"; kill "$server" || true; exit 1; }
+          cat version.json; echo
+          grep -q "\"version\":\"$VERSION\"" version.json || { echo "::error::/api/version is wrong"; kill "$server" || true; exit 1; }
+          curl -fsS http://127.0.0.1:8321/ > index.html
+          grep -q 'id="root"' index.html || { echo "::error::/ did not return the UI"; kill "$server" || true; exit 1; }
+          curl -fsS http://127.0.0.1:8321/api/setup; echo
+          curl -fsS http://127.0.0.1:8321/api/update; echo
+          kill "$server" || true
+
+  release:
+    needs: [guard, build, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel
+          path: release
+
+      - name: Checksums
+        working-directory: release
+        run: |
+          set -euo pipefail
+          for f in *.whl; do sha256sum "$f" > "$f.sha256"; done
+          ls -l; cat *.sha256
+
+      - name: Install links
+        id: links
+        run: |
+          set -euo pipefail
+          dir="${APP_DIR#./}"; dir="${dir%/}"
+          [ "$dir" = "." ] && dir=""
+          base="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main${dir:+/$dir}"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Sutra VSM ${{ inputs.tag || github.ref_name }}
+          make_latest: "false"
+          prerelease: ${{ needs.guard.outputs.prerelease == 'true' }}
+          fail_on_unmatched_files: true
+          files: |
+            release/*.whl
+            release/*.whl.sha256
+          body: |
+            Sutra VSM runs on your computer: a local web app (127.0.0.1 only) that turns a goal into a self-organising
+            team of Claude Code agents. Your data stays in `~/.sutra-vsm`. It needs the `claude` command, logged in.
+
+            **Install or upgrade** (installs uv if needed, then the `sutra-vsm` command):
+
+            - macOS / Linux: `curl -fsSL ${{ steps.links.outputs.base }}/install.sh | sh`
+            - Windows (PowerShell): `irm ${{ steps.links.outputs.base }}/install.ps1 | iex`
+
+            Then run `sutra-vsm`; it opens your browser.
+
+            Or with uv directly: `uv tool install --python 3.12 https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag || github.ref_name }}/sutra_vsm-${{ needs.guard.outputs.version }}-py3-none-any.whl`
+
+            Each file has a `.sha256` next to it.
