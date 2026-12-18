@@ -80,7 +80,9 @@ export function SetupScreen({ onContinue }: { onContinue: () => void }) {
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted-foreground">
           Sutra runs its agents through Claude Code on this computer, with your own Claude account. {what}.
         </p>
-        {setup.claude_version && <p className="tabular mt-1 text-[11.5px] text-faint">Found Claude Code {setup.claude_version}</p>}
+        {setup.claude_version && (
+          <p className="tabular mt-1 text-[11.5px] text-faint">Found Claude Code {setup.claude_version.replace(/\s*\(Claude Code\)\s*$/i, '')}</p>
+        )}
         {setup.steps.length > 0 && (
           <ol className="mt-5 space-y-2.5" data-testid="setup-steps">
             {setup.steps.map((s, i) => (
@@ -107,13 +109,13 @@ export function SetupScreen({ onContinue }: { onContinue: () => void }) {
 
 /**
  * The server sets commands off with two spaces ("run  claude  in PowerShell"), not backticks: show those
- * parts as code. A step that already has backticks is left as it is.
+ * parts as code, and slash commands ("type /exit") too. A step that already has backticks is left as it is.
  */
 function stepMarkdown(step: string): string {
   if (step.includes('`')) return step
   return step
     .split(/ {2,}/)
-    .map((part, i) => (i % 2 ? `\`${part.trim()}\`` : part))
+    .map((part, i) => (i % 2 ? `\`${part.trim()}\`` : part.replace(/(^|\s)(\/[a-z][\w-]*)/gi, '$1`$2`')))
     .join(' ')
 }
 
