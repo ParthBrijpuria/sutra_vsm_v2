@@ -51,10 +51,15 @@ def pick_port(host: str, start: int = DEFAULT_PORT, tries: int = PORT_TRIES) -> 
     raise SystemExit(f"No free port between {start} and {start + tries - 1}; pass --port.")
 
 
-def find_ui_dir() -> Path | None:
-    """The built UI: packaged inside sutra (Phase 3), or the repo's ui/dist while developing."""
-    here = Path(__file__).resolve().parent
-    for candidate in (here / "api" / "static", here.parent / "ui" / "dist"):
+def find_ui_dir(package_dir: Path | None = None) -> Path | None:
+    """The built UI to serve. One rule: a source checkout's `ui/dist` wins; `sutra/api/static` is only for the wheel.
+
+    In a checkout `ui/dist` is what `npm run build` keeps current, while `sutra/api/static` is a gitignored copy
+    that a local wheel build can leave behind (stale the next day). An installed wheel has no `ui/dist` beside the
+    package, so there the packaged copy is used.
+    """
+    here = (package_dir or Path(__file__).resolve().parent)
+    for candidate in (here.parent / "ui" / "dist", here / "api" / "static"):
         if (candidate / "index.html").exists():
             return candidate
     return None

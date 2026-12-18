@@ -207,3 +207,14 @@ def test_pick_port_skips_a_taken_one():
 def test_runtime_data_dirs_exist():
     assert (prompts_dir() / "s5.md").is_file() and (prompts_dir() / "observer_ask.md").is_file()
     assert fake_scripts_dir().is_dir()
+
+
+def test_ui_dir_prefers_the_checkouts_ui_dist(tmp_path):
+    pkg = tmp_path / "sutra"
+    static, dist = pkg / "api" / "static", tmp_path / "ui" / "dist"
+    static.mkdir(parents=True)
+    (static / "index.html").write_text("packaged")
+    assert cli.find_ui_dir(pkg) == static  # an installed wheel: only the packaged copy
+    dist.mkdir(parents=True)
+    (dist / "index.html").write_text("fresh")
+    assert cli.find_ui_dir(pkg) == dist  # a checkout: ui/dist, even with a leftover static copy
