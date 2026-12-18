@@ -7,6 +7,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import os
+
 import pytest
 
 from sutra.core.api import AgentStep, StreamMessage
@@ -97,7 +99,8 @@ def test_non_json_and_unknown_lines_are_ignored():
     ("Bash", {"command": "npm test -- --watch=false", "description": "run tests"}, "npm test -- --watch=false"),
     ("PowerShell", {"command": "Get-ChildItem\n  -Recurse"}, "Get-ChildItem -Recurse"),
     ("Read", {"file_path": "C:/work/rec/src/app.py"}, "read src/app.py"),
-    ("Read", {"file_path": "C:\\work\\rec\\src\\app.py"}, "read src/app.py"),
+    pytest.param("Read", {"file_path": "C:\\work\\rec\\src\\app.py"}, "read src/app.py",
+                 marks=pytest.mark.skipif(os.name != "nt", reason="backslash paths come only from the Windows CLI")),
     ("Read", {"file_path": "C:/elsewhere/x.txt"}, "read C:/elsewhere/x.txt"),
     ("Write", {"file_path": "C:/work/rec/output/index.html", "content": "<html>"}, "write output/index.html"),
     ("Edit", {"file_path": "C:/work/rec/a.py", "old_string": "a", "new_string": "b"}, "edit a.py"),

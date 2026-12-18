@@ -67,10 +67,13 @@ class ProcessJob:
         if IS_WINDOWS:
             return self._handle is not None and _win_assign(self._handle, pid)
         try:
-            self._pgid = os.getpgid(pid)
-            return True
+            pgid = os.getpgid(pid)
         except OSError:
             return False
+        if pgid == os.getpgrp():  # not started in its own session: killing the group would kill Sutra too
+            return False
+        self._pgid = pgid
+        return True
 
     def close(self) -> None:
         """Kill every process still in the job. Idempotent."""

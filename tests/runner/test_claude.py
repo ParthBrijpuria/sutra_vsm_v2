@@ -40,6 +40,7 @@ def test_connector_disallow_list():
     assert got == ["mcp__claude_ai_Slack"]
 
 
+@pytest.mark.skipif(os.name != "nt", reason="npm's .CMD shims exist only on Windows")
 def test_shim_resolution(tmp_path):
     exe = tmp_path / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
     exe.parent.mkdir(parents=True)
@@ -161,7 +162,10 @@ from runner_alive import alive as _alive  # noqa: E402
 
 def test_cwd_slug_matches_the_cli():
     # Verified on the real CLI: every non-alphanumeric character becomes '-'.
-    assert cwd_slug("C:\\Users\\Parth\\Desktop\\sutra_vsm_2") == "C--Users-Parth-Desktop-sutra-vsm-2"
+    if os.name == "nt":
+        assert cwd_slug("C:\\Users\\Parth\\Desktop\\sutra_vsm_2") == "C--Users-Parth-Desktop-sutra-vsm-2"
+    else:
+        assert cwd_slug("/home/parth/sutra_vsm_2") == "-home-parth-sutra-vsm-2"
 
 
 async def test_first_turn_retry_resumes_an_existing_session(runner, tmp_path, monkeypatch):
@@ -309,22 +313,40 @@ async def test_processes_a_turn_starts_do_not_outlive_it(runner, tmp_path, monke
 
 
 def test_process_job_kills_only_its_own_tree():
-    """Closing one job leaves an unrelated process alone (no kills by name or pattern)."""
+    """Closing one job kills its tree and leaves an unrelated process alone (no kills by name or pattern)."""
     import subprocess
 
-    from sutra.runner.procs import ProcessJob
+    from sutra.runner.procs import ProcessJob, new_group_kwargs
 
-    mine = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    sleep = [sys.executable, "-c", "import time; time.sleep(60)"]
+    mine = subprocess.Popen(sleep, **new_group_kwargs())  # spawned the way the runner spawns the CLI
+    other = subprocess.Popen(sleep, **new_group_kwargs())
     try:
         job = ProcessJob()
-        assert job.assign(mine.pid) or os.name != "nt"
+        assert job.assign(mine.pid)
         job.close()
         job.close()  # idempotent
-        if os.name == "nt":
-            assert mine.wait(timeout=10) is not None
+        assert mine.wait(timeout=10) is not None
         assert other.poll() is None
     finally:
         for p in (mine, other):
             p.kill()
             p.wait()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="process groups are POSIX")
+def test_process_job_refuses_its_own_process_group():
+    """A child left in Sutra's own process group is never assigned: killing that group would kill Sutra."""
+    import subprocess
+
+    from sutra.runner.procs import ProcessJob
+
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])  # no new session
+    try:
+        job = ProcessJob()
+        assert job.assign(child.pid) is False
+        job.close()  # kills nothing, least of all this test
+        assert child.poll() is None
+    finally:
+        child.kill()
+        child.wait()

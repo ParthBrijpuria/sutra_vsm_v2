@@ -110,8 +110,8 @@ jobs:
           git config --global user.name "sutra-vsm ci"
           git config --global user.email "ci@example.invalid"
           uv sync --locked --python "$PYTHON_VERSION"
-          # -v names each test as it runs; a test stuck for 120 s dumps every thread's stack
-          uv run pytest -v -o faulthandler_timeout=120 -o log_cli=false
+          # a test stuck for 60 s fails with its name and stack instead of eating the job
+          uv run pytest -q --timeout=60
 
       - name: Build the wheel
         working-directory: ${{ env.APP_DIR }}
