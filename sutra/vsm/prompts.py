@@ -14,8 +14,9 @@ from functools import lru_cache
 from pathlib import Path
 
 from sutra.core.domain import Role
+from sutra.resources import prompts_dir
 
-PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts"
+PROMPTS_DIR = prompts_dir()  # sutra/prompts in the wheel, prompts/ in a checkout
 
 ROLE_FILES: dict[Role, str] = {
     Role.S5: "s5.md",

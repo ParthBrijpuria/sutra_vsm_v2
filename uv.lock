@@ -1167,7 +1167,7 @@ wheels = [
 ]
 
 [[package]]
-name = "sutra"
+name = "sutra-vsm"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

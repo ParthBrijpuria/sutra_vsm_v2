@@ -1,6 +1,8 @@
-"""Sutra's home folder (`~/.sutra/`): user settings (Q53) and the projects registry (Q48).
+"""Sutra's home folder (`~/.sutra-vsm/`): user settings (Q53) and the projects registry (Q48).
 
-`SUTRA_HOME` overrides the location (tests, portable installs). Files are written atomically
+`SUTRA_VSM_HOME` overrides the location (`SUTRA_HOME` too, for tests and older setups). On the first
+start without an override, `copy_legacy_home` copies `~/.sutra` (the folder before packaging,
+docs/packaging.md) into it; `~/.sutra` itself is never moved or deleted. Files are written atomically
 (temp file + replace) so a crash never leaves half a JSON file behind.
 """
 
@@ -17,7 +19,34 @@ from sutra.core.settings import Settings
 
 
 def sutra_home() -> Path:
-    return Path(os.environ.get("SUTRA_HOME") or Path.home() / ".sutra")
+    return Path(os.environ.get("SUTRA_VSM_HOME") or os.environ.get("SUTRA_HOME") or Path.home() / ".sutra-vsm")
+
+
+def copy_legacy_home(home: Path, legacy: Path | None = None) -> bool:
+    """Copy `~/.sutra` to `home` once, when `home` doesn't exist yet. True if it copied.
+
+    The copy goes to a temporary sibling first and is renamed into place, so a crash halfway
+    leaves no half-filled home behind (the next start copies again). The old folder is only read.
+    """
+    legacy = legacy if legacy is not None else Path.home() / ".sutra"
+    if home.exists() or not legacy.is_dir():
+        return False
+    import shutil
+
+    tmp = home.with_name(home.name + ".copying")
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(legacy, tmp)
+    import time
+
+    for attempt in range(10):  # Windows: a virus scanner can hold the fresh copy open for a moment
+        try:
+            os.replace(tmp, home)
+            return True
+        except PermissionError:
+            time.sleep(0.2 * (attempt + 1))
+    shutil.copytree(tmp, home)  # still held: copy again in place rather than fail the start
+    shutil.rmtree(tmp, ignore_errors=True)
+    return True
 
 
 def _write_atomic(path: Path, text: str) -> None:

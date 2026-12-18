@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from sutra.observer.documents import Answer, CaptionBatch, CallSummary, LaneCard, StepCaption
+from sutra.resources import prompts_dir
 
-PROMPTS = Path(__file__).resolve().parents[2] / "prompts"
+PROMPTS = prompts_dir()  # sutra/prompts in the wheel, prompts/ in a checkout
 CAPTION_MODEL = "haiku"
 ASK_MODEL = "sonnet"
 CAPTION_MAX_USD = 0.05

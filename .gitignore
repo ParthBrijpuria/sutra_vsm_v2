@@ -8,3 +8,4 @@ ui/dist/
 *.egg-info/
 dist/
 Pasted text.txt
+sutra/api/static/

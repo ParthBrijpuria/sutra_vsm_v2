@@ -34,11 +34,12 @@ from sutra.core.protocols import AgentResult, AgentSessionSpec, AgentTurn, RunEr
 from sutra.core.tools import PERMISSION_TOOL
 from sutra.mcp.handlers import SutraToolHandlers, ToolContext
 from sutra.mcp.permissions import PermissionBridge
+from sutra.resources import fake_scripts_dir
 
 MATCH_KEYS = {"role", "unit_id", "project_id", "resume", "purpose", "prompt_contains", "has_schema"}
 STEP_KEYS = {"match", "result", "tool_calls", "repeat", "delay_ms", "note"}
 
-SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "fake_cli" / "scripts"
+SCRIPTS_DIR = fake_scripts_dir()  # sutra/runner/fake_scripts in the wheel
 
 
 class ScriptError(ValueError):

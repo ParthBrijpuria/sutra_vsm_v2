@@ -1,6 +1,9 @@
-"""The `sutra` command (Q46): check the Claude CLI, start the server, open the browser.
+"""The `sutra-vsm` command (Q46, docs/packaging.md): check the Claude CLI, start the server, open the browser.
 
-    sutra [--host 127.0.0.1] [--port 8321] [--no-browser] [--skip-check] [--fake [SCRIPT]]
+    sutra-vsm [--version] [--host 127.0.0.1] [--port N] [--no-browser] [--skip-check] [--fake [SCRIPT]]
+
+Without --port it listens on 8321, or the next free port if that one is taken, and prints the URL.
+Data lives in ~/.sutra-vsm (SUTRA_VSM_HOME overrides); the first start copies ~/.sutra into it.
 
 Everything runs in one local process: the engine, the API, the Sutra MCP relay and the UI.
 `--fake` replaces the Claude CLI, for UI development and the e2e tests. On its own it uses the
@@ -14,17 +17,38 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
+import socket
 import sys
 import threading
 import webbrowser
 from pathlib import Path
 
 from sutra.api.health import check_claude_cli
-from sutra.api.home import ProjectRegistry, load_settings, sutra_home
+from sutra import __version__
+from sutra.api.home import ProjectRegistry, copy_legacy_home, load_settings, sutra_home
 
 DEFAULT_PORT = 8321
+PORT_TRIES = 50
 DEMO = "demo"  # `--fake` with no script: the DemoRunner
 log = logging.getLogger("sutra")
+
+
+def port_is_free(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind((host, port))
+        except OSError:
+            return False
+    return True
+
+
+def pick_port(host: str, start: int = DEFAULT_PORT, tries: int = PORT_TRIES) -> int:
+    """`start`, or the next free port after it."""
+    for port in range(start, start + tries):
+        if port_is_free(host, port):
+            return port
+    raise SystemExit(f"No free port between {start} and {start + tries - 1}; pass --port.")
 
 
 def find_ui_dir() -> Path | None:
@@ -107,9 +131,11 @@ def build_services(home: Path | None = None, fake_script: str | None = None):
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="sutra", description="Run Sutra locally and open it in your browser.")
+    parser = argparse.ArgumentParser(prog="sutra-vsm", description="Run Sutra VSM locally and open it in your browser.")
+    parser.add_argument("--version", action="version", version=f"sutra-vsm {__version__}")
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--port", type=int, default=None,
+                        help=f"the port to listen on (default {DEFAULT_PORT}, or the next free one)")
     parser.add_argument("--no-browser", action="store_true", help="don't open the browser")
     parser.add_argument("--skip-check", action="store_true", help="start even if the Claude CLI check fails")
     parser.add_argument("--fake", nargs="?", const=DEMO, default=None, metavar="SCRIPT",
@@ -133,14 +159,24 @@ def main(argv: list[str] | None = None) -> int:
 
     from sutra.api.app import create_app
 
-    services = build_services(fake_script=args.fake)
+    home = sutra_home()
+    overridden = bool(os.environ.get("SUTRA_VSM_HOME") or os.environ.get("SUTRA_HOME"))
+    if not overridden and copy_legacy_home(home):  # a chosen home starts as it is
+        print(f"Copied your Sutra data from {Path.home() / '.sutra'} to {home} (the old folder is untouched).")
+    port = args.port if args.port is not None else pick_port(args.host)
+    services = build_services(home, fake_script=args.fake)
     if services.ui_dir is None:
         print("The UI isn't built (run `npm run build` in ui/); the API still works.", file=sys.stderr)
-    url = f"http://{args.host}:{args.port}"
+    from sutra.api.release import UpdateChecker
+
+    services.update = UpdateChecker()
+    services.update.start()  # at start, then every 6 hours; silent when offline
+    services.on_shutdown.append(services.update.stop)
+    url = f"http://{args.host}:{port}"
     print(f"Sutra is running at {url}  (Ctrl+C to stop)")
     if not args.no_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    uvicorn.run(create_app(services), host=args.host, port=args.port, log_level="warning")
+    uvicorn.run(create_app(services), host=args.host, port=port, log_level="warning")
     return 0
 
 

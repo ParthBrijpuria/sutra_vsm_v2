@@ -73,7 +73,7 @@ def test_build_services_fake_mode_uses_the_scripted_runner(tmp_path):
     assert len(services.engine.drivers) > 0
 
 
-def test_fake_mode_skips_the_cli_check(monkeypatch):
+def test_fake_mode_skips_the_cli_check(monkeypatch, tmp_path):
     async def never():
         raise AssertionError("the CLI check must not run in fake mode")
 
@@ -81,10 +81,18 @@ def test_fake_mode_skips_the_cli_check(monkeypatch):
 
     class FakeServices:
         ui_dir = None
+        update = None
 
-    def build(fake_script=None):
+        def __init__(self):
+            self.on_shutdown = []
+
+    def build(home=None, fake_script=None):
         started["fake"] = fake_script
+        started["home"] = home
         return FakeServices()
+
+    monkeypatch.setenv("SUTRA_VSM_HOME", str(tmp_path / "home"))  # never the real ~/.sutra-vsm
+    monkeypatch.setenv("SUTRA_VSM_NO_UPDATE_CHECK", "1")
 
     monkeypatch.setattr(cli, "check_claude_cli", never)
     monkeypatch.setattr(cli, "build_services", build)
@@ -93,7 +101,7 @@ def test_fake_mode_skips_the_cli_check(monkeypatch):
     monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
     monkeypatch.setattr("sutra.api.app.create_app", lambda services: None)
     assert cli.main(["--no-browser", "--fake"]) == 0
-    assert started["fake"] == "demo"
+    assert started["fake"] == "demo" and started["home"] == tmp_path / "home"
 
 
 def test_bare_fake_uses_the_demo_runner(tmp_path):

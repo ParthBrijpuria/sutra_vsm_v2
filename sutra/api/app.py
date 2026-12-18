@@ -76,6 +76,7 @@ class Services:
     on_shutdown: list[Callable[[], Any]] = field(default_factory=list)
     run_listeners: set[Callable[[RunOutput], None]] = field(default_factory=set)
     observer: Any = None  # sutra.observer.service.Observer; one without a runner (never calls the CLI) if None
+    update: Any = None  # sutra.api.release.UpdateChecker (docs/packaging.md); none checks nothing
 
     def publish_run_output(self, chunk: RunOutput) -> None:
         """The deliverable runner's `on_output`: hand each chunk to every open stream (never an event)."""
@@ -705,6 +706,11 @@ def create_app(services: Services) -> FastAPI:
             if pump is not None:
                 pump.cancel()
             sub.close()
+
+    # ------------------------------------------------------------ version, setup, update (docs/packaging.md)
+    from sutra.api.release import release_router
+
+    app.include_router(release_router(services))
 
     # ------------------------------------------------------------ the built UI
     if services.ui_dir is not None and (services.ui_dir / "index.html").exists():

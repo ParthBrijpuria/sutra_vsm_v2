@@ -1,5 +1,5 @@
 [project]
-name = "sutra"
+name = "sutra-vsm"
 version = "0.1.0"
 description = "A self-organising multi-agent system built on Stafford Beer's Viable System Model"
 readme = "README.md"
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
-sutra = "sutra.cli:main"
+sutra-vsm = "sutra.cli:main"
 
 [dependency-groups]
 dev = [
@@ -28,8 +28,20 @@ dev = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# The wheel carries everything the app reads at runtime (docs/packaging.md). The import package stays `sutra`.
+# The built UI (sutra/api/static) is made by CI and gitignored, so it is listed as an artifact; the prompts and the
+# fake CLI scripts stay where they are in the repo and are copied into the package (sutra/resources.py finds either).
 [tool.hatch.build.targets.wheel]
 packages = ["sutra"]
+artifacts = ["sutra/api/static/**"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"prompts" = "sutra/prompts"
+"fixtures/fake_cli/scripts" = "sutra/runner/fake_scripts"
+
+[tool.hatch.build.targets.sdist]
+include = ["sutra", "prompts", "fixtures/fake_cli/scripts", "README.md", "pyproject.toml"]
+artifacts = ["sutra/api/static/**"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
