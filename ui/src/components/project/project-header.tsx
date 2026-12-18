@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { projectTitle } from '@/lib/format'
 import { ChevronLeft, FastForward, MoreHorizontal, Pause, Play, RotateCcw, Square } from 'lucide-react'
 import type { SutraState } from '@/model/state'
 import type { ProjectEntry } from '@/store/store'
@@ -63,7 +64,7 @@ export function ProjectHeader({ state, entry }: { state: SutraState; entry: Proj
       </Button>
       <div className="flex min-w-0 items-center gap-2.5">
         <h1 className="truncate text-[14px] font-semibold tracking-[-0.01em]" title={p.goal}>
-          {p.name || p.goal}
+          {projectTitle(p.name || p.goal)}
         </h1>
         <StatusPill status={p.status} paused={p.paused} />
         {entry.cursor !== null && (

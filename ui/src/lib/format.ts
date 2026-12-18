@@ -50,3 +50,17 @@ export function pct(v: number): string {
 export function plural(n: number, word: string, many = `${word}s`) {
   return `${n} ${n === 1 ? word : many}`
 }
+
+/**
+ * A project title for display: a goal pasted with markdown markers ("> Build…", "# Plan…", "- …") or wrapped
+ * in quotes reads cleanly. Display only; the stored name and goal stay as typed.
+ */
+export function projectTitle(text: string | null | undefined): string {
+  let t = (text ?? '').trim()
+  for (let prev = ''; prev !== t; ) {
+    prev = t
+    t = t.replace(/^(?:>+\s*|#+\s+|[-*]\s+)+/, '').trim()
+    t = t.replace(/^["'“‘`]+|["'”’`]+$/g, '').trim()
+  }
+  return t || (text ?? '').trim()
+}

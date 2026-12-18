@@ -1,4 +1,5 @@
 import { useMemo, useSyncExternalStore } from 'react'
+import { projectTitle } from '@/lib/format'
 import type { ProjectStatus, ProjectSummary } from '@/contracts/types'
 import { EVENT_SOURCE } from '@/config'
 import type { SutraEvent } from '@/model/events'
@@ -285,7 +286,7 @@ export function sidebarItem(id: string, s: SutraState | null, summary?: ProjectS
     const pending = summary?.needs_approval ?? 0
     return {
       id,
-      name: summary?.name ?? id,
+      name: projectTitle(summary?.name) || id,
       goal: summary?.goal ?? '',
       status,
       section: pending > 0 ? 'approval' : status === 'failed' ? 'failed' : status === 'ready' ? 'ready' : 'running',
@@ -298,7 +299,7 @@ export function sidebarItem(id: string, s: SutraState | null, summary?: ProjectS
   const status = s.project.status
   return {
     id,
-    name: s.project.name || summary?.name || id,
+    name: projectTitle(s.project.name || summary?.name) || id,
     goal: s.project.goal,
     status,
     section: pending > 0 ? 'approval' : status === 'failed' ? 'failed' : status === 'ready' ? 'ready' : 'running',

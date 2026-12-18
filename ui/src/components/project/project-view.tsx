@@ -22,6 +22,7 @@ import { CodeStepCard, selectStep } from '@/components/flow/flow-view'
 import { AskDock } from '@/components/flow/ask'
 import { useFlow } from '@/components/flow/use-flow'
 import { unitLabel } from '@/model/unit-code'
+import { projectTitle } from '@/lib/format'
 import { SplitDialog, SplitBadge } from './split-card'
 import type { FlowStep } from '@/source/types'
 
@@ -29,6 +30,15 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
   const { projectId } = route
   const entry = useProjectEntry(projectId)
   const state = useProjectState(projectId)
+  // The browser tab names the project (cleaned for display, as in the header and sidebar).
+  const tabTitle = state ? projectTitle(state.project.name || state.project.goal) : ''
+  useEffect(() => {
+    if (!tabTitle) return
+    document.title = `${tabTitle} · Sutra`
+    return () => {
+      document.title = 'Sutra'
+    }
+  }, [tabTitle])
   // Make sure the project is streaming (live mode subscribes on demand).
   useMemo(() => getStore().ensure(projectId), [projectId])
 
