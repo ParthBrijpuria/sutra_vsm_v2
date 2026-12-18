@@ -7,6 +7,7 @@ import { type SidebarItem, type SidebarSection, useSidebar } from '@/store/store
 import { Logo } from './logo'
 import { Kbd } from '@/components/ui/kbd'
 import { PlaybackBadge } from './playback'
+import { VersionTag } from './app-status'
 
 const SECTIONS: { key: SidebarSection; label: string }[] = [
   { key: 'approval', label: 'Needs your approval' },
@@ -104,6 +105,7 @@ export function Sidebar({ route }: { route: Route }) {
           Settings
         </a>
         <div className="ml-auto flex items-center gap-1">
+          <VersionTag />
           <PlaybackBadge />
           <ThemeSwitch />
         </div>

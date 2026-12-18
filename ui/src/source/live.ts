@@ -4,6 +4,15 @@ import { parseEvent, type SutraEvent } from '@/model/events'
 import type { ObserverFrame, ObserverMessage, AgentStep, CallPrompt, CallRecord, CallTranscript, OpenResult, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
 import { ApiError } from '@/lib/toast'
 
+async function optional<T>(p: Promise<T>): Promise<T | null> {
+  try {
+    return await p
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null
+    throw e
+  }
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response
   try {
@@ -210,4 +219,8 @@ export class LiveSource implements SutraSource {
   putSettings = (s: Settings) => call<Settings>('PUT', '/settings', s)
   connectors = () => call<string[]>('GET', '/connectors')
   health: SutraSource['health'] = () => call('GET', '/health')
+  // A server from before packaging has none of these: a 404 means "nothing to show", never an error.
+  appVersion: SutraSource['appVersion'] = () => optional(call('GET', '/version'))
+  setupStatus: SutraSource['setupStatus'] = () => optional(call('GET', '/setup'))
+  updateStatus: SutraSource['updateStatus'] = () => optional(call('GET', '/update'))
 }

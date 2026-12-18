@@ -99,6 +99,29 @@ export interface SutraSource extends ObserverApi {
   putSettings(settings: Settings): Promise<Settings>
   connectors(): Promise<string[]>
   health(): Promise<HealthStatus>
+  /** Packaging (docs/packaging.md, Contracts). Live mode tolerates a server without these routes. */
+  appVersion(): Promise<AppVersion | null>
+  setupStatus(): Promise<SetupStatus | null>
+  updateStatus(): Promise<UpdateStatus | null>
+}
+
+export interface AppVersion {
+  version: string
+}
+/** Whether the Claude CLI is installed and logged in; `steps` say what to do when not ready. */
+export interface SetupStatus {
+  claude_installed: boolean
+  claude_version: string | null
+  logged_in: boolean | null
+  ready: boolean
+  steps: string[]
+}
+export interface UpdateStatus {
+  current: string
+  latest: string | null
+  newer: boolean
+  release_url: string | null
+  upgrade_command: string | null
 }
 
 /** The mock source, without importing it (it carries the fixtures, which live mode doesn't need). */

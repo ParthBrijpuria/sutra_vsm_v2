@@ -878,4 +878,32 @@ export class MockSource implements SutraSource {
   async health() {
     return { claude_cli_found: true, claude_cli_version: '2.1.346 (mock)', logged_in: true, detail: '' }
   }
+  // Packaging states for screenshots: ?setup=missing|logout and ?update=newer.
+  async appVersion() {
+    return { version: '0.1.0' }
+  }
+  async setupStatus() {
+    const q = new URLSearchParams(location.search).get('setup')
+    if (q === 'missing')
+      return {
+        claude_installed: false,
+        claude_version: null,
+        logged_in: null,
+        ready: false,
+        steps: ['Install Claude Code: `npm install -g @anthropic-ai/claude-code`', 'Log in: run `claude` in a terminal and follow the sign-in steps', 'Come back here and press Check again'],
+      }
+    if (q === 'logout')
+      return { claude_installed: true, claude_version: '2.1.346', logged_in: false, ready: false, steps: ['Log in: run `claude` in a terminal and follow the sign-in steps'] }
+    return { claude_installed: true, claude_version: '2.1.346 (mock)', logged_in: true, ready: true, steps: [] }
+  }
+  async updateStatus() {
+    const newer = new URLSearchParams(location.search).get('update') === 'newer'
+    return {
+      current: '0.1.0',
+      latest: newer ? '0.2.0' : '0.1.0',
+      newer,
+      release_url: newer ? 'https://github.com/sankalpasawa/sutra/releases/tag/sutra-vsm-v0.2.0' : null,
+      upgrade_command: newer ? 'irm https://raw.githubusercontent.com/sankalpasawa/sutra/main/sutra-vsm/install.ps1 | iex' : null,
+    }
+  }
 }

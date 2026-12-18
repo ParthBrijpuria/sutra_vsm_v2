@@ -237,6 +237,13 @@ Owner of `ui/` (except the generated `ui/src/contracts/`) and this file.
 - Mock: `model/flow-build.ts` mirrors `steps.py` client-side (lanes, steps, links, trouble, captions, cards). Asks cite trouble steps. `observerSpend()` caps it for screenshots.
 - Gotcha: newer Chromium returns a Promise from `scrollIntoView`, so an expression-bodied `useEffect(() => el.scrollIntoView())` crashes React on unmount. Use a block body.
 
+**Packaging (docs/packaging.md), UI part.** Done. Built against the Contracts shapes: Runtime's `/api/version`, `/api/setup` and `/api/update` were not on main yet. Checked by build and by screenshots in light and dark (mock), with no new tests.
+- `components/shell/app-status.tsx` fetches all three once per page load into a small shared store. Live mode treats a 404 as "nothing to show", so an older server shows none of this.
+- Setup screen: when `setup.ready` is false it covers the app with one calm card. The card says what's missing, lists the server's `steps` (Markdown, so commands show as code), and has "Check again" and "Continue anyway". Continue is remembered for the browser session (`sutra.setup-continue`).
+- Update banner: when `update.newer` is true, a slim row sits above the page: "Sutra VSM X is available", the `upgrade_command` in a code box with Copy, "What's new" linking `release_url`, and ✕. Dismissing remembers that version only (`sutra.update-dismissed`).
+- The version shows as `v0.1.0` in the sidebar footer, small and muted.
+- Mock: `?setup=missing|logout` and `?update=newer` fake the states.
+
 ## Waiting on others (not blocking)
 
 Nothing.
