@@ -1,0 +1,42 @@
+# The test suite on every push to main, so a hang or a Linux-only failure shows up before a release tag
+# (sutra-vsm-release.yml runs the same job). APP_DIR is where the app lives: `.` here, `sutra-vsm` in sankalpasawa/sutra.
+name: sutra-vsm-ci
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  APP_DIR: "."
+  PYTHON_VERSION: "3.12"
+
+concurrency:
+  group: sutra-vsm-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: ${{ env.APP_DIR }}/uv.lock
+
+      - name: pytest (parallel; a test stuck for 60 s fails with its name and stack)
+        working-directory: ${{ env.APP_DIR }}
+        shell: bash
+        env:
+          SUTRA_VSM_NO_UPDATE_CHECK: "1"
+        run: |
+          git config --global user.name "sutra-vsm ci"
+          git config --global user.email "ci@example.invalid"
+          uv sync --locked --python "$PYTHON_VERSION"
+          uv run pytest -q -n auto --timeout=60

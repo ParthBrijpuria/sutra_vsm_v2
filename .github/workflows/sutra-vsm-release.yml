@@ -8,9 +8,10 @@
 # [project].version in pyproject.toml: a prerelease ships the target version's wheel. A release is never marked Latest:
 # in sankalpasawa/sutra /releases/latest belongs to the older product.
 #
-# ORDER. guard (tag vs pyproject) -> build (UI, pytest, wheel) -> smoke (install the wheel in a fresh venv on Linux,
-# macOS and Windows; it must print its version and serve the API and the UI) -> release (wheel + .sha256). A wheel that
-# fails the smoke test is never attached.
+# ORDER. guard (tag vs pyproject), then in parallel: tests (pytest -n auto; needs no UI) and ui (npm build) -> wheel
+# (uv build with the UI inside) -> smoke (install the wheel in a fresh venv on Linux, macOS and Windows; it must print
+# its version and serve the API and the UI). release (wheel + .sha256) waits for tests and smoke: a wheel that fails
+# either is never attached.
 #
 # A tag can hold shell metacharacters, so it reaches scripts only through env:, quoted, never as ${{ }} in script text.
 name: sutra-vsm-release
@@ -38,7 +39,7 @@ defaults:
 
 concurrency:
   group: sutra-vsm-release-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
+  cancel-in-progress: true  # a newer push of the same tag replaces a running build
 
 jobs:
   guard:
@@ -77,14 +78,34 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null || { echo "::error::tag $TAG does not exist"; exit 1; }
 
-  build:
+  tests:
     needs: guard
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: ${{ env.APP_DIR }}/uv.lock
+
+      - name: pytest (parallel; a test stuck for 60 s fails with its name and stack)
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          SUTRA_VSM_NO_UPDATE_CHECK: "1"
+        run: |
+          git config --global user.name "sutra-vsm ci"
+          git config --global user.email "ci@example.invalid"
+          uv sync --locked --python "$PYTHON_VERSION"
+          uv run pytest -q -n auto --timeout=60
+
+  ui:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
@@ -92,26 +113,37 @@ jobs:
           cache: npm
           cache-dependency-path: ${{ env.APP_DIR }}/ui/package-lock.json
 
-      - name: Build the UI into the package (sutra/api/static; not in git)
-        working-directory: ${{ env.APP_DIR }}
+      - name: Build the UI
+        working-directory: ${{ env.APP_DIR }}/ui
         run: |
           set -euo pipefail
-          (cd ui && npm ci --no-audit --no-fund && npm run build)
-          rm -rf sutra/api/static
-          cp -R ui/dist sutra/api/static
-          test -f sutra/api/static/index.html
+          npm ci --no-audit --no-fund
+          npm run build
+          test -f dist/index.html
 
-      - name: Tests
-        working-directory: ${{ env.APP_DIR }}
-        timeout-minutes: 15
-        env:
-          SUTRA_VSM_NO_UPDATE_CHECK: "1"
-        run: |
-          git config --global user.name "sutra-vsm ci"
-          git config --global user.email "ci@example.invalid"
-          uv sync --locked --python "$PYTHON_VERSION"
-          # a test stuck for 60 s fails with its name and stack instead of eating the job
-          uv run pytest -q --timeout=60
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui
+          path: ${{ env.APP_DIR }}/ui/dist
+          if-no-files-found: error
+
+  wheel:
+    needs: [guard, ui]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: ${{ env.APP_DIR }}/uv.lock
+
+      - name: The UI goes into the package (sutra/api/static; not in git)
+        uses: actions/download-artifact@v4
+        with:
+          name: ui
+          path: ${{ env.APP_DIR }}/sutra/api/static
 
       - name: Build the wheel
         working-directory: ${{ env.APP_DIR }}
@@ -119,6 +151,7 @@ jobs:
           VERSION: ${{ needs.guard.outputs.version }}
         run: |
           set -euo pipefail
+          test -f sutra/api/static/index.html
           rm -rf dist
           uv build
           wheel="dist/sutra_vsm-$VERSION-py3-none-any.whl"
@@ -142,7 +175,7 @@ jobs:
 
   smoke:
     name: smoke (${{ matrix.os }})
-    needs: [guard, build]
+    needs: [guard, wheel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -189,7 +222,7 @@ jobs:
           kill "$server" || true
 
   release:
-    needs: [guard, build, smoke]
+    needs: [guard, tests, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
