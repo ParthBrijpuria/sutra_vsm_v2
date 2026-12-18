@@ -97,6 +97,12 @@ def build_services(home: Path | None = None, fake_script: str | None = None):
     if not isinstance(recorder, StepRecorder):
         services.on_shutdown.append(services.steps.aclose)
     services.on_shutdown += [hosting.stop_all, deliverable_runner.cancel_all, close_runner]
+    # the observer (docs/observer.md): its own CLI calls, outside the metered runner; none with a fake runner
+    from sutra.observer.runner import ClaudeObserverRunner
+    from sutra.observer.service import Observer
+
+    observer_runner = None if fake_script else ClaudeObserverRunner(claude_projects_dir=services.claude_projects_dir)
+    services.observer = Observer(engine, observer_runner, claude_projects_dir=services.claude_projects_dir)
     return services
 
 

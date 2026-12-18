@@ -475,3 +475,28 @@ def test_design_view_and_edited_structure_routes(env):
         client.portal.call(services.engine.projects[pid].idle)
         s = services.engine.projects[pid].state
         assert s.project.status.value == "running" and s.design_decision.structure.units[1].title == "B"
+
+
+def test_observer_routes_and_frame(env):
+    """docs/observer.md API: flow, summary, threads, cap and the raw `observer` WS frame (no runner: no CLI)."""
+    tmp_path, home = env
+    app, services, *_ = make_app(tmp_path, home)
+    with TestClient(app) as client:
+        pid = create(client, tmp_path)["id"]
+        r = client.get(f"/api/projects/{pid}/observer/flow")
+        assert r.status_code == 200, r.text
+        flow = r.json()
+        assert flow["lanes"][0]["lane_id"] == "you" and flow["meter"] == {"spent_usd": 0.0, "cap_usd": 1.0,
+                                                                            "capped": False}
+        assert (tmp_path / "ws" / ".sutra" / "observer.db").exists()
+        assert client.get(f"/api/projects/{pid}/observer/flow?level=u-nope").status_code == 404
+        assert client.get(f"/api/projects/{pid}/observer/calls/c-nope/summary").status_code == 404
+        assert client.get(f"/api/projects/{pid}/observer/threads?place=run").json() == {"messages": []}
+        assert client.get(f"/api/projects/{pid}/observer/threads?place=elsewhere").status_code == 422
+        assert client.post(f"/api/projects/{pid}/observer/threads", json={"question": "why?"}).status_code == 503
+        assert client.post(f"/api/projects/{pid}/observer/cap", json={"add_usd": 1}).json()["cap_usd"] == 2.0
+        with client.websocket_connect(f"/api/stream?project={pid}&after=999") as ws:
+            assert json.loads(ws.receive_text())["kind"] == "backlog_done"
+            services.observer.publish(pid, "meter", meter={"spent_usd": 0, "cap_usd": 2, "capped": False})
+            frame = json.loads(ws.receive_text())
+            assert frame["type"] == "observer" and frame["kind"] == "meter" and frame["project_id"] == pid

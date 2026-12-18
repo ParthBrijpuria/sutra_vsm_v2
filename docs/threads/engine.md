@@ -661,3 +661,18 @@ params with a `skipif` on `SUTRA_REAL_CLI` instead of a registered marker. If yo
 No free, verified CLI status command, so `health.py` checks `~/.claude/.credentials.json`, `~/.claude.json` or
 `ANTHROPIC_API_KEY`/`CLAUDE_CODE_OAUTH_TOKEN`. An auth error on a real call is still classified by the runner.
 Worth adding a verified check to `docs/cli-facts.md` if one exists.
+
+## Observer (docs/observer.md)
+
+- `sutra/observer/`: `steps.py` (pure step/lane/link builder), `store.py` (`.sutra/observer.db`), `runner.py`
+  (`ClaudeObserverRunner`, outside MeteredRunner and the ledger), `tools.py` + `mcp_server.py` (read-only
+  `sutra-observer`), `service.py` (`Observer`: caption job on `AgentCallFinished` from the hub's live feed, one per
+  project, coalescing; backfill on the first `/flow`; meter and cap; ask). VSM owns `documents.py` and `agents.py`.
+- Routes: `GET /observer/flow?level=`, `GET /observer/calls/{call_id}/summary` (`{pending: true}` until captioned),
+  `GET /observer/threads?place=run|call:<id>` → `{messages}`, `POST /observer/threads {place, question,
+  selected_step_id?}` → the answer message (409 capped, 503 no observer runner, e.g. `--fake`),
+  `POST /observer/cap {add_usd}` → meter.
+- WS `/api/stream`: raw frames `{"type": "observer", "kind": "captions"|"cards"|"summary"|"meter", "project_id", ...}`:
+  captions `{captions: [{step_id, importance, caption}], captioned_through_seq}`, cards `{cards: [{lane_key, line}]}`,
+  summary `{call_id, summary}`, meter `{meter}`.
+- Thread messages: `{role: "user"|"assistant", text_md, evidence, as_of_seq, cost_usd, ts}`.

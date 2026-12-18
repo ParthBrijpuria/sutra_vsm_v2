@@ -46,3 +46,6 @@ class Settings(Model):
         description="Small fixed allowance per follow-up question (Q59)",
     )
     call_retries: int = Field(default=2, ge=0, description="Retries per failed CLI call (Q54)")
+    observer_cap_usd: float = Field(default=1.0, ge=0, description="The observer's own spend cap per project "
+                                    "(docs/observer.md); never the run's budget")
+    observer_models: dict[str, str] = Field(default_factory=lambda: {"caption": "haiku", "ask": "sonnet"})

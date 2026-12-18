@@ -21,7 +21,7 @@ from typing import Any
 
 from fastapi import FastAPI, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from sutra.core import events as e
 from sutra.core.api import (
@@ -46,6 +46,7 @@ from sutra.core.domain import Role
 from sutra.core.settings import Settings
 from sutra.api.health import check_claude_cli
 from sutra.api.home import ProjectEntry, ProjectRegistry, save_settings
+from sutra.observer.service import Observer, ObserverCapped, ObserverUnavailable
 from sutra.orchestrator import Engine, EngineError, ProjectOrchestrator
 from sutra.orchestrator.attachments import MAX_BYTES, UploadError, UploadStore
 from sutra.orchestrator.design import design_view
@@ -74,6 +75,7 @@ class Services:
     runs: dict[str, Any] = field(default_factory=dict)  # run_id -> the deliverable runner's RunHandle
     on_shutdown: list[Callable[[], Any]] = field(default_factory=list)
     run_listeners: set[Callable[[RunOutput], None]] = field(default_factory=set)
+    observer: Any = None  # sutra.observer.service.Observer; one without a runner (never calls the CLI) if None
 
     def publish_run_output(self, chunk: RunOutput) -> None:
         """The deliverable runner's `on_output`: hand each chunk to every open stream (never an event)."""
@@ -82,6 +84,16 @@ class Services:
                 listener(chunk)
             except Exception:  # noqa: BLE001  a closed stream must not break the run
                 log.debug("run output listener failed", exc_info=True)
+
+
+class ObserverQuestion(BaseModel):
+    place: str = "run"
+    question: str
+    selected_step_id: str | None = None
+
+
+class ObserverCapRequest(BaseModel):
+    add_usd: float = Field(default=1.0, gt=0, le=100)
 
 
 class RollbackRequest(BaseModel):
@@ -161,6 +173,11 @@ def create_app(services: Services) -> FastAPI:
         steps = services.steps = StepRecorder.for_event_store(engine.hub)
         services.on_shutdown.append(steps.aclose)
 
+    observer = services.observer
+    if observer is None:
+        observer = services.observer = Observer(engine, None, claude_projects_dir=services.claude_projects_dir)
+    services.on_shutdown.append(observer.aclose)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         for entry in list(services.registry.entries.values()):
@@ -168,6 +185,7 @@ def create_app(services: Services) -> FastAPI:
                 await engine.open_project(entry.workspace, entry.id)
             except Exception as exc:  # a moved or deleted workspace must not stop Sutra starting
                 log.warning("could not open project %s at %s: %s", entry.id, entry.workspace, exc)
+        observer.start()  # captions follow the live event feed; the run never waits on them
         try:
             yield
         finally:
@@ -575,6 +593,57 @@ def create_app(services: Services) -> FastAPI:
     async def health():
         return await services.health()
 
+    # ------------------------------------------------------------ the observer (docs/observer.md)
+    def observed(pid: str) -> ProjectOrchestrator:
+        orch = project(pid)
+        if orch.state.project is None or not orch.state.units:
+            raise HTTPException(409, "nothing to observe yet")
+        return orch
+
+    @app.get("/api/projects/{pid}/observer/flow")
+    async def observer_flow(pid: str, level: str | None = None):
+        observed(pid)
+        try:
+            return observer.flow(pid, level)
+        except KeyError as exc:
+            raise HTTPException(404, f"unknown unit {level}") from exc
+
+    @app.get("/api/projects/{pid}/observer/calls/{call_id}/summary")
+    async def observer_call_summary(pid: str, call_id: str):
+        call_of(pid, call_id)
+        return observer.summary(pid, call_id)
+
+    @app.get("/api/projects/{pid}/observer/threads")
+    async def observer_thread(pid: str, place: str = "run"):
+        project(pid)
+        return {"messages": observer.thread(pid, _place(pid, place))}
+
+    def _place(pid: str, place: str) -> str:
+        if place == "run":
+            return place
+        if place.startswith("call:"):
+            call_of(pid, place.removeprefix("call:"))
+            return place
+        raise HTTPException(422, "place is run or call:<call_id>")
+
+    @app.post("/api/projects/{pid}/observer/threads")
+    async def observer_ask(pid: str, req: ObserverQuestion):
+        observed(pid)
+        place = _place(pid, req.place)
+        if not req.question.strip():
+            raise HTTPException(422, "ask a question")
+        try:
+            return await observer.ask(pid, place, req.question.strip(), req.selected_step_id)
+        except ObserverCapped as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ObserverUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+
+    @app.post("/api/projects/{pid}/observer/cap")
+    async def observer_cap(pid: str, req: ObserverCapRequest):
+        observed(pid)
+        return observer.raise_cap(pid, req.add_usd).model_dump()
+
     # ------------------------------------------------------------ live stream
     @app.websocket("/api/stream")
     async def stream(ws: WebSocket, project: str | None = None, after: int = 0):
@@ -597,6 +666,10 @@ def create_app(services: Services) -> FastAPI:
                 live_steps.add((step.call_id, step.index))
                 outbox.put_nowait(StreamMessage(kind="agent_step", agent_step=step))
 
+        def on_observer(pid: str, frame: dict[str, Any]) -> None:  # raw JSON, exactly as docs/observer.md
+            if project is None or pid == project:
+                outbox.put_nowait(frame)
+
         async def pump_events(last: dict[str, int]) -> None:
             async for ev in sub:
                 if ev.seq <= last.get(ev.project_id, after if project else 0):
@@ -606,6 +679,7 @@ def create_app(services: Services) -> FastAPI:
             await outbox.put(None)
 
         pump: asyncio.Task | None = None
+        observer.listeners.add(on_observer)  # queued in the outbox until the backlog is out
         try:
             last: dict[str, int] = {}
             if project is not None:
@@ -621,12 +695,13 @@ def create_app(services: Services) -> FastAPI:
                         on_step(step)
             pump = asyncio.create_task(pump_events(last))
             while (msg := await outbox.get()) is not None:
-                await ws.send_text(msg.model_dump_json())
+                await ws.send_text(json.dumps(msg) if isinstance(msg, dict) else msg.model_dump_json())
         except WebSocketDisconnect:
             pass
         finally:
             services.run_listeners.discard(on_run_output)
             steps.remove_listener(on_step)
+            observer.listeners.discard(on_observer)
             if pump is not None:
                 pump.cancel()
             sub.close()
