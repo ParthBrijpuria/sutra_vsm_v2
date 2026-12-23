@@ -26,6 +26,21 @@ export function questionView(q: IntakeQuestion): QuestionView {
   return { question: q.question, why: q.why, options: (x.options ?? []).filter(Boolean).slice(0, 4), default: x.default?.trim() ?? '' }
 }
 
+/** A library item S4 decided to use or adapt: `ReuseChoice` in sutra/core. */
+export interface Reuse {
+  item_id: string
+  use: 'use' | 'adapt' | 'ignore'
+  why: string
+  title: string
+  from_project: string
+}
+
+/** What this design takes from earlier projects; designs from before the library have none. */
+export function readReuse(analysis: unknown): Reuse[] {
+  const raw = (analysis as { reuse?: unknown } | null)?.reuse
+  return Array.isArray(raw) ? (raw as Reuse[]).filter((r) => r && (r.use === 'use' || r.use === 'adapt')) : []
+}
+
 /** The user's edited structure, sent with an approval (8). */
 export interface StructureEdit {
   split: boolean
@@ -44,10 +59,13 @@ export interface DesignFix {
 
 /** `DesignWarning` in sutra/core. */
 export interface DesignWarning {
-  code?: 'too_few_units' | 'too_deep' | 'budget_per_unit' | 'scaled' | string
+  code?: 'too_few_units' | 'too_deep' | 'budget_per_unit' | 'not_feasible' | 'underfunded' | 'scaled' | string
   text: string
   fixes: DesignFix[]
 }
+
+/** The plan's least doesn't fit the budget: approving it means going on anyway. */
+export const notFeasible = (raw: unknown) => readWarnings(raw).some((w) => w.code === 'not_feasible')
 
 /** The proposal's warnings; older or odd data (a plain string) still shows. */
 export function readWarnings(raw: unknown): DesignWarning[] {

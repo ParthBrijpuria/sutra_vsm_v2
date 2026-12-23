@@ -17,19 +17,54 @@ Wakes on:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from sutra.core import events as ev
+from sutra.core.changes import CHANGE_PURPOSE, Changes
 from sutra.core.documents import Verdict
 from sutra.core.domain import ProjectStatus, Role, UnitKind
 from sutra.core.views import UnitRunner, UnitView
+from sutra.vsm import render
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.drivers.stall import OUTCOME_SCHEMA, after_turn, leaf_situation
+from sutra.vsm.history import has_child_identity
 from sutra.vsm.situation import child_view
+
+
+@dataclass
+class Wake:
+    """One reason to wake a leaf: the prompt turn it asks for and that turn's own values, the main one first."""
+
+    turn: str
+    values: dict[str, str]
+
+
+# Each turn's purpose, the most important first: the others are folded into it.
+PURPOSES = {"start": "start work", "rework": "rework", "change_request": CHANGE_PURPOSE,
+            "unblocked": "inputs available", "split_decided": "split rejected", "budget_decided": "budget decided",
+            "notice": "coordination notice"}
+HEADS = {"rework": "Your deliverable was sent back for rework. Why: ", "change_request": "A change for you: ",
+         "unblocked": "Inputs you were waiting for are available: ",
+         "split_decided": "Your split proposal was rejected, so continue as one unit. Why: ",
+         "budget_decided": "Your budget request was decided: ", "notice": "Notice: "}
+
+
+def obsolete(history, me: str, rework: ev.ReworkRouted) -> bool:
+    """A rework is obsolete once work submitted after it passed the audit it came from: the unit's own (its own
+    failure, or its parent's guidance on its contract), or its parent's."""
+    own = rework.from_unit_id == me or any(
+        isinstance(e, ev.ContractReviewed) and e.unit_id == me and 0 < rework.seq - e.seq <= 2 for e in history)
+    judge = me if own else rework.from_unit_id
+    sent = next((e.seq for e in history if isinstance(e, ev.DeliverableSubmitted) and e.unit_id == judge
+                 and e.seq > rework.seq), None)
+    return sent is not None and any(isinstance(e, ev.AuditCompleted) and e.result.unit_id == judge
+                                    and e.result.passed and e.seq > sent for e in history)
 
 
 class LeafDriver(BaseDriver):
     role = Role.LEAF
     trigger_types = ("child_identity_written", "contract_signed", "unit_unblocked", "split_decided",
-                     "rework_routed", "s2_message_posted", "change_routed")
+                     "budget_request_decided", "rework_routed", "s2_message_posted", "change_routed")
 
     def target_unit(self, event, state) -> str | None:
         if isinstance(event, ev.ReworkRouted):
@@ -41,35 +76,63 @@ class LeafDriver(BaseDriver):
         return event.unit_id
 
     async def handle(self, event, view: UnitView, runner: UnitRunner) -> list:
+        return await self.handle_all([event], view, runner)
+
+    async def handle_all(self, events: list, view: UnitView, runner: UnitRunner) -> list:
+        """Everything that waited for this unit, in one turn: the engine passes the wake-ups that came in while the
+        unit was busy. The most important one picks the turn; the others are told in its situation."""
         if view.unit.kind != UnitKind.LEAF or view.project.status != ProjectStatus.RUNNING:
             return []
         me = view.unit.id
+        changes = Changes(view.history)
+        routed = changes.waiting(me)  # each change is told once, in the first turn that starts after it came
+        events = [e for e in events if e.seq not in changes.taken and e.seq not in {r.seq for r in routed}] + routed
+        if (view.parent_id is not None and not has_child_identity(view.history, me)
+                and all(isinstance(e, ev.ChangeRouted) for e in events)):
+            return []  # not started: the first turn reads the changed contract
+        wakes = [w for e in events if (w := self._wake(e, view)) is not None
+                 and not (isinstance(e, ev.ReworkRouted) and obsolete(view.history, me, e))]
+        if not wakes:
+            return []
+        turn = min((w.turn for w in wakes), key=list(PURPOSES).index)
+        first = [w for w in wakes if w.turn == turn]
+        values = {k: "\n\n".join(dict.fromkeys(w.values[k] for w in first)) for k in first[0].values}
+        others = "\n".join(f"- {HEADS[w.turn]}{next(iter(w.values.values()), '')}" for w in wakes if w.turn != turn)
+        return await self._run(view, runner, turn, purpose=PURPOSES[turn], others=others,
+                               handles=[e.seq for e in events if isinstance(e, ev.ChangeRouted)], **values)
+
+    def _wake(self, event, view: UnitView) -> Wake | None:
+        me = view.unit.id
         match event:
             case ev.ChildIdentityWritten() if event.unit_id == me:
-                return await self._run(view, runner, "start", purpose="start work")
-            case ev.ContractSigned() if event.unit_id == me and view.parent_id is None:
-                return await self._run(view, runner, "start", purpose="start work")
+                return Wake("start", {})
+            case ev.ContractSigned() if event.unit_id == me and view.parent_id is None and not any(
+                    isinstance(e, ev.ContractSigned) and e.unit_id == me and e.seq < event.seq for e in view.history):
+                return Wake("start", {})
             case ev.UnitUnblocked() if event.unit_id == me:
                 cv = child_view(view)
                 inputs = "\n".join(f"- {i.name} at {i.path}" for i in (cv.inputs if cv else ()) if i.published)
-                return await self._run(view, runner, "unblocked", purpose="inputs available", cv=cv,
-                                       inputs=inputs or "(see your situation)")
+                return Wake("unblocked", {"inputs": f"{inputs}\nRead them as they are now: some may have changed since you "
+                                                    "last looked." if inputs else "(see your situation)"})
             case ev.SplitDecided(verdict=v) if event.unit_id == me and v.verdict == Verdict.REJECT:
-                return await self._run(view, runner, "split_decided", purpose="split rejected", verdict="rejected",
-                                       reason=v.reason,
-                                       next_step="Continue the work as one unit within your contract.")
+                return Wake("split_decided", {"reason": v.reason, "verdict": "rejected",
+                                              "next_step": "Continue the work as one unit within your contract."})
+            case ev.BudgetRequestDecided() if event.unit_id == me:
+                said = (f"granted {render.budget(event.granted)}" if event.granted is not None else "refused")
+                return Wake("budget_decided", {"decision": said, "reason": event.reason})
             case ev.ReworkRouted() if event.to_unit_id == me:
-                return await self._run(view, runner, "rework", purpose="rework", reason=event.reason)
+                return Wake("rework", {"reason": event.reason})
             case ev.ChangeRouted(route=route) if route.to_existing_child == me:
-                return await self._run(view, runner, "change_request", purpose="change request", change=route.reason)
+                return Wake("change_request", {"change": route.reason})
             case ev.S2MessagePosted() if me in event.delivered_to:
-                return await self._run(view, runner, "notice", purpose="coordination notice",
-                                       notices=f"[{event.topic}] {event.text}")
-        return []
+                return Wake("notice", {"notices": f"[{event.topic}] {event.text}"})
+        return None
 
-    async def _run(self, view: UnitView, runner: UnitRunner, turn: str, *, purpose: str, cv=None, **values) -> list:
+    async def _run(self, view: UnitView, runner: UnitRunner, turn: str, *, purpose: str, others: str = "",
+                   handles: list[int], **values) -> list:
         """One leaf turn. Whether it delivered is judged after its events are in, by `LeafWatchDriver`
         (continue turns, then an escalation). A leaf that says it is blocked is escalated at once."""
-        result = await self.act(runner, view, turn, purpose=purpose, schema=OUTCOME_SCHEMA,
-                                situation=leaf_situation(view, cv), **values)
+        result = await self.act(runner, view, turn, purpose=purpose, schema=OUTCOME_SCHEMA, handles=handles,
+                                situation=(f"This came in as well; take care of all of it in this turn:\n{others}\n\n"
+                                           if others else "") + leaf_situation(view), **values)
         return after_turn(self, view, result)

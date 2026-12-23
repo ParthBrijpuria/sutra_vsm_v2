@@ -59,7 +59,7 @@ async def _run(make_engine, tmp_path, key: str, status: str, words: str):
     assert not [e for e in calls(s, "approval_requested") if e.kind.value == "escalation"]
     assert not calls(s, "contract_review_requested") and not calls(s, "unit_held")
     assert [p for p in purposes(s) if p[0] == "leaf"] == [("leaf", ROOT, "start work"),
-                                                          ("leaf", ROOT, "approval guidance")]
+                                                          ("leaf", ROOT, "approval guidance"), ("leaf", ROOT, "improve")]
     return s
 
 

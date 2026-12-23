@@ -14,6 +14,7 @@ from typing import Any
 
 from sutra.core import documents as d
 from sutra.core import events as e
+from sutra.core.changes import Changes
 from sutra.core.domain import BudgetBundle, CheckLevel, Role, UnitKind, UnitState
 from sutra.core.protocols import AgentResult, AgentSessionSpec, AgentTurn, RunErrorKind
 from sutra.core.views import UnitView
@@ -107,8 +108,23 @@ class FnDriver:
         return await self.fn(event, view, runner) or []
 
 
-async def call(view: UnitView, runner, role: Role, prompt: str = "work") -> AgentResult:
-    return await runner.call(role, f"You are {role.value}", AgentTurn(prompt=prompt, purpose=prompt))
+async def call(view: UnitView, runner, role: Role, prompt: str = "work", handles: list[int] = []) -> AgentResult:
+    return await runner.call(role, f"You are {role.value}", AgentTurn(prompt=prompt, purpose=prompt, handles=handles))
+
+
+async def change_done(orch, change_request_id: str) -> None:
+    """The root, a leaf, gets the change, makes it and submits it."""
+    at = {"ts": orch.now(), "project_id": orch.project_id}
+    root = orch.state.project.root_unit_id
+    routed, *_ = await orch.append(e.ChangeRouted(**at, change_request_id=change_request_id, route=d.ChangeRoute(
+        at_unit_id=root, to_existing_child=root, reason="change")))
+    await orch.append(
+        e.AgentCallStarted(**at, unit_id=root, call_id="c-x", role=Role.LEAF, session_id="s", model="m",
+                           purpose="change request", handles=[routed.seq]),
+        e.AgentCallFinished(**at, unit_id=root, call_id="c-x", role=Role.LEAF, ok=True, cost_usd=0, turns=0,
+                            duration_ms=0),
+        e.DeliverableSubmitted(**at, unit_id=root, summary="changed"))
+    await orch.idle()
 
 
 def ev(cls, view: UnitView, unit_id: str | None = "<view>", **kw):
@@ -125,8 +141,9 @@ def child_policy() -> d.Policy:
 
 
 def proposed(title: str, cost: float = 2.0, turns: int = 100, seconds: int = 1200) -> d.ProposedChild:
-    return d.ProposedChild(key=title.lower(), title=title, goal=f"Do {title}", acceptance=crit(),
-                           budget=BudgetBundle(cost_usd=cost, turns=turns, seconds=seconds))
+    budget = BudgetBundle(cost_usd=cost, turns=turns, seconds=seconds)
+    return d.ProposedChild(key=title.lower(), title=title, goal=f"Do {title}", acceptance=crit(), estimate=d.ResourceEstimate(
+        minimum=budget.scaled(0.5), expected=budget, high=budget, activities=[], basis=d.EstimateBasis.BREAKDOWN))
 
 
 def create_children(view: UnitView, kids: list[tuple[str, d.ProposedChild]]) -> list[e.EventBase]:
@@ -195,7 +212,7 @@ def mini_vsm(children: tuple[str, ...] = ("A", "B")) -> list[FnDriver]:
             return []
         if event.type == "unit_state_changed" and event.state != UnitState.WORKING:
             return []
-        r = await call(view, runner, Role.LEAF, "work")
+        r = await call(view, runner, Role.LEAF, "work", [x.seq for x in Changes(view.history).waiting(unit.id)])
         if not r.ok:
             return [ev(e.ProgressReported, view, text=f"call failed: {r.error}")]
         return [ev(e.DeliverableSubmitted, view, summary=f"{unit.title} done")]

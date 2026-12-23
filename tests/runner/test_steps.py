@@ -254,7 +254,8 @@ async def test_result_is_identical_to_the_json_output_format(make_runner, tmp_pa
     raw = extract_result_json(text)
     as_json = json.dumps(raw)  # what --output-format json printed: the result object alone
     expected = parse_cli_output(as_json, "", 1 if raw.get("is_error") else 0, session_id=spec.session_id)
-    assert got.model_dump() == expected.model_dump()
+    only_in_the_stream = {"context_tokens", "context_window"}
+    assert got.model_dump(exclude=only_in_the_stream) == expected.model_dump(exclude=only_in_the_stream)
     if path.name == "rate_limit.jsonl":
         assert got.error_kind is RunErrorKind.RATE_LIMIT and got.retry_after_seconds == 45
     if path.name == "budget.jsonl":

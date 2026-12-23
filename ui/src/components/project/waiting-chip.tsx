@@ -15,7 +15,7 @@ export function waitingOn(s: SutraState, id = s.project.id): { kind: 'failure' |
     const f = failed.driverFailures.at(-1)!
     return {
       kind: 'failure',
-      text: `${f.role === 'leaf' ? 'Leaf' : f.role.toUpperCase()} couldn't finish in ${failed.title}`,
+      text: `${f.role === 'leaf' ? 'The worker' : f.role.toUpperCase()} couldn't finish in ${failed.title}`,
       action: 'Review',
       go: () => {
         if (document.querySelector('[data-testid=intake]')) focusSoon('[data-testid=call-failure] button')

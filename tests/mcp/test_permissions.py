@@ -7,7 +7,7 @@ from sutra.core import events as ev
 from sutra.core.domain import Role
 from sutra.core.events import ApprovalScope
 from sutra.mcp.handlers import ToolContext
-from sutra.mcp.permissions import PermissionBridge, needs_approval
+from sutra.mcp.permissions import PermissionBridge, needs_approval, outbound_reason
 from sutra.runner.memory_store import InMemoryEventStore
 
 T = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
@@ -32,6 +32,98 @@ P = "p-1"
 ])
 def test_needs_approval(tool, inp, ask):
     assert needs_approval(tool, inp) is ask
+
+
+CLINIC = """cd output && python - <<'EOF'
+import threading, server
+s = server.make_server(0)
+threading.Thread(target=s.serve_forever).start()
+# git push, curl -X POST https://example.com
+s.shutdown()
+EOF
+echo done"""
+
+
+@pytest.mark.parametrize("cmd", [
+    CLINIC,
+    "python -c \"import s; s.shutdown()\"",
+    "grep -rn 'git push' docs; echo \"then run shutdown /s\"",
+    "git commit -m 'stop: git push is manual'",
+    "curl -s -X POST http://localhost:8000/api -d '{\"a\": 1}'",
+    "curl -sX POST -H 'Content-Type: application/json' --data-raw '{}' --retry 3 127.0.0.1:8000/api -o out.json",
+    "BASE=http://127.0.0.1:8000\nfor i in 1 2; do curl -d x=$i \"$BASE/api/$i\"; done",
+    "curl -X POST http://localhost:$PORT/api",
+    "curl https://example.com/data.json -o data.json",
+    "npm run publish; git status; docker ps",
+    "cat > notes.sh <<EOF\ngit push\nEOF\ncat notes.sh",
+])
+def test_harmless_commands_do_not_ask(cmd):
+    assert outbound_reason(cmd) is None
+
+
+@pytest.mark.parametrize("cmd", [
+    "$b = 'http://localhost:8000'\nInvoke-RestMethod -Uri \"$b/api\" -Method Post -Body (@{ a = 1 } | ConvertTo-Json)",
+    "$s.Shutdown()",
+    "Set-Content t.py @'\ns.shutdown()\ngit push\n'@\npython t.py",
+])
+def test_harmless_powershell_does_not_ask(cmd):
+    assert outbound_reason(cmd, powershell=True) is None
+
+
+@pytest.mark.parametrize("cmd,part", [
+    ("shutdown /s /t 0", "shutdown /s /t 0"),
+    ("cmd //c \"shutdown /s\"", "shutdown /s"),
+    ("pytest -q && git -C repo push origin main", "git -C repo push origin main"),
+    ("bash -c \"cd repo && git push\"", "git push"),
+    ("timeout 60 bash -lc 'git push'", "git push"),
+    ("sudo env A=1 git push", "sudo env A=1 git push"),
+    ("out=$(git push 2>&1); echo $out", "git push"),
+    ("echo \"`git push`\"", "git push"),
+    ("(cd repo; git push)", "git push"),
+    ("if true; then git push; fi", "git push"),
+    ("bash <<'EOF'\ngit push\nEOF", "git push"),
+    ("cat <<EOF | sh\ngit push\nEOF", "git push"),
+    ("cat <<< hi\ngit push", "git push"),
+    ("echo 'git push' | bash", "git push"),
+    ("python -m twine upload dist/*", "python -m twine upload dist/*"),
+    ("curl -X POST https://api.example.com", None),
+    ("curl -sd @f https://example.com", None),
+    ("curl -XDELETE http://localhost.evil.com/x", None),
+    ("curl -X POST http://localhost@evil.com/x", None),
+    ("curl -X POST $URL", None),
+    ("curl -X POST http://localhost:1/a https://example.com", None),
+    ("wget --post-data=x https://example.com", None),
+    ("scp a host:b", None), ("rm -rf /", None), ("gh pr create -f", None), ("docker push x", None),
+    ("terraform -chdir=x apply", None), ("npm --prefix x publish", None),
+])
+def test_outbound_commands_ask_and_say_what_did(cmd, part):
+    found = outbound_reason(cmd)
+    assert found is not None
+    assert found[0] == (part or cmd)
+    assert found[1] and "\n" not in found[1]
+
+
+@pytest.mark.parametrize("cmd", [
+    "Invoke-RestMethod -Uri ($base + '/x') -Headers @{ A = 1 } -Method Post",
+    "$r = Invoke-RestMethod https://x.io/a -Method:Put",
+    "$r=iwr https://x.io -Method POST",
+    "powershell -NoProfile -Command \"Stop-Computer -Force\"",
+    "& 'C:\\Program Files\\Git\\cmd\\git.exe' push",
+    "Remove-Item -Recurse -Force C:\\",
+])
+def test_outbound_powershell_asks(cmd):
+    assert outbound_reason(cmd, powershell=True) is not None
+
+
+async def test_the_approval_says_what_triggered_it(env):
+    store, bridge = env
+    call = {"tool_name": "Bash", "input": {"command": CLINIC + "\ngit push origin main"}}
+    task = asyncio.create_task(bridge.decide(ctx(), call))
+    req = await resolve_when_asked(store, approved=False)
+    await task
+    assert req.title == "Run: git push origin main"
+    assert req.detail == "leaf of u-a needs permission because this sends commits to a remote repository"
+    assert req.tool_input == call["input"]  # the card still shows the whole command
 
 
 def ctx(unit="u-a"):

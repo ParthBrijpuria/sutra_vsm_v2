@@ -67,6 +67,7 @@ class UnitView(Model):
     analysis: S4Analysis | None = Field(default=None, description="Latest S4 analysis recorded on this unit")
     budget: UnitBudget
     budget_total: BudgetBundle = Field(description="Allocated total, for fractions")
+    seconds_left: int | None = Field(default=None, description="Until the project's deadline; every unit shares it")
     parent_id: str | None = None
     board: list[BoardDecision] = Field(default_factory=list, description="Decisions in force on the parent's board")
     own_board: list[BoardDecision] = Field(default_factory=list, description="Decisions on this unit's own board")

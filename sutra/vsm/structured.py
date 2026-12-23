@@ -1,7 +1,7 @@
 """Structured answers from real models: the schema sent with `--json-schema`, and reading the answer.
 
 - `schema_of(model)`: the model's JSON schema with every local `$ref` inlined and pydantic's
-  `title` keywords dropped. The CLI gets one self-contained, smaller schema; nothing depends on
+  `title` keywords and the fields marked NOT_ASKED dropped; those marked ASKED are required. The CLI gets one self-contained, smaller schema; nothing depends on
   how it resolves `$defs`. A recursive model keeps its `$defs` (none of the VSM models is).
 - `answer_of(result)`: the structured answer. Normally `structured_output`; if the CLI returned
   none, the first JSON object in the reply text (a fenced ```json block or a bare `{...}`), so
@@ -32,6 +32,8 @@ def schema_of(model: type[BaseModel]) -> dict:
             return [walk(n, seen) for n in node]
         if not isinstance(node, dict):
             return node
+        if node.get("asked"):  # a value, not the null old logs have
+            node = {k: v for k, v in node.items() if k not in ("asked", "default", "anyOf")} | node["anyOf"][0]
         ref = node.get("$ref")
         if isinstance(ref, str) and ref.startswith("#/$defs/"):
             name = ref.removeprefix("#/$defs/")
@@ -39,12 +41,17 @@ def schema_of(model: type[BaseModel]) -> dict:
                 raise _Recursive
             merged = {**defs[name], **{k: v for k, v in node.items() if k != "$ref"}}
             return walk(merged, (*seen, name))
+        if isinstance(props := node.get("properties"), dict):
+            required = [n for n, sub in props.items() if isinstance(sub, dict) and not sub.get("not_asked")
+                        and (n in node.get("required", []) or sub.get("asked"))]
+            node = {k: v for k, v in node.items() if k != "required"} | ({"required": required} if required else {})
         out: dict[str, Any] = {}
         for key, value in node.items():
             if key == "$defs" or (key == "title" and isinstance(value, str)):
                 continue
             if key == "properties" and isinstance(value, dict):
-                out[key] = {name: walk(sub, seen) for name, sub in value.items()}  # field names stay, even "title"
+                out[key] = {name: walk(sub, seen) for name, sub in value.items()  # field names stay, even "title"
+                            if not sub.get("not_asked")}
             else:
                 out[key] = walk(value, seen)
         return out

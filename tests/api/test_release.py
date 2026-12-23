@@ -24,7 +24,7 @@ def rel(tag: str, *, prerelease: bool = False, draft: bool = False) -> dict:
 # ------------------------------------------------------------------ version
 
 def test_version_matches_pyproject():
-    assert __version__ == "0.1.0"
+    assert __version__ == "0.2.0.dev0"
 
 
 def test_cli_version_flag(capsys):

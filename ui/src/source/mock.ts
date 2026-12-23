@@ -6,6 +6,7 @@ import type {
   Settings,
 } from '@/contracts/types'
 import { type EventOf, type SutraEvent, parseJsonl } from '@/model/events'
+import { MOCK_LIBRARY } from './mock-library'
 import type { CallSummary, FlowData, ObserverMessage, ObserverMeter, AgentStep, AttachmentKind, UploadResult, WithAttachments, CallPrompt, CallRecord, CallTranscript, StreamHandlers, SutraSource, TranscriptLine, RunStart } from './types'
 import { STEPS_AT_START, mockCallPrompt, mockCallSteps, mockCallTranscript, mockUnitCalls } from './mock-calls'
 import { ApiError } from '@/lib/toast'
@@ -20,7 +21,7 @@ const raw = import.meta.glob('../../../fixtures/events/*.jsonl', {
   eager: true,
 }) as Record<string, string>
 
-/** The fixtures, keyed by name: recorded (small, split, failed) and generated (vsm, big). */
+/** The fixtures, keyed by name: recorded (small, split, failed) and generated (vsm, short, ask, unchecked, big). */
 export const FIXTURES: Record<string, SutraEvent[]> = {
   ...Object.fromEntries(Object.entries(raw).map(([path, text]) => [path.split('/').pop()!.replace('.jsonl', ''), parseJsonl(text)])),
   // Generated: every interaction of the VSM view, and a 50-unit organisation (demo-fixtures.ts).
@@ -258,6 +259,7 @@ const DEFAULT_SETTINGS: Settings = {
   },
   question_budget: { cost_usd: 0.5, turns: 20, seconds: 300 },
   call_retries: 2,
+  improve_rounds: 2,
 }
 
 /** Files the server won't open in the default app, because opening them would run them. */
@@ -467,18 +469,33 @@ export class MockSource implements SutraSource {
           answer: 'This is the mock event source, so there is no engine to answer from the project history yet.',
         } as SutraEvent)
       } else {
+        const changeRequestId = `cr-mock-${id.slice('f-mock-'.length)}`
         const queued = p.emitted.filter((e) => e.type === 'change_request_queued').length
         p.emit({
           type: 'change_request_queued',
           unit_id: null,
-          change_request_id: `cr-mock-${this.counter}`,
+          change_request_id: changeRequestId,
           follow_up_id: id,
           text,
           position: queued + 1,
         } as SutraEvent)
+        await this.applyChange(p, changeRequestId, text)
       }
     })()
     return { follow_up_id: id }
+  }
+
+  /** While the project runs a change starts at once: the two newest units that work get it. */
+  private async applyChange(p: Player, changeRequestId: string, text: string) {
+    const status = p.emitted.filter((e) => e.type === 'project_status_changed').at(-1)
+    if (status?.type !== 'project_status_changed' || status.status !== 'running') return
+    p.emit({ type: 'change_request_started', unit_id: null, change_request_id: changeRequestId } as SutraEvent)
+    await sleep(1500)
+    const units = p.emitted.filter((e) => e.type === 'unit_created' && e.parent_id)
+    for (const u of units.slice(-2)) {
+      const route = { at_unit_id: (u as { parent_id: string }).parent_id, to_existing_child: u.unit_id, new_child: null, reason: text }
+      p.emit({ type: 'change_routed', unit_id: null, change_request_id: changeRequestId, route } as unknown as SutraEvent)
+    }
   }
 
   async reclassifyFollowUp(projectId: string, followUpId: string, kind: 'question' | 'change_request') {
@@ -864,6 +881,17 @@ export class MockSource implements SutraSource {
     m.capped = m.spent_usd >= m.cap_usd
     return { ...this.flowOf(projectId, null).meter }
   }
+
+  private libraryItems = structuredClone(MOCK_LIBRARY)
+  async library(q = '') {
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean)
+    const items = this.libraryItems.filter((i) => terms.every((t) => `${i.title} ${i.what} ${i.goal} ${i.project_name}`.toLowerCase().includes(t)))
+    return { enabled: (this.settings as Settings & { library_enabled?: boolean }).library_enabled ?? true, items: structuredClone(items) }
+  }
+  async deleteLibraryItem(id: string) {
+    this.libraryItems = this.libraryItems.filter((i) => i.id !== id)
+  }
+  async revealLibraryItem() {}
 
   async getSettings() {
     return structuredClone(this.settings)

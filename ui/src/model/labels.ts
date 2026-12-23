@@ -7,8 +7,11 @@ import type {
   Trigger as ContractReviewTrigger,
   UnitState,
 } from '@/contracts/types'
-import { bundle, money } from '@/lib/format'
+import { bundle, money, plural } from '@/lib/format'
+import { onlyUnchecked } from '@/lib/short'
 import type { SutraEvent } from './events'
+import { changedUnits } from './changes'
+import { unitCode } from './unit-code'
 import type { SutraState } from './state'
 
 export const STATE_LABEL: Record<UnitState, string> = {
@@ -57,6 +60,9 @@ export const REVIEW_DECISION_LABEL: Record<ContractReviewDecision, string> = {
 }
 
 /** The parts of an audit summary (sutra/vsm/drivers/audit.py writes the prefixes and the trailing key). */
+/** The reason the project ends with when you chose "deliver what exists" (core/events.py DELIVERED_UNFINISHED). */
+export const DELIVERED_UNFINISHED = 'Delivered unfinished at your request'
+
 export interface AuditSummary {
   /** Resubmitted with the same files and contract, so the previous audit stands. */
   unchanged: boolean
@@ -66,22 +72,20 @@ export interface AuditSummary {
   text: string
 }
 
+// The two notes are only in older logs; newer audits say it with `repeated` and `fingerprint`.
 const UNCHANGED = 'Resubmitted unchanged (same files, same contract), so the last audit stands: '
 const CODE_FAILED = "Sutra's code checks failed"
 const SEEN_KEY = /\n?Sutra audited files and contract [0-9a-f]{12}\s*$/
 
-export function parseAuditSummary(summary: string): AuditSummary {
+export function parseAuditSummary(summary: string, repeated = false): AuditSummary {
   let rest = summary.replace(SEEN_KEY, '')
-  const unchanged = rest.startsWith(UNCHANGED)
-  if (unchanged) rest = rest.slice(UNCHANGED.length)
-  let codeChecks: string[] | null = null
-  if (rest.startsWith(CODE_FAILED)) {
-    const nl = rest.indexOf('\n')
-    const line = nl < 0 ? rest : rest.slice(0, nl)
-    codeChecks = line.slice(CODE_FAILED.length).replace(/^\s*[:.]\s*/, '').split(/;\s*/).filter(Boolean)
-    rest = nl < 0 ? '' : rest.slice(nl + 1)
-  }
-  return { unchanged, codeChecks, text: rest.trim() }
+  const noted = rest.startsWith(UNCHANGED)
+  if (noted) rest = rest.slice(UNCHANGED.length)
+  // Newer audits write it as the last line, older ones as the first.
+  const lines = rest.split('\n')
+  const at = lines.findIndex((l) => l.startsWith(CODE_FAILED))
+  const codeChecks = at < 0 ? null : lines.splice(at, 1)[0].slice(CODE_FAILED.length).replace(/^\s*[:.]\s*/, '').split(/;\s*/).filter(Boolean)
+  return { unchanged: repeated || noted, codeChecks, text: lines.join('\n').trim() }
 }
 
 export const TRIGGER_LABEL: Record<AlgedonicTrigger, string> = {
@@ -105,6 +109,8 @@ export type EventTone = 'neutral' | 'info' | 'good' | 'warn' | 'bad' | 'muted'
 /** A one-line, human description of an event for timelines. */
 export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: EventTone; quiet?: boolean } {
   const name = (id: string | null | undefined) => (id && s?.units[id]?.title) || id || 'project'
+  /** "S1.2" when the unit has a code, else its title. */
+  const code = (id: string | null | undefined) => (id && s ? unitCode(s, id) : null) ?? name(id)
   switch (e.type) {
     case 'project_created':
       return { text: `Project created: ${e.goal}`, tone: 'neutral' }
@@ -133,7 +139,7 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
         tone: 'info',
       }
     case 'child_identity_written':
-      return { text: `${name(e.written_by)} S5 wrote ${name(e.unit_id)}'s identity`, tone: 'neutral' }
+      return { text: `${name(e.unit_id)} got its brief from the parent (S5 of ${name(e.written_by)})`, tone: 'neutral' }
     case 'change_request_edited':
       return { text: `You edited a queued change request: ${e.text}`, tone: 'neutral' }
     case 'change_request_withdrawn':
@@ -146,7 +152,9 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
     case 'unit_created':
       return { text: `${e.title} created${e.parent_id ? ` under ${name(e.parent_id)}` : ''}`, tone: 'info' }
     case 'unit_kind_changed':
-      return { text: `${name(e.unit_id)} became a viable system`, tone: 'info' }
+      return e.kind === 'viable'
+        ? { text: `${code(e.unit_id)} became a viable system`, tone: 'info' }
+        : { text: `${code(e.unit_id)} is a worker again`, tone: 'neutral' }
     case 'contract_signed': {
       const id = e.contract.unit_id || e.unit_id
       const version = s?.units[id ?? '']?.contractVersions.findIndex((v) => v.seq === e.seq) ?? -1
@@ -217,13 +225,21 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
       return { text: `${name(e.unit_id)} submitted: ${e.summary}`, tone: 'info' }
     case 'audit_completed':
       return {
-        text: auditText(e.result.passed, name(e.unit_id), name(e.result.unit_id), parseAuditSummary(e.result.summary)),
-        tone: e.result.passed ? 'good' : 'bad',
+        text: auditText(e.result.passed ? 'passed' : onlyUnchecked(e.result) ? "couldn't check all of" : 'rejected', name(e.unit_id), name(e.result.unit_id), parseAuditSummary(e.result.summary, e.repeated)),
+        tone: e.result.passed ? 'good' : onlyUnchecked(e.result) ? 'warn' : 'bad',
       }
     case 'rework_routed':
       return { text: `Rework sent to ${name(e.to_unit_id)}: ${e.reason}`, tone: 'warn' }
-    case 'integration_completed':
-      return { text: `${name(e.unit_id)} S3 integrated: ${e.summary}`, tone: 'info' }
+    case 'integration_completed': {
+      const n = Object.keys(e.copied ?? {}).length
+      return { text: `${name(e.unit_id)} integrated${n ? ` (Sutra copied ${plural(n, 'file')})` : ''}: ${e.summary}`, tone: 'info' }
+    }
+    case 'estimate_recorded':
+      return { text: `${name(e.unit_id)} estimated at ${bundle(e.estimate.expected)}: ${e.reason}`, tone: 'muted', quiet: true }
+    case 'budget_planned':
+      return { text: `${name(e.unit_id)} planned the budget of ${plural(e.units.length, 'unit')}`, tone: 'muted', quiet: true }
+    case 'shortage_accepted':
+      return { text: 'You chose to go on without enough budget', tone: 'warn' }
     case 'budget_allocated':
       return { text: `${name(e.unit_id)} allocated ${bundle(e.amount)}`, tone: 'muted', quiet: true }
     case 'budget_consumed':
@@ -231,7 +247,7 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
     case 'budget_returned':
       return { text: `${name(e.unit_id)} returned ${money(e.amount.cost_usd)}`, tone: 'muted', quiet: true }
     case 'reserve_drawn':
-      return { text: `${name(e.unit_id)} drew ${money(e.amount.cost_usd)} from ${name(e.from_unit_id)}'s reserve (${e.reason})`, tone: 'warn' }
+      return { text: `${name(e.unit_id)} drew ${money(e.amount.cost_usd)} from ${name(e.from_unit_id)} (${e.reason})`, tone: 'muted', quiet: true }
     case 'budget_topped_up':
       return { text: `Budget topped up by ${money(e.amount.cost_usd)}`, tone: 'info' }
     case 'algedonic_signal_raised':
@@ -239,6 +255,7 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
     case 'approval_requested':
       return { text: `Needs your approval: ${e.title}`, tone: 'warn' }
     case 'approval_resolved':
+      if (e.choice === 'closed') return { text: `Closed, no answer needed${e.note ? `: ${e.note}` : ''}`, tone: 'muted' }
       return {
         text: `${e.approved ? 'Approved' : 'Denied'}${e.scope ? ` (${e.scope === 'once' ? 'once' : `for this ${e.scope}`})` : e.choice ? ` (${e.choice})` : ''}`,
         tone: e.approved ? 'good' : 'bad',
@@ -253,6 +270,8 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
         tone: e.ok ? 'muted' : 'bad',
         quiet: e.ok,
       }
+    case 'role_split':
+      return { text: `${name(e.unit_id)} ${ROLE_SHORT[e.role]} split its own job by ${e.split.axis}: ${e.split.parts.map((p) => p.title).join(', ')}`, tone: 'info' }
     case 'driver_failed':
       return { text: `${ROLE_LABEL[e.role]} couldn't finish${s && e.unit_id ? ` in ${s.units[e.unit_id]?.title ?? e.unit_id}` : ''}: ${e.error}`, tone: 'bad' }
     case 'driver_retried':
@@ -270,14 +289,16 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
     case 'change_request_queued':
       return { text: `Change request queued: ${e.text}`, tone: 'info' }
     case 'change_request_started':
-      return { text: 'Change request started', tone: 'info' }
-    case 'change_routed':
-      return {
-        text: `${name(e.route.at_unit_id)} S3 routed the change to ${e.route.to_existing_child ? name(e.route.to_existing_child) : `a new unit (${e.route.new_child?.title})`}`,
-        tone: 'info',
-      }
-    case 'change_request_completed':
-      return { text: 'Change request completed', tone: 'good' }
+      return { text: `Applying the change: ${s?.changeRequests[e.change_request_id]?.text ?? ''}`, tone: 'info' }
+    case 'change_routed': {
+      const who = e.route.to_existing_child ? name(e.route.to_existing_child) : `New unit ${e.route.new_child?.title}`
+      return { text: `${who} gets the change: ${e.route.reason}`, tone: 'info' }
+    }
+    case 'change_request_completed': {
+      const cr = s?.changeRequests[e.change_request_id]
+      const units = s && cr ? changedUnits(cr, s) : []
+      return { text: units.length ? `The change is in. Changed: ${units.join(', ')}` : 'The change is in', tone: 'good' }
+    }
     case 'workspace_snapshotted':
       return { text: `Snapshot ${e.commit.slice(0, 7)}: ${e.label}`, tone: 'muted' }
     case 'workspace_rolled_back':
@@ -294,20 +315,23 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
     case 'failure_analysed':
       return { text: `Failure analysed: ${e.analysis.cause}`, tone: 'bad' }
     case 'run_report_written':
-      return { text: 'Run report written', tone: 'good' }
+      return e.unfinished
+        ? { text: `Unfinished work is in ${e.unfinished}/`, tone: 'warn' }
+        : { text: 'Run report written', tone: 'good' }
     default: {
       const unknown = e as { type: string }
+      if ((e as { message_ref?: string }).message_ref === 'library') return { text: 'S4 took work from the library', tone: 'neutral' }
       if (unknown.type === 'attachments_added') return { text: 'You attached files', tone: 'neutral' }
       return { text: unknown.type.replace(/_/g, ' '), tone: 'muted' }
     }
   }
 }
 
-function auditText(passed: boolean, auditor: string, subject: string, a: AuditSummary) {
+function auditText(verdict: string, auditor: string, subject: string, a: AuditSummary) {
   const said = a.text ? `: ${a.text}` : ''
-  if (a.codeChecks) return `Sutra's code checks failed for ${subject}: ${a.codeChecks.join('; ')}${a.text ? `. S3* also said: ${a.text}` : ''}`
-  if (a.unchanged) return `${subject} resubmitted unchanged; ${auditor} S3*'s last audit stands${said}`
-  return `${auditor} S3* ${passed ? 'passed' : 'rejected'} ${subject}${said}`
+  if (a.codeChecks) return `Sutra's code checks failed for ${subject}: ${a.codeChecks.join('; ')}${a.text ? `. The Auditor also said: ${a.text}` : ''}`
+  if (a.unchanged) return `${subject} resubmitted unchanged; ${auditor}'s last audit stands${said}`
+  return `${auditor}'s Auditor ${verdict} ${subject}${said}`
 }
 
 /** Events worth a marker on the replay scrubber. */
@@ -322,6 +346,7 @@ export function milestoneOf(e: SutraEvent): { tone: EventTone; label: string } |
     case 'approval_requested':
       return { tone: 'warn', label: e.title }
     case 'audit_completed':
+      if (onlyUnchecked(e.result)) return { tone: 'warn', label: "Couldn't check everything" }
       return e.result.passed ? null : { tone: 'bad', label: parseAuditSummary(e.result.summary).codeChecks ? 'Code checks failed' : 'Audit rejected' }
     case 'contract_review_requested':
       return { tone: 'warn', label: 'Contract review' }

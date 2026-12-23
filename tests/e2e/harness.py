@@ -32,7 +32,7 @@ def j(model) -> dict:
 
 
 def step(role: str, unit: str | None, purpose: str | None = None, *, structured=None, tools=(), repeat=False,
-         delay_ms: int = 0, text: str = "done", **match) -> dict:
+         delay_ms: int = 0, text: str = "done", files: dict[str, str] | None = None, **match) -> dict:
     m: dict[str, Any] = {"role": role, **match}
     if unit:
         m["unit_id"] = unit
@@ -42,6 +42,8 @@ def step(role: str, unit: str | None, purpose: str | None = None, *, structured=
     if structured is not None:
         result["structured"] = j(structured)
     s = {"match": m, "result": result, "tool_calls": [{"tool": t, "input": i} for t, i in tools], "repeat": repeat}
+    if files:
+        s["files"] = files
     if delay_ms:
         s["delay_ms"] = delay_ms
     return s
@@ -70,6 +72,10 @@ def criterion(cid: str, description: str, check: str) -> dict:
 
 def bundle(cost: float, turns: int, seconds: int) -> dict:
     return {"cost_usd": cost, "turns": turns, "seconds": seconds}
+
+
+ESTIMATE = {"minimum": bundle(0.2, 5, 60), "expected": bundle(0.5, 20, 300), "high": bundle(1, 40, 600),
+            "activities": [{"driver": "volume", "work": "write it"}], "basis": "breakdown"}
 
 
 @dataclass

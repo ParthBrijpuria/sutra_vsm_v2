@@ -13,7 +13,7 @@ from sutra.vsm.interfaces import check_interface
 from sutra.vsm.report import REPORT_PATH, run_report
 from sutra.vsm.summary import project_summary
 
-from vsm_helpers import FIXED_TS, FakeState, History, ScriptedRunner, budget, make_view, unit
+from vsm_helpers import FIXED_TS, FakeState, History, ScriptedRunner, budget, estimate, make_view, unit
 
 ROOT = unit("u-root", title="Root", kind=UnitKind.VIABLE)
 BE = unit("u-be", parent="u-root", depth=1, title="Backend")
@@ -93,7 +93,7 @@ def queued(h, identity_change=False):
 IMPACT = S4Analysis(activities=[], drivers=[], affected_unit_ids=["u-fe"], notes="UI change plus new export")
 PLAN = ChangePlan(routes=[
     RouteStep(at_unit_id="junk", to_existing_child="u-fe", reason="Add a dark mode toggle",
-              extra_budget=budget(0.5, 30, 300)),
+              estimate=estimate(0.5, 30, 300)),
     RouteStep(at_unit_id="u-root", new_child=ProposedChild(title="CSV export", goal="Export expenses as CSV",
                                                            acceptance=AC, budget=budget(1, 60, 900)),
               reason="Export a group's expenses as CSV"),
@@ -107,8 +107,10 @@ async def test_change_is_routed_to_existing_and_new_children():
     out = await d(ChangeDriver).handle(started, root_view(h, status=ProjectStatus.RUNNING), r)
     assert [c.role for c in r.calls] == [Role.S4, Role.S3]
     kinds = [(type(e).__name__, e.unit_id) for e in out]
-    assert kinds == [("AnalysisRecorded", "u-root"), ("UnitStateChanged", "u-root"), ("UnitStateChanged", "u-fe"),
-                     ("BudgetAllocated", "u-fe"), ("ChangeRouted", None), ("ChangeRouted", None)]
+    assert kinds == [("AnalysisRecorded", "u-root"), ("ContractSigned", "u-fe"), ("BudgetAllocated", "u-fe"),
+                     ("ChangeRouted", None), ("ChangeRouted", None)]
+    contract = out[1].contract  # what it is audited by from now on includes the change
+    assert [c.id for c in contract.acceptance] == ["c1", "change-1"] and "dark mode" in contract.acceptance[1].description
     routes = [e.route for e in out if isinstance(e, ev.ChangeRouted)]
     assert routes[0].at_unit_id == "u-root" and routes[0].to_existing_child == "u-fe"
     assert routes[1].new_child.title == "CSV export"
@@ -116,13 +118,12 @@ async def test_change_is_routed_to_existing_and_new_children():
 
 
 async def test_routes_to_accepted_or_final_children_always_carry_budget():
-    """Their leftover went back to the parent, so a route without extra_budget gets a share, in code."""
+    """Their leftover went back to the parent, so a route without an estimate gets a share, in code."""
     h = org()  # every unit is Final
     started = queued(h)
     plan = ChangePlan(routes=[
         RouteStep(at_unit_id="u-root", to_existing_child="u-fe", reason="Add a dark mode toggle"),
-        RouteStep(at_unit_id="u-root", to_existing_child="u-be", reason="Add a CSV route",
-                  extra_budget=budget(0, 0, 0)),  # empty counts as missing
+        RouteStep(at_unit_id="u-root", to_existing_child="u-be", reason="Add a CSV route"),
         RouteStep(at_unit_id="u-root", new_child=ProposedChild(title="Docs", goal="Document it", acceptance=AC,
                                                                budget=budget(1, 60, 900)), reason="Write docs"),
     ])
@@ -136,7 +137,28 @@ async def test_routes_to_accepted_or_final_children_always_carry_budget():
         assert amount.cost_usd > 0 and amount.turns > 0 and amount.seconds > 0 and amount.fits_within(cap)
     total = grants["u-fe"] + grants["u-be"] + budget(1, 60, 900)
     assert total.fits_within(view.budget.available)
-    assert "state: final" in r.calls[1].turn.prompt and "needs extra_budget" in r.calls[1].turn.prompt
+    assert "state: final" in r.calls[1].turn.prompt
+
+
+async def test_a_part_is_estimated_without_seeing_the_budget_and_code_works_out_the_money():
+    h = org()
+    first = h.add(ev.EstimateRecorded, "u-fe", estimate=estimate(1, 40), by_unit_id="u-root", by_role=Role.S3, reason="r")
+    started = queued(h)
+    view = root_view(h, status=ProjectStatus.RUNNING)
+    have = view.budget.available
+    big = estimate(have.cost_usd * 4, have.turns * 4, 9000)  # even its minimum is twice what there is
+    fits = estimate(have.cost_usd * 1.5, 40)  # between its minimum and what is expected
+
+    def to_fe(e):
+        return ChangePlan(routes=[RouteStep(at_unit_id="u-root", to_existing_child="u-fe", reason="Dark mode", estimate=e)])
+    r = ScriptedRunner().add("change impact", IMPACT).add("route change", to_fe(big)).add("route change (replan)", to_fe(fits))
+    out = await d(ChangeDriver).handle(started, view, r)
+    assert "% more money and" in r.calls[2].turn.prompt and "only because the plan changed" in r.calls[2].turn.prompt
+    assert not any("$" in c.turn.prompt for c in r.calls)
+    [grant] = [e.amount for e in out if isinstance(e, ev.BudgetAllocated)]
+    assert fits.minimum.cost_usd < grant.cost_usd <= have.cost_usd and grant.turns == 40
+    [whole] = [e for e in out if isinstance(e, ev.EstimateRecorded)]
+    assert whole.revises == first.seq and whole.estimate.expected.turns == 80
 
 
 async def test_a_working_child_with_budget_left_gets_no_automatic_grant():
@@ -148,6 +170,40 @@ async def test_a_working_child_with_budget_left_gets_no_automatic_grant():
     r = ScriptedRunner().add("change impact", IMPACT).add("route change", plan)
     out = await d(ChangeDriver).handle(started, root_view(h, status=ProjectStatus.RUNNING), r)
     assert not [e for e in out if isinstance(e, ev.BudgetAllocated)]
+
+
+def only(uid):
+    return RouteStep(at_unit_id="u-root", to_existing_child=uid, reason="Dark mode", estimate=estimate(0.5, 30, 300))
+
+
+async def test_a_change_is_not_sent_to_a_stopped_unit_with_work_still_open_below_it():
+    h = org()
+    h.unit(unit("u-sub", parent="u-fe", depth=2, title="Sub"))  # at work when the user stopped the unit above it
+    h.state("u-fe", UnitState.WORKING)
+    h.state("u-be", UnitState.WORKING)
+    h.add(ev.ProjectCancelled, "u-fe")
+    h.add(ev.ProjectCancelled, "u-be")
+    r = ScriptedRunner().add("change impact", IMPACT).add("route change", ChangePlan(routes=[only("u-fe")])) \
+        .add("route change (repair)", ChangePlan(routes=[only("u-be")]))
+    out = await d(ChangeDriver).handle(queued(h), root_view(h, status=ProjectStatus.RUNNING), r)
+    assert "the user stopped it with work still open below it" in r.calls[1].turn.prompt
+    assert "the user stopped it: a change sent to it starts it again" in r.calls[1].turn.prompt
+    assert [e.route.to_existing_child for e in out if isinstance(e, ev.ChangeRouted)] == ["u-be"]
+
+
+async def test_a_unit_that_waits_for_a_stopped_one_gets_a_change_only_together_with_it():
+    h = org()
+    api = InterfaceSpec(id="i-api", name="API", description="", provider="u-be", consumers=["u-fe"], path="api.json")
+    h.add(ev.InterfaceRegistered, "u-root", interface=api)
+    for u in ("u-be", "u-fe"):
+        h.state(u, UnitState.WORKING)
+        h.add(ev.ProjectCancelled, u)
+    h.add(ev.UnitBlocked, "u-fe", waiting_for=["i-api"])
+    r = ScriptedRunner().add("change impact", IMPACT).add("route change", ChangePlan(routes=[only("u-fe")])) \
+        .add("route change (repair)", ChangePlan(routes=[only("u-fe"), only("u-be")]))
+    out = await d(ChangeDriver).handle(queued(h), root_view(h, status=ProjectStatus.RUNNING), r)
+    assert "waits for what u-be was to make" in r.calls[2].turn.prompt
+    assert [e.route.to_existing_child for e in out if isinstance(e, ev.ChangeRouted)] == ["u-fe", "u-be"]
 
 
 async def test_invalid_route_is_repaired():
@@ -175,8 +231,7 @@ async def test_leaf_root_routes_the_change_to_itself_and_its_leaf_makes_it():
     started = queued(h)
     view = make_view(leaf_root, history=h.events, status=ProjectStatus.RUNNING)
     out = await d(ChangeDriver).handle(started, view, ScriptedRunner())
-    assert [type(e) for e in out] == [ev.UnitStateChanged, ev.ChangeRouted]
-    routed = out[1]
+    (routed,) = out
     assert routed.route.to_existing_child == "u-root" == routed.route.at_unit_id
     state = FakeState([leaf_root])
     assert d(ChangeDriver).target_unit(routed, state) is None
@@ -194,6 +249,7 @@ async def test_change_routed_to_a_viable_child_is_routed_further():
     h = org()
     h.unit(api, goal="REST API")
     h.state("u-api", UnitState.FINAL)
+    queued(h)
     routed = h.add(ev.ChangeRouted, None, change_request_id="cr1",
                    route=ChangeRoute(at_unit_id="u-root", to_existing_child="u-be", reason="Add a CSV endpoint"))
     plan = ChangePlan(routes=[RouteStep(at_unit_id="u-be", to_existing_child="u-api", reason="Add GET /export.csv")])
@@ -205,7 +261,22 @@ async def test_change_routed_to_a_viable_child_is_routed_further():
     assert "Add a CSV endpoint" in r.calls[0].turn.prompt
     route = [e for e in out if isinstance(e, ev.ChangeRouted)][0].route
     assert route.at_unit_id == "u-be" and route.to_existing_child == "u-api"
-    assert [e.unit_id for e in out if isinstance(e, ev.UnitStateChanged)] == ["u-be", "u-api"]
+    for e in out:
+        h.events.append(e.model_copy(update={"seq": h.events[-1].seq + 1}))
+    again = make_view(mid, children=[api], history=h.events, status=ProjectStatus.RUNNING)
+    assert await d(ChangeDriver).handle(routed, again, ScriptedRunner()) == []  # a job run twice routes it once
+
+
+async def test_s3_rewrites_the_criteria_a_change_makes_wrong():
+    h = org()
+    started = queued(h)
+    plan = ChangePlan(routes=[RouteStep(at_unit_id="u-root", to_existing_child="u-fe", reason="Make it dark", acceptance=[
+        AcceptanceCriterion(id="c1", description="the page is dark"), AcceptanceCriterion(id="c2", description="toggle")])])
+    r = ScriptedRunner().add("change impact", IMPACT).add("route change", plan)
+    out = await d(ChangeDriver).handle(started, root_view(h, status=ProjectStatus.RUNNING), r)
+    (signed,) = [e.contract for e in out if isinstance(e, ev.ContractSigned)]
+    assert [(c.id, c.description) for c in signed.acceptance] == [("c1", "the page is dark"), ("c2", "toggle")]
+    assert "[c1] works" in r.calls[1].turn.prompt
 
 
 # ------------------------------------------------------------------ failure analysis

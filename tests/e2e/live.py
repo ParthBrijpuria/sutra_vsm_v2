@@ -18,7 +18,7 @@ Reusing it (import the fixture into your test module so pytest finds it):
         srv = live.server(fake_script=[step("s5", "u-root", "intake questions", structured=...), ...])
         srv.start()
         p = live.create_project(srv, goal="...", budget={"cost_usd": 0.5, "turns": 60, "seconds": 1800},
-                                approver=Approver(signals={"low_budget": "deny"}))
+                                approver=Approver(signals={"low_budget": "stop"}))
         p.wait_status(ProjectStatus.READY, timeout=live.timeout(60, 1200))
         assert p.state.root.state == UnitState.FINAL     # p.state is the engine's own projection
 
@@ -119,7 +119,7 @@ class Approver:
     - intake questions: `intake_answers` (padded with "No preference")
     - design: approve when `design` is True; leave pending when None
     - permissions: approve with `permission_scope` ("once" | "unit" | "run"), or deny when None
-    - signals: `signals[trigger]` is the choice ("grant", "deny", "continue", "stop"); a trigger not
+    - signals: `signals[trigger]` is the choice ("continue", "stop", "add budget", ...); a trigger not
       listed uses `default_signal`; None leaves it pending
     - change requests: approve when `change_requests` is True
     - held units (`UnitHeld`): sent `held_notes[unit_id]`, else `held_note`; with neither the run fails at
@@ -172,9 +172,9 @@ class Approver:
             choice = self.signals.get(trigger, self.default_signal)
             if choice is None:
                 return None
-            if choice not in ap.request.options:  # e.g. "grant" asked of the root, which can't be granted
-                choice = {"grant": "continue", "deny": "continue", "continue": "grant", "stop": "deny"}.get(choice, choice)
-            return {"approved": choice in ("grant", "continue"), "choice": choice}
+            if choice not in ap.request.options:  # e.g. "continue" where the question is whether to add budget
+                choice = {"continue": "add budget", "grant": "add budget", "deny": "stop"}.get(choice, choice)
+            return {"approved": choice not in ("deny", "stop"), "choice": choice}
         if kind == e.ApprovalKind.CHANGE_REQUEST:
             return None if self.change_requests is None else {"approved": self.change_requests}
         return {"approved": True}

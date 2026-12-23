@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUp, CornerDownRight, Pencil, Undo2 } from 'lucide-react'
 import type { ChangeRequestModel, FollowUpModel, SutraState } from '@/model/state'
+import { changeStatus } from '@/model/changes'
 import { getStore, useProjectEntry } from '@/store/store'
 import { navigate } from '@/hooks/use-route'
 import { BUDGET_PRESETS, PRESET_LABEL, type PresetName } from '@/lib/presets'
@@ -37,7 +38,7 @@ export function ChatThread({ state, projectId }: { state: SutraState; projectId:
         <div className="rounded-xl border border-dashed px-4 py-5 text-[12.5px] leading-relaxed text-muted-foreground">
           {state.project.status === 'intake'
             ? 'Answer the questions in the main view. Once you approve the organisation, you can ask questions or request changes here.'
-            : 'Ask about the project or ask for a change. Questions are answered straight away; change requests wait as cards until the project is Ready, then run in order once you approve them.'}
+            : 'Ask about the project or ask for a change. Questions are answered straight away; a change is applied right away while the project runs, and only the units it touches change course. Once the project is Ready, a change starts when you approve it.'}
         </div>
       ) : (
         <AnimatePresence initial={false}>
@@ -134,13 +135,13 @@ function FollowUpItem({ f, state, projectId }: { f: FollowUpModel; state: SutraS
   )
 }
 
-const CR_STATUS: Record<ChangeRequestModel['status'], { label: string; cls: string }> = {
-  queued: { label: 'Queued', cls: 'bg-subtle text-muted-foreground' },
-  approved: { label: 'Approved · waiting to start', cls: 'bg-working/10 text-working' },
-  running: { label: 'Running', cls: 'bg-working/10 text-working' },
-  completed: { label: 'Done', cls: 'bg-final/10 text-final' },
-  denied: { label: 'Denied', cls: 'bg-failed/10 text-failed' },
-  withdrawn: { label: 'Withdrawn', cls: 'bg-subtle text-faint' },
+const CR_STATUS: Record<ChangeRequestModel['status'], string> = {
+  queued: 'bg-subtle text-muted-foreground',
+  approved: 'bg-working/10 text-working',
+  running: 'bg-working/10 text-working',
+  completed: 'bg-final/10 text-final',
+  denied: 'bg-failed/10 text-failed',
+  withdrawn: 'bg-subtle text-faint',
 }
 
 export function ChangeRequestCard({ cr, state, projectId }: { cr: ChangeRequestModel; state: SutraState; projectId: string }) {
@@ -148,9 +149,8 @@ export function ChangeRequestCard({ cr, state, projectId }: { cr: ChangeRequestM
   const [text, setText] = useState(cr.text)
   const approval = cr.approvalId ? state.approvals[cr.approvalId] : null
   const waitingApproval = approval?.status === 'pending'
-  const st = waitingApproval ? { label: 'Needs your approval', cls: 'bg-blocked/12 text-blocked' } : CR_STATUS[cr.status]
+  const label = waitingApproval ? 'Needs your approval' : changeStatus(cr, state)
   const editable = cr.status === 'queued' && !waitingApproval
-  const position = state.changeRequestOrder.filter((id) => state.changeRequests[id].status === 'queued').indexOf(cr.id) + 1
   const title = (id: string | null | undefined) => (id ? (state.units[id]?.title ?? id) : '')
 
   const save = async () => {
@@ -161,11 +161,11 @@ export function ChangeRequestCard({ cr, state, projectId }: { cr: ChangeRequestM
   return (
     <div className={cn('rounded-xl border bg-card p-3 shadow-xs', cr.status === 'withdrawn' && 'opacity-60')} data-testid={`cr-${cr.id}`}>
       <div className="flex items-center gap-2">
-        <span className={cn('inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium', st.cls)}>
-          {cr.status === 'queued' && !waitingApproval && position > 0 ? `Queued · #${position}` : st.label}
+        <span className={cn('inline-flex min-h-5 items-center rounded-[10px] px-2 py-0.5 text-[11px] leading-snug font-medium', waitingApproval ? 'bg-blocked/12 text-blocked' : CR_STATUS[cr.status])}>
+          {label}
         </span>
         {cr.edited && <span className="text-[10.5px] text-faint">edited</span>}
-        <div className="ml-auto flex items-center gap-0.5">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {editable && !editing && (
             <>
               <Button variant="ghost" size="icon-xs" onClick={() => setEditing(true)} aria-label="Edit change request">
@@ -272,7 +272,7 @@ export function Composer({ state, projectId }: { state: SutraState; projectId: s
     : closed
       ? 'This project was cancelled'
       : state.project.status === 'running'
-        ? 'Ask a question, or queue a change…'
+        ? 'Ask a question, or change something now…'
         : 'Ask a question, or request a change…'
 
   return (

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 
 // Loads each recorded fixture, plays it to the end, then scrubs back and forth through it.
 // Runs against a production build with `?source=mock`. Every wait is on app state, never on time.
-// `units`: what the root's diagram shows: its role nodes, and a circle per child unit.
+// `units`: what the root's diagram shows: a circle per child unit, or only its Worker while it hasn't split.
 const FIXTURES = [
   { id: 'p-small', units: ['role-leaf'], end: 'ready' },
   { id: 'p-split', units: ['unit-u-be', 'unit-u-fe', 'unit-u-csv'], end: 'ready' },
@@ -77,7 +77,7 @@ for (const f of FIXTURES) {
     }
     await page.mouse.up()
     expect(last).toBeGreaterThan(events / 2)
-    await expect(page.getByTestId('role-s3')).toBeVisible()
+    await expect(page.getByTestId(f.units[0] === 'role-leaf' ? 'role-leaf' : 'role-s3')).toBeVisible()
 
     // Back to live: the full tree again.
     await slider.focus()

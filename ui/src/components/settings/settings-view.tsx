@@ -125,9 +125,10 @@ export function SettingsView() {
         <Group title="Limits">
           <div className="grid gap-3 sm:grid-cols-2">
             <NumberField label="Maximum depth" hint="How many levels the organisation may grow" value={s.max_depth ?? 3} min={0} onChange={(v) => setS({ ...s, max_depth: num(v, 3) })} />
-            <NumberField label="Concurrent CLI processes" hint="Across all projects" value={s.max_concurrent_calls ?? 4} min={1} onChange={(v) => setS({ ...s, max_concurrent_calls: num(v, 4) })} />
-            <NumberField label="Reserve per unit" suffix="%" hint="Held back from children to pay for rework" value={Math.round((s.reserve_fraction ?? 0.15) * 100)} min={0} max={99} onChange={(v) => setS({ ...s, reserve_fraction: num(v, 15) / 100 })} />
+            <NumberField label="Concurrent CLI processes" hint="Workers and audits, across all projects; planning may use two more" value={s.max_concurrent_calls ?? 4} min={1} onChange={(v) => setS({ ...s, max_concurrent_calls: num(v, 4) })} />
+            <NumberField label="Kept when an estimate is missing" suffix="%" hint="What a unit that splits keeps of its budget; with estimates, Sutra works it out" value={Math.round((s.reserve_fraction ?? 0.15) * 100)} min={0} max={99} onChange={(v) => setS({ ...s, reserve_fraction: num(v, 15) / 100 })} />
             <NumberField label="Retries per failed CLI call" value={s.call_retries ?? 2} min={0} onChange={(v) => setS({ ...s, call_retries: num(v, 2) })} />
+            <NumberField label="Improve rounds before the audit" hint="At most this many, while it still finds something to change; 0 turns it off" value={s.improve_rounds ?? 2} min={0} max={5} onChange={(v) => setS({ ...s, improve_rounds: num(v, 2) })} />
           </div>
         </Group>
 

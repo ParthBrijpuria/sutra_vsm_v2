@@ -85,6 +85,10 @@ class BudgetBundle(Model):
             seconds=max(0, self.seconds - other.seconds),
         )
 
+    def money(self) -> BudgetBundle:
+        """Without its seconds: handing time on, or back, takes nothing from anybody."""
+        return self.model_copy(update={"seconds": 0})
+
     def scaled(self, fraction: float) -> BudgetBundle:
         return BudgetBundle(
             cost_usd=self.cost_usd * fraction,
@@ -116,21 +120,42 @@ class BudgetBundle(Model):
 
 
 class UnitBudget(Model):
-    """A unit's budget accounting (Q9, Q31)."""
+    """A unit's budget accounting (Q9, Q31), folded in `core/accounts.py`.
+
+    Money and turns are used up. Time is a deadline everyone shares: handing it on doesn't reduce the giver's, and a
+    unit's own seconds are an estimate, never a cut-off."""
 
     allocated: BudgetBundle  # carved from the parent
-    reserve: BudgetBundle  # held back from children for rework (default 15%)
+    reserve: BudgetBundle  # the pot for whichever of its units runs over (old projects: 15%, held back for rework)
     delegated: BudgetBundle  # carved out to children
     spent: BudgetBundle  # consumed by this unit's own agent calls
+    absorbed: BudgetBundle = Field(default_factory=BudgetBundle.zero)  # taken from it for what others overspent
+    own: BudgetBundle = Field(default_factory=BudgetBundle.zero)  # kept for its own work since it split; spending uses it up
+
+    def left(self, dim: str) -> float:
+        """Money ("cost_usd") or turns left for its own work; negative when it overspent."""
+        return (getattr(self.allocated, dim) - getattr(self.delegated, dim) - getattr(self.spent, dim)
+                - getattr(self.absorbed, dim))
+
+    @property
+    def remaining(self) -> BudgetBundle:
+        """What the unit may still use for its own work, all it keeps included."""
+        return BudgetBundle(cost_usd=max(0.0, self.left("cost_usd")), turns=max(0, self.left("turns")),
+                            seconds=max(0, self.allocated.seconds - self.spent.seconds))
 
     @property
     def available(self) -> BudgetBundle:
-        """What the unit can still spend or delegate, excluding the reserve."""
-        return self.allocated - self.reserve - self.delegated - self.spent
+        """What the unit may still hand on: `remaining` without the reserve and its own work's part."""
+        return self.remaining - self.reserve - self.own
+
+    @property
+    def overrun(self) -> BudgetBundle:
+        """What was used beyond its budget. The units above absorb it until a top-up covers it."""
+        return BudgetBundle(cost_usd=max(0.0, -self.left("cost_usd")), turns=max(0, -self.left("turns")), seconds=0)
 
 
 class Unit(Model):
-    """A node of the organisation tree. Every unit is a viable system (ADR 0003)."""
+    """A node of the organisation tree: a worker (LEAF) until its own split is approved, then VIABLE."""
 
     id: UnitId
     project_id: ProjectId

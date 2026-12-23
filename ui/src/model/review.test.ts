@@ -71,6 +71,12 @@ describe('audit summaries', () => {
       codeChecks: ['tests failed'],
       text: '',
     })
+    expect(parseAuditSummary("The tone is off.\nSutra's code checks failed: no entry point; tests failed")).toEqual({
+      unchanged: false,
+      codeChecks: ['no entry point', 'tests failed'],
+      text: 'The tone is off.',
+    })
+    expect(parseAuditSummary('Tests failed', true)).toEqual({ unchanged: true, codeChecks: null, text: 'Tests failed' })
     expect(parseAuditSummary('Looks good')).toEqual({ unchanged: false, codeChecks: null, text: 'Looks good' })
   })
 })

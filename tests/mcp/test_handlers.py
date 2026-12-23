@@ -92,8 +92,10 @@ async def test_propose_split(env):
         await h.call(ctx(), "propose_split", {"reason": "big", "driver": "market", "children": [child("x"), child("y")],
                                               "interfaces": [iface]})
         assert store.all(P)[-1].proposal.interfaces[0].id == "i-api"
-    with pytest.raises(ToolError, match="driver"):
-        await h.call(ctx(), "propose_split", {"reason": "big", "driver": "vibes", "children": [child("x"), child("y")]})
+    # v0.2: the axis is an open name, not one of four
+    await h.call(ctx(), "propose_split", {"reason": "big", "driver": "reading level", "order": "both at once",
+                                          "children": [child("x"), child("y")]})
+    assert store.all(P)[-1].proposal.driver == "reading level" and store.all(P)[-1].proposal.order == "both at once"
     with pytest.raises(ToolError):
         await h.call(ctx(), "propose_split", {"reason": "big", "driver": "market", "children": [child("x")]})
 
@@ -113,9 +115,12 @@ async def test_conflicts_signals_approvals(env):
     out = await h.call(ctx(), "raise_conflict", {"description": "both write index.html"})
     e = store.all(P)[-1]
     assert e.conflict.id == out["conflict_id"] and e.conflict.unit_ids == ["u-a"] and e.detected_by == "agent"
+    assert e.unit_id == "u-root"  # the board of the unit that coordinates it: only that unit's S2 looks at it
+    await h.call(ctx(unit="u-root"), "raise_conflict", {"description": "the request contradicts itself"})
+    assert store.all(P)[-1].unit_id == "u-root"  # nobody above it
     await h.call(ctx(Role.S2, "u-root"), "resolve_conflict", {"conflict_id": out["conflict_id"], "resolution": "a owns it", "needs_contract_change": True})
     assert store.all(P)[-1].escalated_to_s3
-    sig = await h.call(ctx(), "raise_signal", {"trigger": "low_budget", "detail": "10% left"})
+    sig = await h.call(ctx(), "raise_signal", {"trigger": "policy_violation", "detail": "10% left"})
     assert store.all(P)[-1].signal_id == sig["signal_id"]
     ap = await h.call(ctx(Role.S5, "u-root"), "request_approval", {"title": "Pick", "detail": "d", "options": ["a", "b"]})
     e = store.all(P)[-1]
@@ -275,3 +280,33 @@ async def test_mid_work(env, tmp_path, setup, expected):
     await h.call(ctx(), "propose_split", split)
     last = store.all(P)[-1]
     assert last.type == "split_proposed" and last.mid_work is expected
+
+
+def b(cost, turns, seconds=600):
+    return {"cost_usd": cost, "turns": turns, "seconds": seconds}
+
+
+@pytest.mark.parametrize("low, expected, asked, least", [
+    ((1, 40), (3, 100), (1, 40), (0, 0)),  # it was given $2 and 60 turns, and used $0.50 of it: what it used counts in
+    ((2.5, 70), (3, 100), (1, 40), (0.5, 10)),
+    ((1, 20), (1.5, 100), (0, 40), (0, 0)),  # short of turns only
+    ((1, 20), (2, 60), None, None),  # it has enough: nothing is asked, nobody waits
+])
+async def test_a_budget_request_is_worked_out_from_the_new_estimate(env, low, expected, asked, least):
+    store, h = env
+    at = {"ts": T, "project_id": P, "unit_id": "u-a"}
+    await store.append(ev.BudgetAllocated(**at, from_unit_id="u-root", amount=b(2, 60), reserve=b(0, 0, 0)))
+    await store.append(ev.BudgetConsumed(**at, role=Role.LEAF, amount=b(0.5, 15)))
+    said = {"done": "two of five", "left": "three", "reason": "the data set is bigger", "if_refused": "three are missing"}
+    estimate = {"minimum": b(*low), "expected": b(*expected), "high": b(4, 200), "activities": [], "basis": "breakdown"}
+    with pytest.raises(ToolError, match="minimum <= expected <= high"):
+        await h.call(ctx(), "request_budget", {**said, "estimate": {**estimate, "high": b(0.1, 1)}})
+    out = await h.call(ctx(), "request_budget", {**said, "estimate": estimate})
+    recorded, *request = store.all(P)[4:]
+    assert recorded.type == "estimate_recorded" and recorded.by_unit_id == "u-a" and recorded.estimate.expected.turns == expected[1]
+    if asked is None:
+        assert request == [] and "$1.50 and 45 turns left" in out["status"]
+        return
+    [e] = request
+    assert (e.amount.cost_usd, e.amount.turns) == asked and (e.least.cost_usd, e.least.turns) == least
+    assert e.done == "two of five" and e.if_refused == "three are missing" and e.estimate == recorded.estimate

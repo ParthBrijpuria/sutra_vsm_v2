@@ -79,8 +79,9 @@ class InterfaceRegistry:
         e = self._entries.get(interface_id)
         return e is not None and e.content_hash is not None
 
-    def check(self, interface_id: str, path: str, content: str | bytes | None) -> list[str]:
-        """Problems with publishing `content` at `path` for this interface (empty = valid)."""
+    def check(self, interface_id: str, path: str, content: str | bytes | None, *,
+              folder: bool = False) -> list[str]:
+        """Problems with publishing `content` at `path` for this interface (empty = valid). A folder has no shape."""
         spec = self.get(interface_id)
         problems: list[str] = []
         if normalise_path(path) != normalise_path(spec.path):
@@ -88,7 +89,7 @@ class InterfaceRegistry:
         if content is None:
             problems.append(f"nothing found at {path!r}")
             return problems
-        if spec.shape:
+        if spec.shape and not folder:
             try:
                 value = json.loads(content)
             except (ValueError, UnicodeDecodeError) as e:

@@ -123,7 +123,7 @@ function View({ state, events, at, selectedRole = null, onRole = noop, onChild =
   const container = useRef<HTMLDivElement>(null)
 
   // ---------------------------------------------------------------- layout
-  const shapeKey = `${at}|${state.units[at]?.children.join(',') ?? ''}|${Object.keys(state.interfaces).length}`
+  const shapeKey = `${at}|${state.units[at]?.kind}|${state.units[at]?.children.map((c) => `${c}:${state.units[c]?.kind}`).join(',') ?? ''}|${Object.keys(state.interfaces).length}`
   const stateRef = useRef(state)
   stateRef.current = state
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -149,7 +149,9 @@ function View({ state, events, at, selectedRole = null, onRole = noop, onChild =
     const oldEdges = new Set(was.diagram.edges.map((e) => e.id))
     const fresh = new Set(diagram.edges.filter((e) => e.style === 'iface' && !oldEdges.has(e.id)).map((e) => e.id))
     const split = !!leaf && Object.keys(enter).length > 0
-    return Object.keys(enter).length || fresh.size ? { enter, fresh, split } : null
+    // The unit's own split was approved: its five functions appear around the worker.
+    const functions = was.diagram.nodes.some((n) => n.kind === 'role' && n.worker) && diagram.nodes.some((n) => n.id === 's5')
+    return Object.keys(enter).length || fresh.size || functions ? { enter, fresh, split, functions } : null
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [diagram])
   useEffect(() => {
@@ -181,9 +183,9 @@ function View({ state, events, at, selectedRole = null, onRole = noop, onChild =
         height: n.h,
         style: clickable ? { pointerEvents: 'all' as const } : undefined,
       }
-      if (n.kind === 'role') out.push({ ...base, type: 'role', data: { w: n.w, h: n.h, role: n.role } })
-      else if (n.kind === 'band') out.push({ ...base, type: 'band', data: { w: n.w, h: n.h } })
-      else if (n.kind === 'frame') out.push({ ...base, type: 'frame', data: { w: n.w, h: n.h, count: n.count, enter: !!growth?.split }, zIndex: -2 })
+      if (n.kind === 'role') out.push({ ...base, type: 'role', data: { w: n.w, h: n.h, role: n.role, worker: n.worker, enter: !!growth?.functions } })
+      else if (n.kind === 'band') out.push({ ...base, type: 'band', data: { w: n.w, h: n.h, enter: !!growth?.functions } })
+      else if (n.kind === 'frame') out.push({ ...base, type: 'frame', data: { w: n.w, h: n.h, count: n.count, viable: n.viable, enter: !!growth?.split }, zIndex: -2 })
       else if (n.kind === 'child') out.push({ ...base, type: 'child', data: { w: n.w, h: n.h, unitId: n.unitId, enter: growth?.enter[n.id] ?? null } })
       else out.push({ ...base, type: n.kind, data: { w: n.w, h: n.h } })
     }

@@ -2,6 +2,7 @@
 
 from sutra.vsm.drivers.audit import AuditDriver
 from sutra.vsm.drivers.base import BaseDriver, DriverError
+from sutra.vsm.drivers.budget import BudgetRequestDriver
 from sutra.vsm.drivers.control import ConflictDecisionDriver, IntegrationDriver, ReworkDriver
 from sutra.vsm.drivers.hold import HoldDriver
 from sutra.vsm.drivers.followups import ChangeDriver, FailureDriver, FollowUpDriver
@@ -20,10 +21,10 @@ def default_drivers(**kw) -> list[BaseDriver]:
     return [S5Driver(**kw), S4IntakeDriver(**kw), S3IntakeDriver(**kw), StructureDriver(**kw), SplitJudgeDriver(**kw), S2Driver(**kw),
             S2CoordinationDriver(**kw), LeafDriver(**kw), LeafWatchDriver(**kw), HoldReleaseDriver(**kw), AuditDriver(**kw), IntegrationDriver(**kw),
             ReworkDriver(**kw), ContractReviewDriver(**kw), HoldDriver(**kw), ConflictDecisionDriver(**kw), FollowUpDriver(**kw), ChangeDriver(**kw),
-            FailureDriver(**kw), ReportDriver(**kw)]
+            FailureDriver(**kw), ReportDriver(**kw), BudgetRequestDriver(**kw)]
 
 
-__all__ = ["BaseDriver", "DriverError", "default_drivers", "S5Driver", "S4IntakeDriver", "S3IntakeDriver", "StructureDriver",
+__all__ = ["BaseDriver", "DriverError", "default_drivers", "BudgetRequestDriver", "S5Driver", "S4IntakeDriver", "S3IntakeDriver", "StructureDriver",
            "SplitJudgeDriver", "S2Driver", "S2CoordinationDriver", "LeafDriver", "LeafWatchDriver", "HoldReleaseDriver", "AuditDriver",
            "IntegrationDriver", "ReworkDriver", "ContractReviewDriver", "HoldDriver", "ConflictDecisionDriver", "FollowUpDriver", "ChangeDriver",
            "FailureDriver", "ReportDriver"]

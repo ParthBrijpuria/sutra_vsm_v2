@@ -5,6 +5,11 @@ export function money(v: number, digits?: number): string {
   return `$${v.toFixed(d)}`
 }
 
+/** "$0.30 over" once spending passed the budget, else ''. */
+export function over(spent: number, allowed: number, f: (n: number) => string = money): string {
+  return spent - allowed > 0.0005 ? `${f(spent - allowed)} over` : ''
+}
+
 export function duration(seconds: number): string {
   if (seconds < 60) return `${Math.round(seconds)}s`
   const m = Math.floor(seconds / 60)
@@ -18,7 +23,7 @@ export function duration(seconds: number): string {
 }
 
 export function bundle(b: BudgetBundle): string {
-  return `${money(b.cost_usd)} · ${b.turns} turns · ${duration(b.seconds)}`
+  return `${money(b.cost_usd)} · ${b.turns} turns${b.seconds ? ` · ${duration(b.seconds)}` : ''}`
 }
 
 export function clock(ts: string | null | undefined): string {

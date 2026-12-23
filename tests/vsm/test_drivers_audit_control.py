@@ -4,7 +4,8 @@ import pytest
 
 from sutra.core import events as ev
 from sutra.core.documents import (
-    AcceptanceCriterion, AuditResult, BoardDecision, Conflict, Contract, CriterionResult, S4Analysis,
+    AcceptanceCriterion, AuditResult, BoardDecision, Conflict, Contract, CriterionResult, ProposedChild,
+    RubricVerdict, S4Analysis, SplitProposal,
 )
 from sutra.core.domain import CheckLevel, Role, UnitKind, UnitState
 from sutra.core.views import ChildDelivery
@@ -124,6 +125,8 @@ async def test_root_output_lives_in_the_root_folder_and_is_published_on_pass(tmp
 
 async def test_root_entry_points_must_be_inside_output(tmp_path):
     h = org()
+    for u in ("u-be", "u-fe"):
+        h.state(u, UnitState.DELIVERED)
     (tmp_path / "units/root/output").mkdir(parents=True)
     (tmp_path / "units/root/app.py").write_text("x")
     (tmp_path / "units/root/output/deliverable.json").write_text(json.dumps({"summary": "An app", "items": [
@@ -174,6 +177,8 @@ async def test_root_pass_records_manifest_writes_report_and_finalises(tmp_path):
 
 async def test_root_without_manifest_fails_even_if_judged_passed(tmp_path):
     h = org()
+    for u in ("u-be", "u-fe"):
+        h.state(u, UnitState.DELIVERED)
     sub = h.add(ev.DeliverableSubmitted, "u-root", summary="done")
     ids = ["c1", *[c.id for c in ROOT_REQUIREMENTS]]
     r = ScriptedRunner().add("audit", audit("u-root", ids=ids))
@@ -188,6 +193,8 @@ async def test_root_without_manifest_fails_even_if_judged_passed(tmp_path):
 
 async def test_rework_for_must_name_children(tmp_path):
     h = org()
+    for u in ("u-be", "u-fe"):
+        h.state(u, UnitState.DELIVERED)
     sub = h.add(ev.DeliverableSubmitted, "u-root", summary="s")
     r = ScriptedRunner().add("audit", audit("u-root", passed=False, rework_for=["u-elsewhere"])) \
         .add("audit (repair)", audit("u-root", passed=False, rework_for=["u-fe"]))
@@ -288,6 +295,78 @@ async def test_rework_plan_must_name_children():
     assert "at least one operational unit" in r.calls[1].turn.prompt and out[1].to_unit_id == "u-fe"
 
 
+async def test_the_turn_that_joins_the_parts_reads_how_they_were_meant_to_fit():
+    h = org()
+    h.add(ev.SplitProposed, "u-root", proposal=SplitProposal(unit_id="u-root", reason="r", driver="skill",
+          join="The page reads the API's totals", children=[ProposedChild(
+              title=k, goal=k, acceptance=AC) for k in ("be", "fe")]))
+    h.add(ev.SplitDecided, "u-root", decided_by="u-root", verdict=RubricVerdict(verdict="approve", reason="ok"))
+    h.state("u-be", UnitState.DELIVERED)
+    done = h.state("u-fe", UnitState.DELIVERED)
+    r = ScriptedRunner().add("integrate", IntegrationReport(summary="Wired", paths=[]))
+    await d(IntegrationDriver).handle(done, root_view(h), r)
+    assert "The page reads the API's totals" in r.calls[0].turn.prompt
+
+
+async def test_when_the_parts_do_not_fit_every_assigned_unit_hears_the_same_agreement():
+    h = org()
+    failed = h.add(ev.AuditCompleted, "u-root", result=audit("u-root", passed=False, level="root"))
+    plan = ReworkPlan(fix_here=False, agreed="The amount field is called `total`, in cents", assignments=[
+        ReworkAssignment(unit_id="u-be", title="Rename it", reason="You send `amount`"),
+        ReworkAssignment(unit_id="u-fe", reason="You read `sum`")])
+    out = await d(ReworkDriver).handle(failed, root_view(h), ScriptedRunner().add("route rework", plan))
+    reasons = {e.to_unit_id: e.reason for e in out if isinstance(e, ev.ReworkRouted)}
+    assert set(reasons) == {"u-be", "u-fe"}
+    assert all("The amount field is called `total`, in cents" in r for r in reasons.values())
+    assert reasons["u-be"].startswith("Rename it\n\nYou send `amount`") and "sum" not in reasons["u-be"]
+
+
+def stopped_backend() -> History:
+    """The user stopped the backend; its criterion b1 is the only one that serves the root's c1."""
+    h = org()
+    for uid, cid, serves in (("u-be", "b1", ["c1"]), ("u-fe", "f1", ["c2"])):
+        h.add(ev.ContractSigned, uid, contract=contract(uid, [AcceptanceCriterion(id=cid, description="d", serves=serves)]))
+    h.add(ev.ContractSigned, "u-root", contract=contract("u-root", [AcceptanceCriterion(id=i, description="d") for i in ("c1", "c2")]))
+    h.state("u-fe", UnitState.DELIVERED)
+    h.add(ev.ProjectCancelled, "u-be")
+    return h
+
+
+def root_failed(h, ids, rework_for=()):
+    return h.add(ev.AuditCompleted, "u-root", result=audit("u-root", passed=False, level="root", ids=ids, rework_for=rework_for))
+
+
+async def test_the_parent_joins_without_a_stopped_unit_and_is_told_what_is_missing():
+    h = stopped_backend()
+    stop = h.events[-1]
+    assert d(IntegrationDriver).target_unit(stop, FakeState([ROOT, BE, FE])) == "u-root"
+    r = ScriptedRunner().add("integrate", IntegrationReport(summary="Wired", paths=[]))
+    out = await d(IntegrationDriver).handle(stop, root_view(h), r)
+    assert [type(e) for e in out] == [ev.IntegrationCompleted, ev.DeliverableSubmitted]
+    assert "The user stopped Backend, so that work is missing" in r.calls[0].turn.prompt
+    h.add(ev.DeliverableSubmitted, "u-root", summary="s")
+    assert await d(IntegrationDriver).handle(stop, root_view(h), ScriptedRunner()) == []  # once
+
+
+@pytest.mark.parametrize("ids, rework_for", [(("c1",), ()), (("c1", "c2"), ("u-be",))])
+async def test_what_fails_only_because_of_a_stopped_unit_goes_to_the_user(ids, rework_for):
+    h = stopped_backend()
+    [ask] = await d(ReworkDriver).handle(root_failed(h, ids, rework_for), root_view(h), ScriptedRunner())
+    assert isinstance(ask, ev.ApprovalRequested) and "You stopped Backend" in ask.detail
+    assert ask.options == ["continue with my note", "deliver what exists", "stop this unit"]
+
+
+async def test_other_failures_are_reworked_but_never_by_the_stopped_unit():
+    h = stopped_backend()
+    failed = root_failed(h, ("c1", "c2"), ("u-be", "u-fe"))
+    fix = ReworkAssignment(unit_id="u-fe", reason="x")
+    r = ScriptedRunner().add("route rework", ReworkPlan(fix_here=False, assignments=[fix.model_copy(update={"unit_id": "u-be"})])) \
+        .add("route rework (repair)", ReworkPlan(fix_here=False, assignments=[fix]))
+    out = await d(ReworkDriver).handle(failed, root_view(h), r)
+    assert "u-be: Backend; the user stopped it" in r.calls[0].turn.prompt and "own the problem: u-fe" in r.calls[0].turn.prompt
+    assert [e.to_unit_id for e in out if isinstance(e, ev.ReworkRouted)] == ["u-fe"]
+
+
 def test_rework_targets():
     state = FakeState([ROOT, BE, FE])
     drv = d(ReworkDriver)
@@ -314,3 +393,114 @@ async def test_s3_rules_on_escalated_conflict():
     assert posted.decision.tag == "resolution" and posted.board_of == "u-root"
     assert "Change i-api shape" in r.calls[0].turn.prompt
     assert await d(ConflictDecisionDriver).handle(resolved, root_view(h), ScriptedRunner()) == []
+
+
+@pytest.mark.parametrize("found_by, named, told", [
+    ("agent", ["u-be"], ["u-be", "u-fe"]),  # the one that raised it can't name the other side
+    ("auto_check", ["u-fe"], ["u-fe"])])
+async def test_a_ruling_reaches_the_units_that_have_already_worked(found_by, named, told):
+    h = org()
+    h.unit(unit("u-new", parent="u-root", depth=1, title="New"))  # not started: it reads the board when it does
+    h.unit(unit("u-org", parent="u-root", depth=1, title="Org"), kind=UnitKind.VIABLE)
+    h.unit(unit("u-sub", parent="u-org", depth=2, title="Sub"))  # another unit's board
+    for n, u in enumerate(("u-be", "u-fe", "u-sub")):
+        h.add(ev.AgentCallStarted, u, call_id=f"c{n}", role=Role.LEAF, model="m", purpose="start work", session_id="s")
+    h.add(ev.ConflictRaised, "u-root", conflict=Conflict(id="cf1", description="Two names for one field", unit_ids=named),
+          detected_by=found_by)
+    ruled = h.add(ev.ConflictResolved, "u-root", conflict_id="cf1", resolution="Call it total", escalated_to_s3=False)
+    [note] = await d(ConflictDecisionDriver).handle(ruled, root_view(h), ScriptedRunner())
+    assert note.delivered_to == told and "Two names for one field" in note.text and "Call it total" in note.text
+
+
+async def test_a_told_unit_that_was_done_works_again_and_a_stopped_one_is_left_alone():
+    h = org()
+    for n, u in enumerate(("u-be", "u-fe")):
+        h.add(ev.AgentCallStarted, u, call_id=f"c{n}", role=Role.LEAF, model="m", purpose="start work", session_id="s")
+        h.add(ev.DeliverableSubmitted, u, summary="s", paths=[])
+        h.state(u, UnitState.DELIVERED)
+    h.add(ev.ProjectCancelled, "u-fe")
+    h.add(ev.ConflictRaised, "u-root", conflict=Conflict(id="cf1", description="d", unit_ids=["u-be", "u-fe"]), detected_by="agent")
+    ruled = h.add(ev.ConflictResolved, "u-root", conflict_id="cf1", resolution="Call it total", escalated_to_s3=False)
+    again, note = await d(ConflictDecisionDriver).handle(ruled, root_view(h), ScriptedRunner())
+    assert (again.unit_id, again.state, note.delivered_to) == ("u-be", UnitState.WORKING, ["u-be"])
+
+
+async def test_a_unit_with_units_of_its_own_passes_the_ruling_on():
+    h = org()
+    h.unit(unit("u-org", parent="u-root", depth=1, title="Org"), kind=UnitKind.VIABLE)
+    h.unit(unit("u-sub", parent="u-org", depth=2, title="Sub"))
+    h.add(ev.ConflictRaised, "u-root", conflict=Conflict(id="cf1", description="d", unit_ids=["u-org"]), detected_by="agent")
+    ruled = h.add(ev.ConflictResolved, "u-root", conflict_id="cf1", resolution="Call it total", escalated_to_s3=False)
+    out = await d(ConflictDecisionDriver).handle(ruled, root_view(h), ScriptedRunner())
+    [rework] = [e for e in out if isinstance(e, ev.ReworkRouted)]
+    assert rework.to_unit_id == "u-org" and "Call it total" in rework.reason
+
+
+# ------------------------------------------------------------------ identical work (B9, B11)
+async def test_a_passed_audit_stands_for_identical_work_until_someone_asks_for_a_change(tmp_path):
+    h = org()
+    put = tmp_path / "units/root/u-be/output/app.py"
+    put.parent.mkdir(parents=True)
+    put.write_text("x")
+
+    def view():
+        return make_view(BE, contract=contract("u-be"), history=h.events, workspace=str(tmp_path))
+
+    def submit():
+        return h.add(ev.DeliverableSubmitted, "u-be", summary="API", paths=["output/"])
+    early, sub = submit(), submit()
+    assert await d(AuditDriver).handle(early, view(), ScriptedRunner()) == []  # the newer submission is audited
+    out = await d(AuditDriver).handle(sub, view(), ScriptedRunner().add("audit", audit("u-be")))
+    for e in out:
+        h.events.append(e.model_copy(update={"seq": len(h.events) + 1}))
+    assert await d(AuditDriver).handle(submit(), view(), ScriptedRunner()) == []  # still delivered
+    h.state("u-be", UnitState.WORKING)  # reopened because an input changed
+    again = await d(AuditDriver).handle(submit(), view(), ScriptedRunner())
+    assert [type(e) for e in again] == [ev.CheckRecorded, ev.UnitStateChanged] and "audit stands" in again[1].reason
+    h.add(ev.ReworkRouted, "u-root", from_unit_id="u-root", to_unit_id="u-be", reason="Add a page")
+    r = ScriptedRunner().add("audit", audit("u-be"))
+    await d(AuditDriver).handle(submit(), view(), r)
+    assert r.purposes() == ["audit"]
+
+
+async def test_rework_goes_to_the_named_owners_before_assembling_again():
+    h = org()
+    for u in ("u-be", "u-fe"):
+        h.state(u, UnitState.DELIVERED)
+    failed = h.add(ev.AuditCompleted, "u-root", result=audit("u-root", passed=False, rework_for=["u-be"]))
+    r = ScriptedRunner().add("route rework", ReworkPlan(fix_here=True, fix_here_reason="Join again")) \
+        .add("route rework (repair)", ReworkPlan(fix_here=True, fix_here_reason="Mount the API", assignments=[
+            ReworkAssignment(unit_id="u-be", reason="Totals are off")]))
+    out = await d(ReworkDriver).handle(failed, root_view(h), r)
+    assert "can't fix that" in r.calls[1].turn.prompt
+    routed = next(e for e in out if isinstance(e, ev.ReworkRouted))
+    assert routed.to_unit_id == "u-be" and routed.fix_here == "Mount the API"
+    assert not any(isinstance(e, ev.DeliverableSubmitted) for e in out)
+    for e in out:
+        h.events.append(e.model_copy(update={"seq": len(h.events) + 1}))
+    done = h.state("u-be", UnitState.DELIVERED)  # this level's own part comes back when the unit delivers again
+    r = ScriptedRunner().add("integrate", IntegrationReport(summary="Wired", paths=["output/"]))
+    await d(IntegrationDriver).handle(done, root_view(h), r)
+    assert "Mount the API" in r.calls[0].turn.prompt
+
+
+async def test_the_same_failed_work_joined_again_after_a_split_is_a_repeat_not_silence(tmp_path):
+    """The unit's last worker turn was before the split, so it says nothing about what is joined now."""
+    h = org()
+    h.add(ev.AgentCallStarted, "u-root", call_id="c", role=Role.LEAF, model="m", purpose="start work", session_id="s")
+    for u in ("u-be", "u-fe"):
+        h.state(u, UnitState.DELIVERED)
+    out = tmp_path / "units/root/output"
+    out.mkdir(parents=True)
+    (out / "a.txt").write_text("x")
+
+    def view():
+        return make_view(ROOT, contract=contract("u-root"), children=[BE, FE], history=h.events, workspace=str(tmp_path))
+
+    def submit():
+        return h.add(ev.DeliverableSubmitted, "u-root", summary="s", paths=["output/a.txt"])
+    failed = audit("u-root", passed=False)
+    for e in await d(AuditDriver).handle(submit(), view(), ScriptedRunner().add("audit", failed)):
+        h.events.append(e.model_copy(update={"seq": len(h.events) + 1}))
+    [again] = await d(AuditDriver).handle(submit(), view(), ScriptedRunner())
+    assert isinstance(again, ev.AuditCompleted) and again.repeated

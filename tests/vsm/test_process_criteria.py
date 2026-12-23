@@ -17,7 +17,7 @@ from sutra.core.documents import (
     AcceptanceCriterion, Activity, AuditResult, Contract, CriterionResult, FactorScore, InterfaceSpec, ProposedChild,
     RubricFactor, RubricVerdict, S4Analysis, SplitProposal,
 )
-from sutra.core.domain import ProjectStatus, Role, UnitKind
+from sutra.core.domain import ProjectStatus, Role, UnitKind, UnitState
 from sutra.core.protocols import AgentResult
 from sutra.vsm.decisions import CriterionReview, FirstStructure
 from sutra.vsm.drivers.audit import UNCHANGED, AuditDriver
@@ -25,7 +25,7 @@ from sutra.vsm.drivers.control import ADVICE, earlier_advice
 from sutra.vsm.drivers.intake import S3IntakeDriver
 from sutra.vsm.drivers.review import ContractReviewDriver, unverifiable
 from sutra.vsm.facts import NONE, sutra_facts
-from sutra.vsm.rubric import own_share_problems, process_criteria
+from sutra.vsm.rubric import process_criteria
 from sutra.vsm.structured import answer_of, salvage_leaked
 
 from vsm_helpers import FIXED_TS, History, ScriptedRunner, budget, make_view, unit
@@ -127,6 +127,8 @@ def test_sutra_facts_list_the_split_children_interfaces_and_progress():
 
 async def test_the_audit_prompt_carries_sutras_facts(tmp_path):
     h = practice_history()
+    for u in (QUIZ, KEY):
+        h.state(u.id, UnitState.DELIVERED)
     (tmp_path / "units/root/u-practice/output").mkdir(parents=True)
     (tmp_path / "units/root/u-practice/output/deck.csv").write_text("verb,meaning\n")
     sub = h.add(ev.DeliverableSubmitted, "u-practice", summary="pack", paths=["output/deck.csv"])
@@ -152,6 +154,9 @@ def test_unverifiable_reads_the_auditors_evidence():
     assert unverifiable(blind_audit(), "P3") == ["P3"]
     assert unverifiable(blind_audit("A relayed claim is not evidence that propose_split was called"), "P3") == ["P3"]
     assert unverifiable(blind_audit("the CSV has 12 rows, not 30"), "P3") == []
+    not_done = blind_audit("needs a phone")
+    not_done.results = [x.model_copy(update={"how": "not_possible"}) for x in not_done.results]
+    assert "P3" in unverifiable(not_done, "P3")
     assert unverifiable(blind_audit(), "P2") == [] and unverifiable(None) == []
 
 
@@ -243,15 +248,3 @@ def test_s4_advice_is_reused_until_a_fresh_audit():
     assert earlier_advice(h.events, "u-practice") == "P3 is the problem"  # the same failures
     h.add(ev.AuditCompleted, "u-practice", result=blind_audit())
     assert earlier_advice(h.events, "u-practice") is None  # a fresh failure: ask S4 again
-
-
-def test_children_must_leave_the_splitting_unit_turns_of_its_own():
-    available = budget(3.4, 221, 3000)
-    run2 = SplitProposal(unit_id="u-root", reason="r", driver="technology",
-                         children=[child("guide", "Guide", [c("g", "x")], turns=60),
-                                   child("practice", "Practice", [c("p", "y")], turns=140)])
-    (turns,) = own_share_problems(run2, available)
-    assert "leave this unit 21 turns" in turns and "at least 33" in turns
-    roomy = run2.model_copy(update={"children": [child("guide", "Guide", [c("g", "x")], turns=50),
-                                                 child("practice", "Practice", [c("p", "y")], turns=120)]})
-    assert own_share_problems(roomy, available) == []

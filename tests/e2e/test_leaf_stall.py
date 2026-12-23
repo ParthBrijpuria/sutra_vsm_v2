@@ -69,10 +69,10 @@ async def test_a_silent_leaf_never_stalls_the_project(branch, make_engine, tmp_p
     purposes = [c.turn.purpose for c in fake.calls if c.spec.role.value == "leaf"]
     asked = [e for e in s.history if e.type == "approval_requested" and e.kind.value == "escalation"]
     if branch == "continue":
-        assert purposes == ["start work", "continue work"] and not asked
+        assert purposes == ["start work", "continue work", "improve"] and not asked
     elif branch == "escalate":
-        assert purposes == ["start work", *["continue work"] * LEAF_CONTINUES, "human guidance"]
+        assert purposes == ["start work", *["continue work"] * LEAF_CONTINUES, "human guidance", "improve"]
         assert len(asked) == 1 and "can't tell which manifest fields" in asked[0].detail
     else:
-        assert purposes == ["start work", "human guidance"]
+        assert purposes == ["start work", "human guidance", "improve"]
         assert len(asked) == 1 and "I need to know the audience" in asked[0].detail

@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from sutra.core import events as ev
+from sutra.core.accounts import Accounts
 from sutra.core.documents import IntakeQuestions
 from sutra.core.domain import BudgetBundle, UnitBudget
 
@@ -29,30 +30,9 @@ def intake_questions(history: Iterable[ev.EventBase]) -> IntakeQuestions | None:
 
 
 def unit_budget(history: Iterable[ev.EventBase], unit_id: str) -> UnitBudget:
-    """A unit's budget accounting, folded the same way as the engine's projection."""
+    """A unit's budget accounting, by the same fold as the engine's projection."""
     z = BudgetBundle.zero()
-    allocated, reserve, delegated, spent = z, z, z, z
-    for e in history:
-        match e:
-            case ev.BudgetAllocated() if e.unit_id == unit_id:
-                allocated, reserve = allocated + e.amount, e.reserve
-            case ev.BudgetAllocated() if e.from_unit_id == unit_id:
-                delegated = delegated + e.amount
-            case ev.BudgetConsumed() if e.unit_id == unit_id:
-                spent = spent + e.amount
-            case ev.BudgetReturned() if e.unit_id == unit_id:
-                allocated = allocated - e.amount
-            case ev.BudgetReturned() if e.to_unit_id == unit_id:
-                delegated = delegated - e.amount
-            case ev.ReserveDrawn() if e.unit_id == unit_id:
-                allocated = allocated + e.amount
-            case ev.ReserveDrawn() if e.from_unit_id == unit_id:
-                reserve, delegated = reserve - e.amount, delegated + e.amount
-            case ev.BudgetToppedUp() if e.unit_id == unit_id:
-                allocated = allocated + e.amount
-            case _:
-                pass
-    return UnitBudget(allocated=allocated, reserve=reserve, delegated=delegated, spent=spent)
+    return Accounts.of(history).budgets.get(unit_id) or UnitBudget(allocated=z, reserve=z, delegated=z, spent=z)
 
 
 def has_child_identity(history: Iterable[ev.EventBase], unit_id: str) -> bool:
@@ -79,6 +59,7 @@ class UnitRecord:
     last_delivered_seq: int = 0
     last_submitted_seq: int = 0
     last_working_seq: int = 0
+    stopped: int = 0  # when the user stopped it; 0 while it may work
 
 
 @dataclass
@@ -100,6 +81,10 @@ class Tree:
                 self.units[e.unit_id] = UnitRecord(e.unit_id, e.parent_id, e.title, e.depth, e.path)
                 if e.parent_id is None:
                     self.root_id = e.unit_id
+            case ev.ProjectCancelled() if u:
+                u.stopped = e.seq
+            case ev.ChangeRouted() if to := self.units.get(e.route.to_existing_child):
+                to.stopped = 0  # a stopped unit that gets a change works again
             case ev.UnitKindChanged() if u:
                 u.kind = e.kind
             case ev.ContractSigned() if u:

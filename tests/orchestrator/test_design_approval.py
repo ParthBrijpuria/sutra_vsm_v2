@@ -9,7 +9,7 @@ from sutra.core import documents as d
 from sutra.core import events as e
 from sutra.core.domain import BudgetBundle, ProjectStatus
 from sutra.core.settings import Settings
-from sutra.orchestrator import EngineError
+from sutra.orchestrator import EngineError, signals
 from sutra.orchestrator.context import unit_view
 from sutra.orchestrator.design import NO_PREFERENCE, design_view
 
@@ -128,14 +128,39 @@ async def test_raise_the_budget_tops_up_the_root(make_engine, new_project):
     assert s.contracts["u-root"].budget == new_total
 
 
-async def test_raise_the_budget_on_a_split_has_root_s3_rewrite_the_contracts(make_engine, new_project):
-    orch = await _proposed(make_engine, new_project)
-    new_total = orch.state.budgets["u-root"].allocated + BudgetBundle(cost_usd=5.0, turns=0, seconds=0)
-    await orch.decide_design(True, budget=new_total)
+async def test_raise_the_budget_on_a_split_is_planned_from_the_estimates_again(make_engine, new_project):
+    orch = await new_project(make_engine())  # $10
+    design = _design(orch)
+    design.structure.children = [proposed(x, 8.0).model_copy(update={"budget": BudgetBundle(cost_usd=4.2, turns=90, seconds=1200)})
+                                 for x in ("A", "B")]  # what the design showed: already less than expected
+    await orch.append(design)
     await orch.idle()
-    assert _decided(orch).structure == d.StructureEdit(
-        split=True, units=[d.UnitEdit(title="A", goal="Do A"), d.UnitEdit(title="B", goal="Do B")])
-    assert "u-root" not in orch.state.contracts
+    await orch.decide_design(True, budget=orch.state.budgets["u-root"].allocated + BudgetBundle(cost_usd=10, turns=0, seconds=0))
+    await orch.idle()
+    s = orch.state
+    assert _decided(orch).structure is None and "u-root" in s.contracts  # no call of S3 is needed
+    assert [s.contracts[u].budget.cost_usd for u in ("u-a", "u-b")] == [8, 8]
+
+
+@pytest.mark.parametrize("go_on", [True, False])
+async def test_going_on_with_too_little_is_the_users_own_decision(make_engine, new_project, go_on):
+    orch = await new_project(make_engine())
+    design = _design(orch)
+    design.structure.children = [proposed("A", 30.0), proposed("B", 30.0)]  # $15 each at least, of $10
+    [design] = await orch.append(design)
+    await orch.idle()
+    await orch.decide_design(True, go_on=go_on)
+    await orch.idle()
+    s = orch.state
+    if not go_on:  # approved without knowing it: asked before anything starts
+        assert "u-root" not in s.contracts and not s.children.get("u-root")
+        [ap] = s.pending_approvals("u-root")
+        await orch.resolve_approval(ap.id, approved=True, choice=signals.GO_ON)
+        await orch.idle()
+    [accepted] = [x for x in s.history if isinstance(x, e.ShortageAccepted)]
+    assert (accepted.by, accepted.plan_seq) == ("user", design.seq) and accepted.short_minimum.cost_usd >= 20
+    assert "u-root" in s.contracts and s.budgets["u-a"].allocated.cost_usd == pytest.approx(4.25)  # half of what isn't kept
+    assert sum(b.allocated.cost_usd for b in s.budgets.values() if b is not s.budgets["u-root"]) <= 10
 
 
 async def test_let_sutra_decide_is_a_free_redesign(make_engine, new_project):

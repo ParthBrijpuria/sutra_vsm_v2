@@ -1,6 +1,6 @@
 import type { Policy } from '@/contracts/types'
 import type { SutraEvent } from './events'
-import { outcomesOf } from './vsm'
+import { actingUnitOf, outcomesOf } from './vsm'
 import { type Bundle, type SentFile, type SutraState, type UnitModel, ZERO, emptyState } from './state'
 
 const add = (a: Bundle, b: Bundle): Bundle => ({
@@ -8,6 +8,62 @@ const add = (a: Bundle, b: Bundle): Bundle => ({
   turns: a.turns + b.turns,
   seconds: a.seconds + b.seconds,
 })
+
+/** Never below zero, like the server's BudgetBundle. */
+const sub = (a: Bundle, b: Bundle): Bundle => ({
+  cost_usd: Math.max(0, a.cost_usd - b.cost_usd),
+  turns: Math.max(0, a.turns - b.turns),
+  seconds: Math.max(0, a.seconds - b.seconds),
+})
+
+/** Count a call's cost and turns, and its time only where no other call in `u`'s tree was already running. */
+function spendInTree(u: UnitModel, amount: Bundle, ts: string) {
+  let end = Date.parse(ts) / 1000
+  let start = end - amount.seconds
+  const apart = u.budget.busy.filter(([a, b]) => b < start || a > end)
+  for (const [a, b] of u.budget.busy) {
+    if (b < start || a > end) continue
+    start = Math.min(start, a)
+    end = Math.max(end, b)
+  }
+  u.budget.busy = [...apart, [start, end]]
+  u.budget.treeSpent = { ...add(u.budget.treeSpent, amount), seconds: Math.round(u.budget.busy.reduce((n, [a, b]) => n + b - a, 0)) }
+}
+
+const BUDGET_MOVES = new Set<string>(['budget_allocated', 'budget_consumed', 'budget_returned', 'reserve_drawn', 'budget_topped_up'])
+
+/** Money or turns a unit has left for its own work; negative when it overspent. */
+export const leftOf = (b: UnitModel['budget'], dim: 'cost_usd' | 'turns') => b.allocated[dim] - b.delegated[dim] - b.spent[dim] - b.absorbed[dim]
+
+/**
+ * What others overspent, taken from the parent and up; what the unit without a parent can't cover comes from
+ * the units that still have something, in proportion. The same rules as `_settle` in sutra/core/accounts.py.
+ */
+function settle(s: SutraState) {
+  const units = s.unitOrder.map((id) => s.units[id]).reverse() // children first
+  for (const u of units) u.budget.absorbed = { ...ZERO }
+  for (const dim of ['cost_usd', 'turns'] as const) {
+    let over = 0
+    for (const u of units) {
+      const left = leftOf(u.budget, dim)
+      if (left >= -1e-9) continue
+      const parent = u.parentId ? s.units[u.parentId] : null
+      if (parent) parent.budget.absorbed[dim] -= left
+      else if (u.budget.allocated[dim] > 0) over -= left
+    }
+    const having = units.filter((u) => leftOf(u.budget, dim) > 0)
+    const have = having.reduce((n, u) => n + leftOf(u.budget, dim), 0)
+    over = Math.min(over, have)
+    let run = 0
+    let given = 0
+    for (const u of having) {
+      run += leftOf(u.budget, dim)
+      const upto = dim === 'turns' ? Math.floor((over * run) / have) : (over * run) / have
+      u.budget.absorbed[dim] += upto - given
+      given = upto
+    }
+  }
+}
 
 const EMPTY_POLICY: Policy = { kind: 'child_identity' }
 
@@ -19,6 +75,7 @@ function newUnit(id: string, seq: number, ts: string): UnitModel {
     title: id,
     path: '',
     kind: 'leaf',
+    viableSeq: null,
     state: 'working',
     checks: {},
     policy: EMPTY_POLICY,
@@ -32,14 +89,16 @@ function newUnit(id: string, seq: number, ts: string): UnitModel {
     children: [],
     budget: {
       allocated: { ...ZERO },
-      reserve: { ...ZERO },
+      own: null,
+      reserve: null,
       delegated: { ...ZERO },
       spent: { ...ZERO },
       treeSpent: { ...ZERO },
-      drawnIn: { ...ZERO },
-      reserveUsed: { ...ZERO },
-      returned: { ...ZERO },
+      absorbed: { ...ZERO },
+      busy: [],
     },
+    estimates: [],
+    request: null,
     activeCalls: {},
     lastFailure: null,
     driverFailures: [],
@@ -127,6 +186,11 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
     case 'project_status_changed':
       s.project.status = e.status
       s.project.statusReason = e.reason ?? ''
+      if (e.status !== 'failed') {
+        // It goes on: how the earlier run ended no longer says anything.
+        s.failure = null
+        s.unfinished = ''
+      }
       if (e.status === 'running' || e.status === 'ready') reopen(s) // reopened after a cancellation
       break
     case 'project_paused':
@@ -171,6 +235,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       s.intake.analysis = e.analysis
       s.intake.contract = e.contract
       s.intake.structure = e.structure ?? null
+      s.intake.plan = e.plan ?? null
       s.intake.designSeq = e.seq
       s.intake.warnings = (e as { warnings?: unknown }).warnings ?? null
       break
@@ -206,9 +271,13 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       touch(s, e.written_by, e)
       break
     }
-    case 'unit_kind_changed':
-      unit(s, e.unit_id!, e).kind = e.kind
+    case 'unit_kind_changed': {
+      const u = unit(s, e.unit_id!, e)
+      if (e.kind === 'viable' && u.kind !== 'viable') u.viableSeq = e.seq
+      if (e.kind !== 'viable') u.viableSeq = null
+      u.kind = e.kind
       break
+    }
     case 'contract_signed': {
       const id = e.contract.unit_id || e.unit_id!
       const u = unit(s, id, e)
@@ -281,7 +350,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       if (e.state === 'working' && e.reason) {
         // Rework or a change request reopens the unit: its checks start again.
         u.checks = {}
-      }
+      } else if (['delivered', 'accepted', 'final'].includes(e.state)) u.driverFailures = [] // the work got done without the failed turn
       break
     }
     case 'check_recorded':
@@ -365,16 +434,17 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       break
     case 'audit_completed': {
       const auditor = e.unit_id ?? e.result.unit_id
-      const record = { seq: e.seq, ts: e.ts, auditor, result: e.result }
+      const record = { seq: e.seq, ts: e.ts, auditor, result: e.result, repeated: e.repeated ?? false }
       const subject = unit(s, e.result.unit_id, e)
       subject.audits.push(record)
-      subject.failedAuditStreak = e.result.passed ? 0 : subject.failedAuditStreak + 1
+      // The same failure repeated for identical work isn't another one.
+      if (!e.repeated) subject.failedAuditStreak = e.result.passed ? 0 : subject.failedAuditStreak + 1
       // Children named for rework also get the audit in their record.
       for (const c of e.result.rework_for ?? []) {
         if (c !== subject.id) {
           const cu = unit(s, c, e)
           cu.audits.push(record)
-          cu.failedAuditStreak += 1
+          if (!e.repeated) cu.failedAuditStreak += 1
           touch(s, c, e)
         }
       }
@@ -395,10 +465,22 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
     }
 
     // ------------------------------------------------------------ budget
+    case 'estimate_recorded': {
+      const u = unit(s, e.unit_id!, e)
+      u.estimates.push({ seq: e.seq, estimate: e.estimate, ownWork: !!e.own_work, spentBefore: u.budget.spent })
+      break
+    }
+    case 'budget_planned': {
+      const u = unit(s, e.unit_id!, e)
+      u.budget.own = e.own
+      u.budget.reserve = e.pot
+      for (const x of e.units) touch(s, x.unit_id, e)
+      break
+    }
     case 'budget_allocated': {
       const u = unit(s, e.unit_id!, e)
       u.budget.allocated = add(u.budget.allocated, e.amount)
-      u.budget.reserve = e.reserve
+      u.budget.reserve ??= e.reserve // later allocations never change it (old logs repeat it)
       if (e.from_unit_id) {
         const p = unit(s, e.from_unit_id, e)
         p.budget.delegated = add(p.budget.delegated, e.amount)
@@ -409,22 +491,34 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
     case 'budget_consumed': {
       const u = unit(s, e.unit_id!, e)
       u.budget.spent = add(u.budget.spent, e.amount)
-      u.budget.treeSpent = add(u.budget.treeSpent, e.amount)
-      for (const a of ancestors(s, u.id)) s.units[a].budget.treeSpent = add(s.units[a].budget.treeSpent, e.amount)
+      if (u.budget.own) u.budget.own = sub(u.budget.own, e.amount)
+      for (const id of [u.id, ...ancestors(s, u.id)]) spendInTree(s.units[id], e.amount, e.ts)
       s.totals.spent = add(s.totals.spent, e.amount)
+      break
+    }
+    case 'budget_requested':
+      unit(s, e.unit_id!, e).request = { event: e, spent: unit(s, e.unit_id!, e).budget.spent, decision: null }
+      break
+    case 'budget_request_decided': {
+      const r = unit(s, e.unit_id!, e).request
+      if (r?.event.request_id === e.request_id) r.decision = { granted: !!e.granted, reason: e.reason }
       break
     }
     case 'budget_returned': {
       const u = unit(s, e.unit_id!, e)
-      u.budget.returned = add(u.budget.returned, e.amount)
+      const back = { ...e.amount, seconds: 0 } // time is a shared deadline: it can't be handed back
+      u.budget.allocated = sub(u.budget.allocated, back)
+      const to = unit(s, e.to_unit_id, e)
+      to.budget.delegated = sub(to.budget.delegated, back)
       touch(s, e.to_unit_id, e)
       break
     }
     case 'reserve_drawn': {
       const u = unit(s, e.unit_id!, e)
-      u.budget.drawnIn = add(u.budget.drawnIn, e.amount)
+      u.budget.allocated = add(u.budget.allocated, e.amount)
       const from = unit(s, e.from_unit_id, e)
-      from.budget.reserveUsed = add(from.budget.reserveUsed, e.amount)
+      from.budget.reserve = sub(from.budget.reserve ?? ZERO, e.amount)
+      from.budget.delegated = add(from.budget.delegated, e.amount)
       touch(s, e.from_unit_id, e)
       break
     }
@@ -503,8 +597,11 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
     // ------------------------------------------------------------ agent calls
     case 'agent_call_started': {
       const u = unit(s, e.unit_id!, e)
-      u.activeCalls[e.call_id] = {
+      // The call is drawn on the functions that ran it: a parent's S3* auditing a worker sits on the parent.
+      const acting = unit(s, actingUnitOf(s, e.unit_id!, e.role, (e as { acting_unit_id?: string | null }).acting_unit_id), e)
+      acting.activeCalls[e.call_id] = {
         callId: e.call_id,
+        aboutUnitId: u.id,
         role: e.role,
         model: e.model,
         purpose: e.purpose,
@@ -513,20 +610,21 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       }
       u.callCount += 1
       s.totals.calls += 1
-      markActive(s, u.id, e.role, e.seq)
+      markActive(s, acting.id, e.role, e.seq)
       break
     }
     case 'agent_call_finished': {
       const u = unit(s, e.unit_id!, e)
-      const started = u.activeCalls[e.call_id]
-      delete u.activeCalls[e.call_id]
+      const holder = u.activeCalls[e.call_id] ? u : (Object.values(s.units).find((x) => x.activeCalls[e.call_id]) ?? u)
+      const started = holder.activeCalls[e.call_id]
+      delete holder.activeCalls[e.call_id]
       if (!e.ok) {
         s.totals.failedCalls += 1
         u.lastFailure = { role: e.role, purpose: started?.purpose ?? '', error: e.error || 'the call failed', seq: e.seq, ts: e.ts }
       } else if (u.lastFailure?.role === e.role) {
         u.lastFailure = null
       }
-      markActive(s, u.id, e.role, e.seq)
+      markActive(s, holder.id, e.role, e.seq)
       break
     }
     // ------------------------------------------------------------ driver failures (stalls until retried)
@@ -616,7 +714,8 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
     }
     case 'change_request_started': {
       const cr = e.change_request_id ? s.changeRequests[e.change_request_id] : undefined
-      reopen(s) // a change request reopens a cancelled project (as the engine's projection does)
+      // a change request reopens a cancelled project (as the engine's projection does)
+      if (s.project.status !== 'running') reopen(s)
       if (cr) {
         cr.status = 'running'
         cr.startedSeq = e.seq
@@ -628,6 +727,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
     case 'change_routed': {
       const cr = e.change_request_id ? s.changeRequests[e.change_request_id] : undefined
       if (cr) cr.routes.push({ seq: e.seq, route: e.route })
+      if (e.route.to_existing_child && s.units[e.route.to_existing_child]) s.units[e.route.to_existing_child].cancelled = false
       touch(s, e.route.at_unit_id, e)
       if (e.route.to_existing_child) touch(s, e.route.to_existing_child, e)
       markActive(s, e.route.at_unit_id, 's3', e.seq)
@@ -681,8 +781,10 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       break
     case 'run_report_written':
       s.runReportPath = e.path
+      if (e.unfinished) s.unfinished = e.unfinished // the report after the failure analysis doesn't repeat it
       break
   }
+  if (BUDGET_MOVES.has(e.type)) settle(s)
   for (const o of outcomesOf(e, s)) s.units[o.unit].outcomes[o.role] = o.outcome
   return s
 }

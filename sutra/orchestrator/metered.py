@@ -7,10 +7,11 @@ Wraps the real runner (Claude Code or fake) so drivers get, for free:
 - `AgentCallStarted`, `AgentCallFinished` and `BudgetConsumed` for every call (Q24);
 - retries with backoff for failed calls, then the failure goes back to the driver (Q54);
 - a whole-queue pause on rate limits, resuming automatically (Q54);
-- out of budget: the low-budget signal asks the human first; once it is decided and the unit
-  still has nothing left, the project fails (Q63) so the user can fix it with a change request.
-  Calls for events that run at any time (follow-up answers, failure analysis) skip the budget
-  check: they get at least `ANY_TIME_FLOOR_USD` as their ceiling, still charged to the unit.
+- out of budget: more is moved to the unit from where the project has some to spare; when the whole project
+  has run out, the call waits until the human has decided (`funding`). A run never fails for lack of budget.
+  Calls for events that run at any time (follow-up answers, failure analysis) skip the unit's budget
+  check: they may use what is kept for the last words (`ledger.last_words`), and are refused when that is gone too;
+- the hard limit: what a running call may use is `held`, so calls side by side can't jointly pass the budget.
 """
 
 from __future__ import annotations
@@ -21,9 +22,12 @@ import uuid
 from typing import TYPE_CHECKING
 
 from sutra.core import events as e
+from sutra.core.documents import JobSplit
 from sutra.core.domain import Role
 from sutra.core.protocols import AgentResult, AgentRunner, AgentSessionSpec, AgentTurn, RunErrorKind
-from sutra.orchestrator import ledger, signals
+from sutra.core.views import UnitView
+from sutra.orchestrator import funding, ledger, parts
+from sutra.orchestrator.context import unit_view
 from sutra.runner.steps import call_scope
 
 if TYPE_CHECKING:
@@ -33,7 +37,6 @@ log = logging.getLogger("sutra.orchestrator")
 
 BACKOFF_SECONDS = (2.0, 8.0, 30.0)
 DEFAULT_RATE_LIMIT_WAIT = 60
-ANY_TIME_FLOOR_USD = 0.25
 
 
 def backoff(attempt: int) -> float:
@@ -42,9 +45,10 @@ def backoff(attempt: int) -> float:
 
 class MeteredRunner:
     def __init__(self, orch: ProjectOrchestrator, *, any_time: bool = False, purpose: str = "",
-                 job: object | None = None) -> None:
+                 job: object | None = None, share: parts.Share | None = None) -> None:
         self.orch = orch
         self.job = job
+        self.share = share  # set for a part of a split decision: the parts share the unit's slot and money
         self.any_time = any_time
         self.purpose = purpose
 
@@ -65,64 +69,89 @@ class MeteredRunner:
             if not await o.wait_gate(uid, any_time=self.any_time, job=self.job):
                 return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
                                    error="cancelled by the user")
+            if not self.any_time:
+                await o.let_look(uid, job=self.job)
             # One call at a time per unit, except any-time calls: a unit's calls are budget-checked against
             # what its earlier calls were charged, and an audit never starts while the unit's work is still
             # changing its files (real s6b: the S3* audit started while the leaf call that submitted was
             # still running, so neither call saw the other's turns and the unit overspent 25 of 15).
-            async with o.unit_call_slot(uid, any_time=self.any_time, job=self.job):
+            async with o.unit_call_slot(uid, any_time=self.any_time or self.share is not None, job=self.job):
                 if o.blocked_reason(uid, any_time=self.any_time) is not None:
                     continue  # paused, cancelled or a signal opened while it waited for the unit: the gate again
-                why = None if self.any_time else ledger.exhausted(o.state, uid, engine.clock.now())
-                if why is not None:
-                    await o.settled()  # a just-granted reserve draw may still be on its way
-                    why = ledger.exhausted(o.state, uid, engine.clock.now())
+                why = None if self.any_time else await o.ensure_budget(uid)
                 if why is None:
                     left = ledger.own_remaining(o.state, uid).cost_usd
                     if self.any_time:
-                        left = max(left, ANY_TIME_FLOOR_USD)
+                        if ledger.gone(o.state):
+                            return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.BUDGET,
+                                               error="the project's budget is used up")
+                        left = max(left, ledger.last_words(o.state).cost_usd)
+                    if self.share is not None and (left := self.share.take(left)) <= 0:
+                        self.share.release()  # the parts beside it hold all that is left: wait for one to end
+                        held = self.share.purse.held
+                        await o.wait_until(lambda: not held or self.share.purse.free(
+                            ledger.own_remaining(o.state, uid).cost_usd) > 0, uid, job=self.job)
+                        continue
+                    # money handed on while its giver's call runs is there twice until that call ends
+                    whole = (ledger.project_left if self.any_time else ledger.for_work)(o.state, "cost_usd")
+                    free = whole - sum(o.held.values())
+                    enough = (ledger.last_words(o.state).cost_usd / 4 if self.any_time
+                              else funding.FLOOR_COST_SHARE * funding.total(o.state, "cost_usd"))
+                    if o.held and free < min(left, enough) - 1e-9:
+                        if self.share is not None:
+                            self.share.release()
+                        running = set(o.held)
+                        await o.wait_until(lambda: not running <= set(o.held), uid, job=self.job)
+                        continue
+                    cut, left = free < left, min(left, free)
                     ceiling = left if turn.max_cost_usd is None else min(turn.max_cost_usd, left)
                     capped = turn.model_copy(update={"max_cost_usd": ceiling})
                     call_id = f"c-{uuid.uuid4().hex[:10]}"
-                    await self._record_prompt(spec, capped, call_id, resume)
-                    async with engine.limiter:
-                        await o.append(e.AgentCallStarted(
-                            ts=engine.clock.now(), project_id=o.project_id, unit_id=uid, call_id=call_id, role=spec.role,
-                            session_id=spec.session_id, model=spec.model,
-                            purpose=turn.purpose or self.purpose or _purpose(turn)))
-                        t0 = engine.clock.monotonic()
-                        try:
-                            with call_scope(call_id):  # the runner names this call's live steps with it
-                                result = await self.inner.run_turn(spec, capped, resume=resume)
-                        except asyncio.CancelledError:
-                            if not one_off:
-                                o.started_sessions.add(key)  # it may have been created: resume it (or start if not)
-                            why = "interrupted: Sutra stopped" if o.closed else "cancelled"
-                            await o.append(self._finished(spec, call_id, AgentResult(
-                                ok=False, session_id=spec.session_id, error=why), 0))
-                            raise
-                        except Exception as exc:  # a runner bug must not take the engine down
-                            result = AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
-                                                 error=f"{type(exc).__name__}: {exc}")
-                        duration = result.duration_ms or int((engine.clock.monotonic() - t0) * 1000)
-                    charged = await o.append(
-                        self._finished(spec, call_id, result, duration),
-                        ledger.charge(o.project_id, uid, spec.role, cost_usd=result.cost_usd, turns=result.turns,
-                                      duration_ms=duration, ts=engine.clock.now()),
-                    )
-                    if (result.ok or result.turns > 0) and not one_off:
-                        o.started_sessions.add(key)
-                    await o.wait_applied(charged[-1].seq)  # the next call on this unit sees this one charged
+                    o.held[uid, call_id] = ceiling
+                    try:
+                        await self._record_prompt(spec, capped, call_id, resume)
+                        async with engine.limiter.place(spec.role):
+                            await o.append(e.AgentCallStarted(
+                                ts=engine.clock.now(), project_id=o.project_id, unit_id=uid, call_id=call_id, role=spec.role,
+                                session_id=spec.session_id, model=spec.model,
+                                purpose=turn.purpose or self.purpose or _purpose(turn),
+                                parent_call_id=turn.parent_call_id, part=turn.part, handles=turn.handles,
+                                acting_unit_id=o.state.acting_unit(uid, spec.role),
+                                about_unit_id=turn.about_unit_id if turn.about_unit_id not in ("", uid) else None))
+                            t0 = engine.clock.monotonic()
+                            try:
+                                with call_scope(call_id):  # the runner names this call's live steps with it
+                                    result = await self.inner.run_turn(spec, capped, resume=resume)
+                            except asyncio.CancelledError:
+                                if not one_off:
+                                    o.started_sessions.add(key)  # it may have been created: resume it (or start if not)
+                                why = "interrupted: Sutra stopped" if o.closed else "cancelled"
+                                await o.append(self._finished(spec, call_id, AgentResult(
+                                    ok=False, session_id=spec.session_id, error=why), 0))
+                                raise
+                            except Exception as exc:  # a runner bug must not take the engine down
+                                result = AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
+                                                     error=f"{type(exc).__name__}: {exc}")
+                            result = result.model_copy(update={"call_id": call_id})
+                            duration = result.duration_ms or int((engine.clock.monotonic() - t0) * 1000)
+                        charged = await o.append(
+                            self._finished(spec, call_id, result, duration),
+                            ledger.charge(o.project_id, uid, spec.role, cost_usd=result.cost_usd, turns=result.turns,
+                                          duration_ms=duration, ts=engine.clock.now()),
+                        )
+                        if (result.ok or result.turns > 0) and not one_off:
+                            o.started_sessions.add(key)
+                        await o.wait_applied(charged[-1].seq)  # the next call on this unit sees this one charged
+                    finally:
+                        del o.held[uid, call_id]
+                        if self.share is not None:
+                            self.share.release()
+                        await o.notify()
             if why is not None:
-                if uid not in o.state.low_budget_signalled:
-                    spec_ = signals.low_budget(o.state, uid, engine.settings, reason=why.capitalize())
-                    if spec_ is not None:
-                        await o.raise_signals([spec_], seq_hint=o.state.last_seq)
-                        await o.wait_applied(await o.store.last_seq(o.project_id))
-                        continue  # the gate now waits for the human's decision
-                if o.blocked_reason(uid, any_time=self.any_time) is not None:
-                    continue  # a signal decision is pending: the gate waits for it
-                await o.fail_out_of_budget(uid, why)
-                return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.BUDGET, error=why)
+                if await o.wait_for_money(uid, job=self.job):
+                    continue
+                await o.ask_for_budget(uid)
+                continue  # the gate waits for the human's decision
 
             if result.ok:
                 return result
@@ -130,15 +159,17 @@ class MeteredRunner:
                 await engine.rate_limit_pause(result.retry_after_seconds or DEFAULT_RATE_LIMIT_WAIT,
                                               result.error or "Rate limited")
                 continue  # rate limits don't use up retries
-            if result.error_kind == RunErrorKind.BUDGET and not self.any_time:
-                await o.settled()  # the check below must see this call's charge and any signal it raised
-            if result.error_kind == RunErrorKind.BUDGET and not self.any_time and ledger.exhausted(
-                    o.state, uid, engine.clock.now()) is not None:
+            if result.error_kind == RunErrorKind.BUDGET and not self.any_time and (cut or ledger.low_budget(
+                    o.state, uid, engine.settings.thresholds.low_budget_fraction) is not None) and (
+                    ledger.exhausted(o.state, uid, engine.clock.now()) is not None or ceiling >= left - 1e-9):
+                attempts += result.cost_usd <= 0  # (never a call that costs nothing, over and over)
+                if attempts > engine.settings.call_retries:
+                    return result
                 if one_off:
                     spec = one_off_spec(spec)
                 elif result.turns > 0:
                     resume = True
-                continue  # the call used up the unit's budget: ask the human, or fail the project
+                continue  # the call used up what the unit had: go on with more, moved to it or added by the human
             if result.error_kind in (RunErrorKind.AUTH, RunErrorKind.BUDGET):
                 return result
             if one_off:
@@ -177,7 +208,8 @@ class MeteredRunner:
         return e.AgentCallFinished(
             ts=o.engine.clock.now(), project_id=o.project_id, unit_id=spec.unit_id, call_id=call_id, role=spec.role,
             ok=result.ok, cost_usd=result.cost_usd, turns=result.turns, duration_ms=duration,
-            error=result.error if not result.ok else "")
+            error=result.error if not result.ok else "", session_total_usd=result.session_total_usd,
+            context_tokens=result.context_tokens, context_window=result.context_window)
 
     async def cancel(self, project_id: str, unit_id: str | None = None) -> None:
         await self.inner.cancel(project_id, unit_id)
@@ -201,10 +233,30 @@ class EngineUnitRunner:
     resume, and runs the turn through `MeteredRunner` for the unit being handled."""
 
     def __init__(self, orch: ProjectOrchestrator, unit_id: str, *, any_time: bool = False,
-                 job: object | None = None) -> None:
+                 job: object | None = None, share: parts.Share | None = None, depth: int = 0) -> None:
         self.orch = orch
         self.unit_id = unit_id
-        self.metered = MeteredRunner(orch, any_time=any_time, job=job)
+        self.metered = MeteredRunner(orch, any_time=any_time, job=job, share=share)
+        self.depth = depth  # 0: the role's own decision; 1: a part of it; 2: a part of a part
+
+    def for_part(self, share: parts.Share, job: object | None) -> EngineUnitRunner:
+        return EngineUnitRunner(self.orch, self.unit_id, job=job, share=share, depth=self.depth + 1)
+
+    def max_parts(self) -> int:
+        return parts.max_parts(self)
+
+    def parts(self, role: Role, call_id: str, purpose: str, split: JobSplit):
+        return parts.run_parts(self, role, call_id, purpose, split)
+
+    async def settled_view(self) -> UnitView:
+        """The unit once its running call has ended and is charged, with all that call did through its tools."""
+        async with self.orch.unit_call_slot(self.unit_id, job=self.metered.job):
+            pass
+        return unit_view(self.orch.state, self.unit_id, self.orch.settings, self.orch.now())
+
+    def view(self) -> UnitView:
+        """The unit as it is now: what a turn changed through its tools isn't in the view its driver started with."""
+        return unit_view(self.orch.state, self.unit_id, self.orch.settings, self.orch.now())
 
     async def call(self, role: Role, system_prompt: str, turn: AgentTurn) -> AgentResult:
         from pathlib import Path

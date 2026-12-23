@@ -1,8 +1,7 @@
 """Checks on the events a role driver proposes, before the engine appends them.
 
 Drivers decide; the engine enforces the hard limits: the depth cap, budgets carved only
-from what the parent has outside its reserve, child policies that only narrow, and a
-reserve of `reserve_fraction` on every carve. A refused event is dropped and replaced by
+from what the parent doesn't keep, and child policies that only narrow. A refused event is dropped and replaced by
 an algedonic signal, so nothing past a limit ever enters the log.
 """
 
@@ -30,7 +29,9 @@ def check(state: ProjectState, events: list[e.EventBase], settings: Settings) ->
     depth = {uid: u.depth for uid, u in state.units.items()}
     parents = {uid: u.parent_id for uid, u in state.units.items()}
     policies = dict(state.policies)
-    available = {uid: b.available for uid, b in state.budgets.items()}
+    has = {uid: b.remaining for uid, b in state.budgets.items()}
+    keeps = {uid: b.reserve + b.own for uid, b in state.budgets.items()}
+    overrun = {uid: b.overrun for uid, b in state.budgets.items()}  # already taken from what the parent `has`
     refused_units: set[str] = set()
 
     def refuse(ev: e.EventBase, why: str, signal: SignalSpec | None) -> None:
@@ -88,6 +89,8 @@ def check(state: ProjectState, events: list[e.EventBase], settings: Settings) ->
                         "grants more than its parent's policy", "A child identity widens the policy"))
                     continue
                 policies[uid] = policy
+            case e.BudgetPlanned(unit_id=uid, own=own, pot=pot):
+                keeps[uid] = own + pot
             case e.BudgetAllocated(unit_id=uid, from_unit_id=pid, amount=amount):
                 if pid is None:
                     refuse(ev, "only the engine allocates the project's top-level budget", None)
@@ -95,15 +98,18 @@ def check(state: ProjectState, events: list[e.EventBase], settings: Settings) ->
                 if parents.get(uid) != pid:
                     refuse(ev, f"{pid} is not the parent of {uid}", None)
                     continue
-                if not amount.fits_within(available.get(pid, BudgetBundle.zero())):
+                over = overrun.pop(uid, BudgetBundle.zero())
+                # time is never refused: a unit's seconds are an estimate, and handing them on takes nothing
+                zero = BudgetBundle.zero()
+                if not (amount - over).money().fits_within(has.get(pid, zero) - keeps.get(pid, zero)):
                     refuse(ev, "budget", SignalSpec(pid, e.AlgedonicTrigger.LIMIT_EXCEEDED,
                                                     f"Carving {uid}'s budget would exceed what its parent has left",
                                                     "Not enough budget for a new unit"))
                     refused_units.add(uid)
                     continue
-                ev = ev.model_copy(update={"reserve": amount.scaled(settings.reserve_fraction)})
-                available[pid] = available[pid] - amount
-                available[uid] = amount - ev.reserve
+                ev = ev.model_copy(update={"reserve": zero})  # a unit keeps something back only once it splits
+                has[pid] -= (amount - over).money()
+                has[uid] = has.get(uid, zero) + (amount - over)
             case e.ReserveDrawn() | e.BudgetReturned() | e.BudgetConsumed() | e.BudgetToppedUp():
                 refuse(ev, "budget movements are the engine's (ledger)", None)
                 continue
@@ -112,7 +118,7 @@ def check(state: ProjectState, events: list[e.EventBase], settings: Settings) ->
                 continue
             case e.ProjectCreated() | e.ProjectPaused() | e.ProjectResumed() \
                     | e.ProjectCancelled() | e.RateLimitPaused() | e.RateLimitResumed() \
-                    | e.AgentCallStarted() | e.AgentCallFinished() | e.ApprovalResolved():
+                    | e.AgentCallStarted() | e.RoleSplit() | e.AgentCallFinished() | e.ApprovalResolved():
                 refuse(ev, f"{ev.type} is written by the engine", None)
                 continue
         out.accepted.append(ev)

@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { CircleAlert, Clock, Pause, ShieldAlert } from 'lucide-react'
 import type { SutraState } from '@/model/state'
 import { navigate } from '@/hooks/use-route'
-import { TRIGGER_LABEL } from '@/model/labels'
+import { DELIVERED_UNFINISHED, TRIGGER_LABEL } from '@/model/labels'
 import { clock } from '@/lib/format'
 import { onePrefix } from '@/lib/short'
 import { cn } from '@/lib/utils'
@@ -26,8 +26,8 @@ export function Banners({ state, projectId }: { state: SutraState; projectId: st
       tone: 'bad',
       icon: CircleAlert,
       // Short first: the analysis's headline; the rest is on the Output tab.
-      text: state.failure ? failureText(state.failure, '').headline : `The project failed${p.statusReason ? `: ${p.statusReason}` : ''}`,
-      action: { label: 'See what to fix', view: 'output' },
+      text: p.statusReason === DELIVERED_UNFINISHED ? DELIVERED_UNFINISHED : state.failure ? failureText(state.failure, '').headline : `The project failed${p.statusReason ? `: ${p.statusReason}` : ''}`,
+      action: { label: p.statusReason === DELIVERED_UNFINISHED ? 'See the files' : 'See what to fix', view: 'output' },
     })
   }
   for (const sig of state.signals) {

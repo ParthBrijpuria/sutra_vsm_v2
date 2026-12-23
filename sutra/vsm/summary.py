@@ -8,8 +8,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from sutra.core import events as ev
-from sutra.core.documents import IdentityStatement
-from sutra.core.domain import BudgetBundle, ProjectStatus
+from sutra.core.documents import IdentityStatement, SplitProposal
+from sutra.core.domain import BudgetBundle, ProjectStatus, UnitKind
 from sutra.vsm.history import Tree
 
 
@@ -20,6 +20,7 @@ class Facts:
     status_reason: str = ""
     identity: IdentityStatement | None = None
     tree: Tree = field(default_factory=Tree)
+    first_structure: SplitProposal | None = None  # how the root was divided at the start, with the design
     splits: list[tuple[ev.SplitProposed, ev.SplitDecided | None]] = field(default_factory=list)
     decisions: dict[str, list[tuple[str, str, str]]] = field(default_factory=lambda: defaultdict(list))
     replaced: set[str] = field(default_factory=set)
@@ -46,6 +47,7 @@ def collect(history: Iterable[ev.EventBase]) -> Facts:
     pending_splits: dict[str, int] = {}
     open_conflicts: dict[str, int] = {}
     follow_ups: dict[str, str] = {}
+    designed: SplitProposal | None = None
     for e in history:
         f.tree.apply(e)
         match e:
@@ -55,6 +57,11 @@ def collect(history: Iterable[ev.EventBase]) -> Facts:
                 f.status, f.status_reason = e.status, e.reason
             case ev.IdentityProposed():
                 f.identity = e.identity
+            case ev.DesignProposed() | ev.StructureWritten():  # the user's own structure replaces the design's
+                designed = e.structure
+            case ev.UnitKindChanged(kind=UnitKind.VIABLE) if e.unit_id == f.tree.root_id and designed is not None and (
+                    not f.splits):
+                f.first_structure, designed = designed, None
             case ev.SplitProposed():
                 pending_splits[e.unit_id] = len(f.splits)
                 f.splits.append((e, None))
@@ -145,6 +152,9 @@ def project_summary(history: Iterable[ev.EventBase], *, max_items: int = 15) -> 
                  for board, items in f.decisions.items() for did, txt, _ in items]
     if decisions:
         out.append("Decisions:\n" + "\n".join(decisions[-max_items:]))
+    if f.first_structure:
+        out.append(f"First structure: {', '.join(c.title for c in f.first_structure.children)} "
+                   f"({f.first_structure.reason})")
     if f.splits:
         out.append("Splits:\n" + "\n".join(
             f"- {f.title(p.unit_id)} proposed {len(p.proposal.children)} units ({p.proposal.reason}): "

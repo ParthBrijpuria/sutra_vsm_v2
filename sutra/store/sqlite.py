@@ -151,20 +151,23 @@ class SqliteEventStore:
     async def close(self) -> None:
         for f in self._fanouts:
             f.close_all()
-        await self._db.close()
+        async with self._lock:  # a write cut off in the middle keeps the file locked for whoever opens it next
+            await self._db.close()
 
     # ------------------------------------------------------------ EventStore protocol
     async def append(self, event: Event) -> Event:
         return (await self.append_many([event]))[0]
 
-    async def append_many(self, events: list[Event]) -> list[Event]:
-        """Append several events in one transaction (all or nothing), in order.
+    async def append_many(self, events: list[Event], *, handled: tuple[int, list[tuple[str, str]]] | None = None
+                          ) -> list[Event]:
+        """Append several events in one transaction (all or nothing), in order. `handled`: the event they react to and
+        the jobs it starts, recorded with them (`record_dispatch`), so a crash can't make it react twice.
 
         Shielded: if the caller is cancelled, the transaction still finishes and the events are published.
         """
-        return await asyncio.shield(asyncio.ensure_future(self._append_many(events)))
+        return await asyncio.shield(asyncio.ensure_future(self._append_many(events, handled)))
 
-    async def _append_many(self, events: list[Event]) -> list[Event]:
+    async def _append_many(self, events: list[Event], handled=None) -> list[Event]:
         stored: list[Event] = []
         async with self._lock:
             # BEGIN IMMEDIATE takes the write lock first, so seq stays correct even if
@@ -187,6 +190,8 @@ class SqliteEventStore:
                 await self._db.executemany(
                     "INSERT INTO events (project_id, seq, type, unit_id, ts, data) VALUES (?, ?, ?, ?, ?, ?)", rows
                 )
+                if handled is not None:
+                    await self._mark(events[0].project_id, *handled)
                 await self._db.execute("COMMIT")
             except BaseException:
                 await self._db.execute("ROLLBACK")
@@ -196,29 +201,29 @@ class SqliteEventStore:
                 f.publish(ev)
         return stored
 
+    # Reads outside a transaction use `execute_fetchall`, in one step: a SELECT still open when the steps' connection
+    # writes keeps an old snapshot, and the next BEGIN IMMEDIATE here fails at once with "database is locked".
     async def read(self, project_id: str, *, after_seq: int = 0) -> list[Event]:
-        async with self._db.execute(
-            "SELECT data FROM events WHERE project_id = ? AND seq > ? ORDER BY seq", (project_id, after_seq)
-        ) as cur:
-            return [parse_event(row[0]) async for row in cur]
+        rows = await self._db.execute_fetchall(
+            "SELECT data FROM events WHERE project_id = ? AND seq > ? ORDER BY seq", (project_id, after_seq))
+        return [parse_event(row[0]) for row in rows]
 
     def subscribe(self, project_id: str | None = None) -> Subscription:
         return self._fanouts[0].add(project_id)
 
     # ------------------------------------------------------------ extras
     async def project_ids(self) -> list[str]:
-        async with self._db.execute("SELECT DISTINCT project_id FROM events ORDER BY project_id") as cur:
-            return [row[0] async for row in cur]
+        return [row[0] for row in await self._db.execute_fetchall(
+            "SELECT DISTINCT project_id FROM events ORDER BY project_id")]
 
     async def last_seq(self, project_id: str) -> int:
-        async with self._db.execute("SELECT COALESCE(MAX(seq), 0) FROM events WHERE project_id = ?", (project_id,)) as cur:
-            return (await cur.fetchone())[0]
+        [row] = await self._db.execute_fetchall("SELECT COALESCE(MAX(seq), 0) FROM events WHERE project_id = ?", (project_id,))
+        return row[0]
 
     # ------------------------------------------------------------ dispatch bookkeeping
     async def dispatch_cursor(self, project_id: str) -> int:
-        async with self._db.execute("SELECT seq FROM dispatch_cursor WHERE project_id = ?", (project_id,)) as cur:
-            row = await cur.fetchone()
-        return row[0] if row else 0
+        rows = await self._db.execute_fetchall("SELECT seq FROM dispatch_cursor WHERE project_id = ?", (project_id,))
+        return rows[0][0] if rows else 0
 
     async def record_dispatch(self, project_id: str, seq: int, jobs: list[tuple[str, str]]) -> None:
         """Atomically mark `seq` as reacted to and record the (driver, unit_id) jobs it started."""
@@ -228,19 +233,22 @@ class SqliteEventStore:
         async with self._lock:
             await self._db.execute("BEGIN IMMEDIATE")
             try:
-                await self._db.executemany(
-                    "INSERT OR IGNORE INTO jobs (project_id, seq, role, unit_id) VALUES (?, ?, ?, ?)",
-                    [(project_id, seq, role, unit_id) for role, unit_id in jobs],
-                )
-                await self._db.execute(
-                    "INSERT INTO dispatch_cursor (project_id, seq) VALUES (?, ?) "
-                    "ON CONFLICT(project_id) DO UPDATE SET seq = MAX(seq, excluded.seq)",
-                    (project_id, seq),
-                )
+                await self._mark(project_id, seq, jobs)
                 await self._db.execute("COMMIT")
             except BaseException:
                 await self._db.execute("ROLLBACK")
                 raise
+
+    async def _mark(self, project_id: str, seq: int, jobs: list[tuple[str, str]]) -> None:
+        await self._db.executemany(
+            "INSERT OR IGNORE INTO jobs (project_id, seq, role, unit_id) VALUES (?, ?, ?, ?)",
+            [(project_id, seq, role, unit_id) for role, unit_id in jobs],
+        )
+        await self._db.execute(
+            "INSERT INTO dispatch_cursor (project_id, seq) VALUES (?, ?) "
+            "ON CONFLICT(project_id) DO UPDATE SET seq = MAX(seq, excluded.seq)",
+            (project_id, seq),
+        )
 
     async def finish_job(self, project_id: str, seq: int, role: str, unit_id: str, *, error: str = "") -> None:
         async with self._lock:
@@ -251,19 +259,15 @@ class SqliteEventStore:
 
     async def pending_jobs(self, project_id: str) -> list[tuple[int, str, str]]:
         """(seq, role, unit_id) of jobs recorded but not finished, oldest first."""
-        async with self._db.execute(
+        return [tuple(row) for row in await self._db.execute_fetchall(
             "SELECT seq, role, unit_id FROM jobs WHERE project_id = ? AND status = 'pending' ORDER BY seq, role",
-            (project_id,),
-        ) as cur:
-            return [tuple(row) async for row in cur]
+            (project_id,))]
 
     async def failed_jobs(self, project_id: str, seq: int, unit_id: str) -> list[str]:
         """Driver keys of the jobs for (`seq`, `unit_id`) that ended with an error."""
-        async with self._db.execute(
+        return [row[0] for row in await self._db.execute_fetchall(
             "SELECT role FROM jobs WHERE project_id = ? AND seq = ? AND unit_id = ? AND status = 'failed' ORDER BY role",
-            (project_id, seq, unit_id),
-        ) as cur:
-            return [row[0] async for row in cur]
+            (project_id, seq, unit_id))]
 
     async def reopen_job(self, project_id: str, seq: int, role: str, unit_id: str) -> None:
         """Mark a failed job pending again (a user retry): a restart before it finishes re-runs it."""
@@ -293,14 +297,13 @@ class SqliteEventStore:
 
     async def call_prompt(self, project_id: str, call_id: str) -> dict | None:
         """{system_prompt, system_prompt_hash, message, json_schema, resume, session_id} as sent, or None."""
-        async with self._db.execute(
+        rows = await self._db.execute_fetchall(
             "SELECT t.text, c.system_hash, c.message, c.json_schema, c.resume, c.session_id FROM call_prompts c "
             "JOIN prompt_texts t ON t.hash = c.system_hash WHERE c.project_id = ? AND c.call_id = ?",
-            (project_id, call_id),
-        ) as cur:
-            row = await cur.fetchone()
-        if row is None:
+            (project_id, call_id))
+        if not rows:
             return None
+        [row] = rows
         return {"system_prompt": row[0], "system_prompt_hash": row[1], "message": row[2],
                 "json_schema": json.loads(row[3]) if row[3] else None, "resume": bool(row[4]),
                 "session_id": row[5]}

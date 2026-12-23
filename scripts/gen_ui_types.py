@@ -48,7 +48,7 @@ def main() -> None:
     npx = shutil.which("npx")
     subprocess.run(
         [npx, "json2ts", "-i", "src/contracts/schema.json", "-o", "src/contracts/types.ts",
-         "--unreachableDefinitions", "--additionalProperties", "false",
+         "--unreachableDefinitions", "--maxItems", "-1", "--additionalProperties", "false",
          "--bannerComment", "/* Generated from sutra.core by scripts/gen_ui_types.py. Do not edit. */"],
         cwd=ROOT / "ui", check=True,
     )

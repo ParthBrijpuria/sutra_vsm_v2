@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from sutra.core.events import EventBase, UnitCreated
+from sutra.vsm.manifest import files_in
 from sutra.vsm.s2 import Coordinator
 
 
@@ -18,8 +19,8 @@ def check_interface(events: Iterable[EventBase], unit_id: str, interface_id: str
     """Problems with `unit_id` publishing `interface_id` at `path` (relative to the workspace).
 
     Empty list = valid. Checks: the interface is registered with the unit's parent, the unit is
-    its provider, the path is the contracted one, the file exists, and JSON content matches the
-    declared shape.
+    its provider, the path is the contracted one, the file (or a folder with files) exists, and JSON content matches
+    the declared shape.
     """
     history = list(events)
     created = next((e for e in history if isinstance(e, UnitCreated) and e.unit_id == unit_id), None)
@@ -30,6 +31,7 @@ def check_interface(events: Iterable[EventBase], unit_id: str, interface_id: str
         return [f"unknown interface {interface_id!r}"]
     if s2.registry.get(interface_id).provider != unit_id:
         return ["this unit does not provide this interface"]
-    file = Path(workspace) / path
-    content = file.read_bytes() if file.is_file() else None
-    return s2.registry.check(interface_id, path, content)
+    found = Path(workspace) / path
+    folder = found.is_dir() and bool(files_in(found))
+    return s2.registry.check(interface_id, path, b"" if folder else found.read_bytes() if found.is_file() else None,
+                             folder=folder)

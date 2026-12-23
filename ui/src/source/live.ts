@@ -154,6 +154,7 @@ export class LiveSource implements SutraSource {
       edit_notes,
       ...(opts?.structure ? { structure: opts.structure } : {}),
       ...(opts?.budget ? { budget: opts.budget } : {}),
+      ...(opts?.go_on ? { go_on: true } : {}),
       ...(opts?.sutra_decides ? { sutra_decides: true } : {}),
       ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
     })
@@ -214,6 +215,10 @@ export class LiveSource implements SutraSource {
     call<CallTranscript>('GET', `/projects/${p}/calls/${encodeURIComponent(c)}/transcript`)
   callPrompt = async (p: string, c: string) => call<CallPrompt>('GET', `/projects/${p}/calls/${encodeURIComponent(c)}/prompt`)
   report = async (p: string) => (await call<{ markdown: string }>('GET', `/projects/${p}/report`)).markdown
+
+  library: SutraSource['library'] = (q = '') => call('GET', `/library${q ? `?q=${encodeURIComponent(q)}` : ''}`)
+  deleteLibraryItem: SutraSource['deleteLibraryItem'] = (id) => call('DELETE', `/library/${encodeURIComponent(id)}`)
+  revealLibraryItem: SutraSource['revealLibraryItem'] = (id) => call('POST', `/library/${encodeURIComponent(id)}/reveal`)
 
   getSettings = () => call<Settings>('GET', '/settings')
   putSettings = (s: Settings) => call<Settings>('PUT', '/settings', s)

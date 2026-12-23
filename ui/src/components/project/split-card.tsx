@@ -5,13 +5,14 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 
 type Split = UnitModel['splits'][number]
 
-/** One split: what S4 saw, what was proposed, and S3's verdict with the eight factor scores. */
+/** One split: what was proposed, how well one worker would have fitted, and S3's verdict (v0.1 runs: eight scores). */
 export function SplitBody({ unit, split }: { unit: UnitModel; split: Split }) {
   const a = unit.analysis
+  const v = split.verdict
   return (
     <div className="space-y-3 text-[12.5px]" data-testid="split-card">
       <div>
-        <div className="text-[11px] text-muted-foreground">Proposed{split.midWork ? ' mid-work' : ''} · driver: {split.proposal.driver}</div>
+        <div className="text-[11px] text-muted-foreground">Proposed{split.midWork ? ' mid-work' : ''} · split by: {split.proposal.driver}</div>
         <div className="mt-0.5 font-medium">{split.proposal.children.map((c) => c.title).join(' · ')}</div>
         <p className="mt-1 text-muted-foreground">{split.proposal.reason}</p>
       </div>
@@ -28,7 +29,7 @@ export function SplitBody({ unit, split }: { unit: UnitModel; split: Split }) {
               ))}
             </ul>
           )}
-          {a.drivers.length > 0 && <div className="text-[11.5px] text-muted-foreground">Drivers: {a.drivers.join(', ')}</div>}
+          {!!a.axes?.length && <div className="text-[11.5px] text-muted-foreground">Differs by: {a.axes.map((x) => x.name).join(', ')}</div>}
           {a.notes && <p className="text-[12px] text-muted-foreground">{a.notes}</p>}
         </div>
       )}
@@ -39,8 +40,9 @@ export function SplitBody({ unit, split }: { unit: UnitModel; split: Split }) {
             {split.decidedBy && <span className="text-muted-foreground"> · by {split.decidedBy}</span>}
           </div>
           <p className="text-muted-foreground">{split.verdict.reason}</p>
+          {v?.fit && <p className="text-muted-foreground">One unit alone: {v.fit.chance}% chance of doing it well. {v.fit.reason}</p>}
           <div className="grid grid-cols-2 gap-x-5 gap-y-1.5">
-            {split.verdict.scores.map((sc) => (
+            {(split.verdict.scores ?? []).map((sc) => (
               <div key={sc.factor} className="flex items-center gap-2 text-[11.5px]" title={sc.note}>
                 <span className="flex-1 truncate text-muted-foreground">{sc.factor.replace(/_/g, ' ')}</span>
                 <span className="flex gap-[2px]" aria-label={`${sc.score} of 5`}>

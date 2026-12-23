@@ -17,13 +17,17 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from sutra.core import events as ev
-from sutra.core.domain import BudgetBundle, ProjectStatus
-from sutra.vsm.summary import collect, tree_lines
+from sutra.core.domain import BudgetBundle, ProjectStatus, UnitKind
+from sutra.vsm.costs import cost_lines
+from sutra.vsm.render import first_sentence
+from sutra.vsm.requirements import trace
+from sutra.vsm.summary import Facts, collect, tree_lines
 
 REPORT_PATH = "output/run-report.md"
 
 
 def run_report(history: Iterable[ev.EventBase], status: ProjectStatus | None = None) -> str:
+    history = list(history)
     f = collect(history)
     shown, reason = (status, "") if status is not None and status != f.status else (f.status, f.status_reason)
     md = ["# Run report", "", f"**Goal:** {f.goal}", "", f"**Status:** {shown.value}"
@@ -36,16 +40,21 @@ def run_report(history: Iterable[ev.EventBase], status: ProjectStatus | None = N
                f"- Owners: {', '.join(t.owners)}", f"- Interveners: {', '.join(t.interveners)}", ""]
     md += ["## Organisation", "", *tree_lines(f), ""]
     md += ["## Splits", ""]
-    if not f.splits:
+    if not f.splits and not f.first_structure:
         md.append("No unit split.")
+    if f.first_structure:
+        s = f.first_structure
+        md += [f"### {f.title(f.tree.root_id)} (first structure)",
+               f"Divided into {', '.join(c.title for c in s.children)} because: {s.reason} (driver: {s.driver}).",
+               "Approved by the user with the design.", ""]
     for p, d in f.splits:
         md.append(f"### {f.title(p.unit_id)}{' (mid-work)' if p.mid_work else ''}")
         md.append(f"Proposed {', '.join(c.title for c in p.proposal.children)} because: {p.proposal.reason} "
-                  f"(driver: {p.proposal.driver.value}).")
+                  f"(axis: {p.proposal.driver}).")
         if d:
-            scores = ", ".join(f"{s.factor.value} {s.score}" for s in d.verdict.scores)
             md.append(f"Verdict: **{d.verdict.verdict.value}**: {d.verdict.reason}")
-            md.append(f"Rubric: {scores}")
+            if d.verdict.fit:
+                md.append(f"One worker alone: {d.verdict.fit.chance}% chance. {d.verdict.fit.reason}")
         md.append("")
     md += ["## Conflicts", ""]
     if not f.conflicts:
@@ -62,11 +71,14 @@ def run_report(history: Iterable[ev.EventBase], status: ProjectStatus | None = N
                   f": {a.result.summary}")
     for r in f.reworks:
         md.append(f"- Rework {f.title(r.from_unit_id)} -> {f.title(r.to_unit_id)}: {r.reason}")
+    md += requirement_lines(f, history)
     total_spent = BudgetBundle.zero()
     for b in f.spent.values():
         total_spent = total_spent + b
     md += ["", "## Budget", "", f"Total spent: ${total_spent.cost_usd:.2f}, {total_spent.turns} turns.", ""]
     md += [f"- {f.title(uid)}: ${b.cost_usd:.2f}, {b.turns} turns" for uid, b in sorted(f.spent.items())]
+    if table := cost_lines(history):
+        md += ["", "### What it was spent on", "", *table]
     if f.signals:
         md += ["", "## Algedonic signals", ""]
         md += [f"- {f.title(s.unit_id)}: {s.trigger.value}: {s.detail}" for s in f.signals]
@@ -83,7 +95,25 @@ def run_report(history: Iterable[ev.EventBase], status: ProjectStatus | None = N
         for item in f.manifest.manifest.items:
             how = item.serve_command or item.run_command or "open"
             md.append(f"- **{item.name}** ({item.type.value}): `{item.entry_point}` ({how})")
+    final = next((a.result for a in reversed(f.audits) if a.result.level == "root"), None)
+    if final is not None and final.could_be_better:
+        md += ["", "## Could be better", "", "The auditor's ideas. Send any of them as a change request.", "",
+               *(f"- {i}" for i in final.could_be_better)]
     return "\n".join(md).rstrip() + "\n"
+
+
+def requirement_lines(f: Facts, history: list[ev.EventBase]) -> list[str]:
+    """The criteria of every unit that split (or of the one unit there is): who answers for each and what the unit's
+    own audit found."""
+    units = list(f.tree.units.values())
+    rows = [[f.title(u.id), r.criterion.title or first_sentence(r.criterion.description, 12), f.title(r.owner),
+             ", ".join(dict.fromkeys(f.title(uid) for uid, _ in r.parts if uid != r.owner)),
+             (r.result.status + (f" ({r.result.how.replace('_', ' ')})" if r.result.how else "")) if r.result else "not checked",
+             first_sentence(r.result.evidence) if r.result else ""]
+            for u in [u for u in units if u.kind == UnitKind.VIABLE] or units for r in trace(history, u.id)]
+    return ["", "## Requirements", "", "| Unit | Requirement | Answers for it | Helps | Status | What the audit saw |",
+            "|---|---|---|---|---|---|",
+            *("| " + " | ".join(" ".join(x.split()).replace("|", "\\|") for x in row) + " |" for row in rows)] if rows else []
 
 
 def write_run_report(workspace: str | Path, history: Iterable[ev.EventBase],

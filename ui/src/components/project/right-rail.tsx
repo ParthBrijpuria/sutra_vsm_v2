@@ -45,7 +45,11 @@ export function RightRail({
   const go = (key: RailTab) => navigate({ name: 'project', projectId, unitId: null, view: key, at: keepAt })
 
   return (
-    <aside className="flex w-[400px] shrink-0 flex-col border-l bg-background max-lg:hidden" data-testid="right-rail">
+    <aside
+      // On a narrow screen only an opened unit or role shows, over the graph.
+      className={cn('flex w-[400px] shrink-0 flex-col border-l bg-background', unit || role ? 'max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-md:w-full' : 'max-lg:hidden')}
+      data-testid="right-rail"
+    >
       <AnimatePresence mode="wait" initial={false}>
         {role ? (
           <motion.div

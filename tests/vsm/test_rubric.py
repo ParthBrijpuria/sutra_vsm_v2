@@ -3,11 +3,14 @@ import random
 import pytest
 
 from sutra.core.documents import (
-    AcceptanceCriterion, FactorScore, InterfaceSpec, Policy, PolicyLayerKind, ProposedChild, RubricFactor,
-    RubricVerdict, SplitProposal, Verdict,
+    AcceptanceCriterion, Fit, InterfaceSpec, Policy, PolicyLayerKind, ProposedChild, RubricFactor, RubricVerdict,
+    S4Analysis, SplitProposal, Verdict,
 )
 from sutra.core.domain import BudgetBundle
-from sutra.vsm.rubric import check_proposal, check_verdict, enforce_narrowing, normalise_proposal
+from sutra.vsm.rubric import (
+    check_proposal, check_verdict, enforce_narrowing, fit_problems, normalise_proposal, queue_problems,
+)
+from sutra.vsm.structured import schema_of
 
 B = BudgetBundle(cost_usd=1, turns=50, seconds=600)
 AC = [AcceptanceCriterion(id="c1", description="works")]
@@ -38,7 +41,7 @@ def test_normalise_fills_keys_resolves_refs_and_moves_interface_paths():
     assert spec.provider == "settlement" and spec.consumers == ["api-storage"]
     assert spec.path == "units/root/u-be/_interfaces/i-settle/api.json"
     assert p.children[1].provides == ["i-settle"] and p.children[0].consumes == ["i-settle"]
-    assert check_proposal(p, BudgetBundle(cost_usd=5, turns=500, seconds=5000)) == []
+    assert check_proposal(p) == []
 
 
 def test_explicit_keys_are_kept():
@@ -50,30 +53,46 @@ def test_check_proposal_finds_problems():
     p = normalise_proposal(proposal([child("A", "a"), child("B", "b")],
                                     [iface("i1", "a", ["b"]), iface("i2", "b", ["a"]), iface("i3", "zz", ["a"]),
                                      iface("i4", "a", [])]), "u", "units/u")
-    problems = "\n".join(check_proposal(p, BudgetBundle(cost_usd=1.5, turns=500, seconds=5000)))
+    problems = "\n".join(check_proposal(p))
     assert "cycle" in problems
     assert "unknown child keys ['zz']" in problems
     assert "no consumers" not in problems  # normalise drops it (an output for the parent isn't an interface)
-    assert "exceed what can be carved" in problems
-
-
-def scores(skip: RubricFactor | None = None, dup: RubricFactor | None = None):
-    out = [FactorScore(factor=f, score=4, note="n") for f in RubricFactor if f != skip]
-    if dup:
-        out.append(FactorScore(factor=dup, score=2, note="again"))
-    return out
 
 
 def test_check_verdict():
-    ok = RubricVerdict(scores=scores(), verdict=Verdict.APPROVE, reason="pays off")
+    ok = RubricVerdict(verdict=Verdict.APPROVE, reason="pays off")
     assert check_verdict(ok) == []
-    bad = RubricVerdict(scores=scores(skip=RubricFactor.BUDGET_FIT, dup=RubricFactor.PARALLELISM),
-                        verdict=Verdict.COUNTER, reason=" ")
+    bad = RubricVerdict(verdict=Verdict.COUNTER, reason=" ")
     problems = "\n".join(check_verdict(bad))
-    assert "not scored: ['budget_fit']" in problems and "more than once: ['parallelism']" in problems
     assert "written reason" in problems and "full counter-proposal" in problems
     stray = ok.model_copy(update={"counter": proposal([child("A"), child("B")])})
     assert "only a counter verdict" in check_verdict(stray)[0]
+
+
+def test_a_v01_verdict_and_analysis_still_load_and_new_ones_arent_asked_for_scores():
+    old = {"scores": [{"factor": f.value, "score": 4, "note": "n"} for f in RubricFactor], "verdict": "approve",
+           "reason": "r", "counter": None}
+    assert len(RubricVerdict.model_validate(old).scores) == 8
+    asked = schema_of(RubricVerdict)["properties"]
+    assert set(asked) == {"verdict", "reason", "counter"}
+    analysis = S4Analysis.model_validate({"activities": [], "drivers": ["technology", "market"], "notes": ""})
+    assert [a.name for a in analysis.axes] == ["technology", "market"] and analysis.fit is None
+
+
+def test_the_fit_decides():
+    low, high = Fit(chance=45, reason="six countries"), Fit(chance=80, reason="one page")
+    assert "80%" in fit_problems(high, True)[0] and fit_problems(high, False) == []
+    assert "(country)" in fit_problems(low, False, "country")[0] and fit_problems(low, True) == []
+    assert fit_problems(None, True) == []  # no estimate (an old project)
+
+
+def test_a_queue_of_units_is_questioned():
+    def links(*pairs):
+        return normalise_proposal(proposal([child(t, t) for t in "abc"], [
+            iface(f"i{n}", p, list(c)) for n, (p, c) in enumerate(pairs)]), "u", "units/u")
+    assert queue_problems(links(("a", "b"), ("b", "c")))  # a, then b, then c
+    assert queue_problems(links(("a", "bc"))) == []  # shared work first, then two at once
+    assert queue_problems(links()) == []
 
 
 def test_enforce_narrowing_fixes_any_widening():

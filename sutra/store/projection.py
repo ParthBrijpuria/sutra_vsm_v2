@@ -15,6 +15,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field
 
 from sutra.core import events as e
+from sutra.core.accounts import Accounts
 from sutra.store.session_ids import session_id
 from sutra.core.documents import (
     MessageAttachments,
@@ -38,8 +39,10 @@ from sutra.core.domain import (
     CheckLevel,
     Project,
     ProjectStatus,
+    Role,
     Unit,
     UnitBudget,
+    UnitKind,
     UnitState,
 )
 
@@ -159,6 +162,7 @@ class ProjectState:
         self.contracts: dict[str, Contract] = {}
         self.analyses: dict[str, S4Analysis] = {}
         self.pending_splits: dict[str, e.SplitProposed] = {}
+        self.budget_requests: dict[str, e.BudgetRequested] = {}  # pending, by the worker that asked
         self.split_verdicts: dict[str, RubricVerdict] = {}
         self.cancelled_units: set[str] = set()
 
@@ -179,7 +183,7 @@ class ProjectState:
         self.held: dict[str, e.UnitHeld] = {}  # units waiting on a human's note or stop
 
         # budget
-        self.budgets: dict[str, UnitBudget] = {}
+        self.accounts = Accounts()
         self.allocated_at: dict[str, datetime] = {}  # first allocation
         # Wall-clock deadlines count running time only: the clock stops while the project isn't Running (intake,
         # Ready, Failed) or is paused, and every deadline moves on by the stopped time when it starts again.
@@ -236,6 +240,10 @@ class ProjectState:
 
     # ------------------------------------------------------------ queries
     @property
+    def budgets(self) -> dict[str, UnitBudget]:
+        return self.accounts.budgets
+
+    @property
     def root(self) -> Unit | None:
         if self.project is None or self.project.root_unit_id is None:
             return None
@@ -266,6 +274,15 @@ class ProjectState:
         if unit_id is None:
             return False
         return any(self.units[u].paused for u in [unit_id, *self.ancestors(unit_id)])
+
+    def acting_unit(self, unit_id: str, role: Role) -> str:
+        """The unit whose function makes a call of `role` on `unit_id`. A worker
+        (a unit that hasn't split) has only its work; its S2, S3, S3*, S4 and S5 calls are its parent's. A viable unit,
+        or a unit with no parent, runs its own. Decided from kind and the parent link only, the same at every depth."""
+        unit = self.units.get(unit_id)
+        if unit is None or role == Role.LEAF or unit.kind == UnitKind.VIABLE or unit.parent_id is None:
+            return unit_id
+        return unit.parent_id
 
     def awaiting_identity(self, unit_id: str) -> bool:
         """A child unit can't take its first leaf turn until its parent's S5 has written its identity."""
@@ -300,8 +317,8 @@ class ProjectState:
     def recent_events(self, unit_id: str | None) -> list[e.EventBase]:
         return list(self.recent.get(unit_id, ()))
 
-    def running_change_request(self) -> ChangeRequestView | None:
-        return next((c for c in self.change_requests.values() if c.status == ChangeRequestStatus.RUNNING), None)
+    def running_change_requests(self) -> list[ChangeRequestView]:
+        return [c for c in self.change_requests.values() if c.status == ChangeRequestStatus.RUNNING]
 
     def pending_signal_approvals(self, unit_id: str) -> list[ApprovalView]:
         """Pending signal approvals on the unit or an ancestor: its work waits for the human."""
@@ -309,12 +326,12 @@ class ProjectState:
         return [a for a in self.approvals.values()
                 if a.pending and a.request.kind == e.ApprovalKind.SIGNAL and a.request.unit_id in chain]
 
-    def signal_pending(self, unit_id: str | None, trigger: e.AlgedonicTrigger) -> bool:
-        """A signal with this trigger on this unit still waits for the human's decision."""
+    def signal_pending(self, unit_id: str | None, trigger: e.AlgedonicTrigger, title: str | None = None) -> bool:
+        """A signal with this trigger (and title) on this unit still waits for the human's decision."""
         for sid, sig in self.signals.items():
             if sig.unit_id == unit_id and sig.trigger == trigger:
                 ap = self.approvals.get(signal_approval_id(sid))
-                if ap is not None and ap.pending:
+                if ap is not None and ap.pending and title in (None, ap.request.title):
                     return True
         return False
 
@@ -334,7 +351,7 @@ class ProjectState:
     def _on_project_status_changed(self, ev: e.ProjectStatusChanged) -> None:
         self._project().status = ev.status
         if ev.status == ProjectStatus.FAILED:
-            self._end_running_change_request()
+            self._end_running_change_requests()
         elif ev.status in (ProjectStatus.RUNNING, ProjectStatus.READY):  # reopened after a cancellation
             self.cancelled = False
             self.cancelled_units.clear()
@@ -379,7 +396,7 @@ class ProjectState:
     def _on_project_cancelled(self, ev: e.ProjectCancelled) -> None:
         if ev.unit_id is None:
             self.cancelled = True
-            self._end_running_change_request()
+            self._end_running_change_requests()
         else:
             self.cancelled_units.add(ev.unit_id)
 
@@ -470,6 +487,14 @@ class ProjectState:
     def _on_split_proposed(self, ev: e.SplitProposed) -> None:
         self.pending_splits[self._unit_id(ev)] = ev
 
+    def _on_budget_requested(self, ev: e.BudgetRequested) -> None:
+        self.budget_requests[self._unit_id(ev)] = ev
+
+    def _on_budget_request_decided(self, ev: e.BudgetRequestDecided) -> None:
+        uid = self._unit_id(ev)
+        if uid in self.budget_requests and self.budget_requests[uid].request_id == ev.request_id:
+            del self.budget_requests[uid]
+
     def _on_split_decided(self, ev: e.SplitDecided) -> None:
         uid = self._unit_id(ev)
         self.pending_splits.pop(uid, None)
@@ -529,7 +554,8 @@ class ProjectState:
     def _on_audit_completed(self, ev: e.AuditCompleted) -> None:
         uid = ev.result.unit_id
         self.audits.setdefault(uid, []).append(ev)
-        self.audit_failures_in_row[uid] = 0 if ev.result.passed else self.audit_failures_in_row.get(uid, 0) + 1
+        if not ev.repeated:  # the same failure repeated for identical work isn't another one
+            self.audit_failures_in_row[uid] = 0 if ev.result.passed else self.audit_failures_in_row.get(uid, 0) + 1
 
     def _on_rework_routed(self, ev: e.ReworkRouted) -> None:
         self.rework_reason[ev.to_unit_id] = ev.reason
@@ -537,32 +563,22 @@ class ProjectState:
     # ------------------------------------------------------------ budget (Q9, Q24, Q31)
     def _on_budget_allocated(self, ev: e.BudgetAllocated) -> None:
         uid = self._unit_id(ev)
-        b = self._budget(uid)
-        b.allocated = b.allocated + ev.amount
-        b.reserve = b.reserve + ev.reserve
+        self.accounts.apply(ev)
         self.allocated_at.setdefault(uid, ev.ts)
         self._extend_deadline(uid, ev.amount.seconds, ev.ts)
         self.low_budget_signalled.discard(uid)
-        if ev.from_unit_id is not None:
-            p = self._budget(ev.from_unit_id)
-            p.delegated = p.delegated + ev.amount
+
+    def _on_budget_planned(self, ev: e.BudgetPlanned) -> None:
+        self.accounts.apply(ev)
 
     def _on_budget_consumed(self, ev: e.BudgetConsumed) -> None:
-        b = self._budget(self._unit_id(ev))
-        b.spent = b.spent + ev.amount
+        self.accounts.apply(ev)
 
     def _on_budget_returned(self, ev: e.BudgetReturned) -> None:
-        b = self._budget(self._unit_id(ev))
-        b.allocated = b.allocated - ev.amount
-        p = self._budget(ev.to_unit_id)
-        p.delegated = p.delegated - ev.amount
+        self.accounts.apply(ev)
 
     def _on_reserve_drawn(self, ev: e.ReserveDrawn) -> None:
-        p = self._budget(ev.from_unit_id)
-        p.reserve = p.reserve - ev.amount
-        p.delegated = p.delegated + ev.amount
-        b = self._budget(self._unit_id(ev))
-        b.allocated = b.allocated + ev.amount
+        self.accounts.apply(ev)
         self._extend_deadline(self._unit_id(ev), ev.amount.seconds, ev.ts)
         self.low_budget_signalled.discard(self._unit_id(ev))
 
@@ -570,8 +586,7 @@ class ProjectState:
         uid = ev.unit_id or (self.project.root_unit_id if self.project else None)
         if uid is None:
             raise ValueError("budget top-up with no unit and no root")
-        b = self._budget(uid)
-        b.allocated = b.allocated + ev.amount
+        self.accounts.apply(ev)
         self._extend_deadline(uid, ev.amount.seconds, ev.ts)
         self.low_budget_signalled.discard(uid)
         cr = self.change_requests.get(ev.change_request_id)
@@ -657,18 +672,19 @@ class ProjectState:
 
     def _on_change_request_started(self, ev: e.ChangeRequestStarted) -> None:
         self.change_requests[ev.change_request_id].status = ChangeRequestStatus.RUNNING
-        # A change request reopens a cancelled project or branch (Q63: only that work resumes).
-        self.cancelled = False
-        self.cancelled_units.clear()
+        if self._project().status != ProjectStatus.RUNNING:
+            # A change request reopens a cancelled project or branch (Q63: only that work resumes).
+            self.cancelled = False
+            self.cancelled_units.clear()
 
     def _on_change_routed(self, ev: e.ChangeRouted) -> None:
         self.change_requests[ev.change_request_id].routes.append(ev.route)
+        self.cancelled_units.discard(ev.route.to_existing_child)  # a stopped unit that gets a change works again
 
-    def _end_running_change_request(self) -> None:
-        """A failed or cancelled project ends the change request it was running (real p-d444fced: one left
+    def _end_running_change_requests(self) -> None:
+        """A failed or cancelled project ends the change requests it was running (real p-d444fced: one left
         running blocked the queue for good). A rule of the fold, so logs written before it recover too."""
-        cr = self.running_change_request()
-        if cr is not None:
+        for cr in self.running_change_requests():
             cr.status = ChangeRequestStatus.FAILED
 
     def _on_change_request_completed(self, ev: e.ChangeRequestCompleted) -> None:
@@ -698,15 +714,3 @@ class ProjectState:
         if ev.unit_id is None:
             raise ValueError(f"{ev.type} needs a unit_id")  # type: ignore[attr-defined]
         return ev.unit_id
-
-    def _budget(self, unit_id: str) -> UnitBudget:
-        b = self.budgets.get(unit_id)
-        if b is None:
-            z = BudgetBundle.zero()
-            b = self.budgets[unit_id] = UnitBudget(allocated=z, reserve=z, delegated=z, spent=z)
-        return b
-
-
-def remaining(budget: UnitBudget) -> BudgetBundle:
-    """What a unit could still spend on its own work, including its reserve: allocated - delegated - spent."""
-    return budget.allocated - budget.delegated - budget.spent

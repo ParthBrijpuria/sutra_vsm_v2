@@ -11,7 +11,7 @@ from sutra.vsm.decisions import FirstStructure
 from sutra.vsm.drivers.base import DriverError
 from sutra.vsm.drivers.intake import ROOT_REQUIREMENTS, S3IntakeDriver, S4IntakeDriver, S5Driver
 
-from vsm_helpers import FIXED_TS, ROOT_POLICY, FakeState, ScriptedRunner, budget, make_view, unit
+from vsm_helpers import FIXED_TS, ROOT_POLICY, FakeState, ScriptedRunner, budget, estimate, make_view, unit
 
 ROOT = unit("u-root", title="Root")
 IDENTITY = IdentityStatement(
@@ -149,9 +149,9 @@ async def test_s4_records_activities():
 
 
 async def test_first_structure_without_split_keeps_root_as_leaf():
-    fs = FirstStructure(root_goal="Write the report", root_acceptance=AC, split=False)
+    fs = FirstStructure(root_goal="Write the report", root_acceptance=AC, split=False, estimate=estimate())
     r = ScriptedRunner().add("first structure", fs)
-    (out,) = await driver(S3IntakeDriver).handle(ev.AnalysisRecorded(**base(unit_id="u-root"), analysis=ANALYSIS),
+    (_, out) = await driver(S3IntakeDriver).handle(ev.AnalysisRecorded(**base(unit_id="u-root"), analysis=ANALYSIS),
                                                  intake_view(identity=IDENTITY), r)
     assert isinstance(out, ev.DesignProposed) and out.structure is None
     assert out.contract.unit_id == "u-root" and out.contract.goal == "Write the report"
@@ -166,7 +166,7 @@ def first_structure_split(cost_each: float = 2.0) -> FirstStructure:
     api = InterfaceSpec(id="i-api", name="REST API schema", description="OpenAPI", path="api.json",
                         provider="child:Backend", consumers=["child:Frontend"])
     return FirstStructure(root_goal="A working app", root_acceptance=AC, split=True,
-                          structure=SplitProposal(unit_id="?", reason="two specialisms", driver="technology",
+                          structure=SplitProposal(unit_id="?", reason="two specialisms", driver="technology", kept=["a1"],
                                                   children=children, interfaces=[api]))
 
 
@@ -179,19 +179,6 @@ async def test_first_structure_with_split_is_normalised():
     assert s.interfaces[0].provider == "backend" and s.interfaces[0].consumers == ["frontend"]
     assert s.interfaces[0].path == "units/root/_interfaces/i-api/api.json"
     assert s.children[0].provides == ["i-api"] and s.children[1].consumes == ["i-api"]
-
-
-async def test_first_structure_over_budget_is_scaled_to_fit_without_a_repair_turn():
-    from sutra.vsm.rubric import check_proposal, own_share_problems
-
-    r = ScriptedRunner().add("first structure", first_structure_split(cost_each=50))
-    view = intake_view(identity=IDENTITY)
-    (out,) = await driver(S3IntakeDriver).handle(ev.AnalysisRecorded(**base(unit_id="u-root"), analysis=ANALYSIS),
-                                                 view, r)
-    assert r.purposes() == ["first structure"]
-    available = view.budget.available
-    assert check_proposal(out.structure, available) == [] and own_share_problems(out.structure, available) == []
-    assert "budgets" in out.analysis.notes and "scaled to" in out.analysis.notes
 
 
 async def test_split_flag_without_structure_is_repaired():

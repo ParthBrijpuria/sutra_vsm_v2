@@ -327,6 +327,83 @@ def test_broad_kills(env, label, tool, cmd, blocked):
         assert "by its PID" in reason
 
 
+# ------------------------------------------------------------ whose program is it (B6): only the call's own may be stopped
+MINE, THEIRS, GONE = 111, 222, 333
+
+
+class FakeProcesses:
+    def __init__(self, strangers=()):
+        self.found, self.asked = list(strangers), []
+
+    def owns(self, pid, *, msys=False):
+        self.asked.append((pid, msys))
+        return {MINE: True, THEIRS: False}.get(pid)
+
+    def strangers(self, text):
+        return self.found
+
+
+OWN_FOLDER = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*{unit}*' } | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+OWNED_CASES = [
+    ("Bash", "kill 111", ALLOW), ("Bash", "kill -9 222", BLOCK), ("Bash", "kill 333", ALLOW),
+    ("Bash", "kill -TERM 111 222", BLOCK), ("Bash", "kill -9 -222", BLOCK), ("Bash", "kill -0 222", ALLOW),
+    ("Bash", "P=222; kill $P", BLOCK), ("Bash", "bash -c 'kill 222'", BLOCK),
+    ("Bash", "taskkill //PID 222 //T //F", BLOCK), ("Bash", "taskkill //PID 111 //F", ALLOW),
+    ("Bash", "python server.py & PID=$!; sleep 1; kill $PID", ALLOW), ("Bash", "sleep 9 & kill $! %1", ALLOW),
+    ("Bash", "kill $(lsof -t -i:8000)", BLOCK), ("Bash", "kill $(cat server.pid)", BLOCK),
+    ("Bash", "powershell -Command \"Stop-Process -Id 222\"", BLOCK),
+    ("PowerShell", "Stop-Process -Id 111 -Force -Confirm:$false", ALLOW),
+    ("PowerShell", "Stop-Process -Id 222 -Force", BLOCK), ("PowerShell", "Stop-Process 111,222", BLOCK),
+    ("PowerShell", "kill -Name winword", BLOCK),
+    ("PowerShell", "$w = Get-Process winword; Stop-Process -Id $w.Id", BLOCK),
+    ("PowerShell", "Stop-Process -Id (Get-Process winword).Id", BLOCK),
+    ("PowerShell", "(Get-Process -Id 222).Kill()", BLOCK), ("PowerShell", "$w = Get-Process winword; $w.Kill()", BLOCK),
+    ("PowerShell", "$p = Start-Process python -PassThru; $i = $p.Id; Stop-Process -Id $i; $p.Kill(); $p | Stop-Process", ALLOW),
+    ("PowerShell", "python -c \"p.kill()\"", ALLOW),
+    ("PowerShell", OWN_FOLDER, ALLOW),
+    ("PowerShell", OWN_FOLDER.replace("-like", "-notlike"), BLOCK),
+    ("PowerShell", OWN_FOLDER.replace("' }", "' -or $_.Name -eq 'winword.exe' }"), BLOCK),
+    ("PowerShell", "if ($x.CommandLine -like '*{unit}*') { Get-Process python | Stop-Process }", BLOCK),
+    ("Bash", "pkill -f '{unit}/output/server.py'", ALLOW), ("Bash", "pkill -f '{unit}|python'", BLOCK),
+    ("Bash", "pkill -f server.py", BLOCK),
+]
+
+
+@pytest.mark.parametrize("tool,cmd,blocked", OWNED_CASES, ids=[c[1][:60] for c in OWNED_CASES])
+def test_only_the_calls_own_programs_may_be_stopped(env, tool, cmd, blocked):
+    sandbox, v = env
+    sandbox.processes = FakeProcesses()
+    reason = sandbox.check_tool_call(tool, {"command": fill(cmd, v)}, v["unit"])
+    assert (reason is not None) is blocked, reason
+    if blocked:
+        assert "by its PID" in reason  # always says what would work
+
+
+def test_a_kill_by_own_folder_is_refused_while_someone_else_has_a_file_from_it_open(env):
+    sandbox, v = env
+    sandbox.processes = FakeProcesses(strangers=[THEIRS])
+    assert sandbox.check_tool_call("PowerShell", {"command": fill(OWN_FOLDER, v)}, v["unit"]) is not None
+
+
+def test_git_bash_counts_processes_its_own_way(env):
+    sandbox, v = env
+    sandbox.processes = FakeProcesses()
+    sandbox.check_tool_call("Bash", {"command": "kill 111; taskkill //PID 111"}, v["unit"])
+    sandbox.check_tool_call("PowerShell", {"command": "kill 111"}, v["unit"])
+    assert sandbox.processes.asked == [(111, WIN), (111, False), (111, False)]
+
+
+@pytest.mark.parametrize("tool,inp", [
+    ("Bash", {"command": "cat > /tmp/check.py <<'EOF'\nprint(1)\nEOF\npython /tmp/check.py"}),
+    ("Write", {"file_path": "/tmp/check.py"}),
+])
+def test_tmp_names_the_scratch_folder(tool, inp):
+    root = "C:/ws/units/a" if WIN else "/ws/units/a"
+    reason = Sandbox("C:/ws" if WIN else "/ws", (root,)).check_tool_call(tool, inp, root)
+    assert f"{root}/scratch" in reason
+
+
 def test_find_and_grep_patterns_that_exclude_sutra_are_not_reads(env):
     """Real run (bike shop): `find . -name style.css -not -path './.sutra/*'` was blocked as touching .sutra/."""
     sandbox, v = env

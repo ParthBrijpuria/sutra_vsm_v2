@@ -104,7 +104,7 @@ def unverifiable(audit, criterion_id: str = "") -> list[str]:
     if audit is None:
         return []
     return [r.criterion_id for r in audit.results if not r.passed and (not criterion_id or r.criterion_id == criterion_id)
-            and _UNVERIFIABLE.search(r.evidence)]
+            and (r.status == "unverified" or _UNVERIFIABLE.search(r.evidence))]
 Trigger = Literal["repeated_failure", "leaf_blocked", "continues_exhausted", "empty_note"]
 
 
@@ -122,7 +122,9 @@ def reviews_of(history, unit_id: str) -> int:
 
 def review_pending(history, unit_id: str) -> bool:
     asked = max((e.seq for e in history if is_request(e) and e.unit_id == unit_id), default=0)
-    answered = max((e.seq for e in history if _done(e, unit_id)), default=0)
+    # a stop ends it as well: nobody reviews a stopped unit, and what comes after it is a new request
+    answered = max((e.seq for e in history if _done(e, unit_id)
+                    or isinstance(e, ev.ProjectCancelled) and e.unit_id in (None, unit_id)), default=0)
     return asked > answered
 
 
@@ -171,8 +173,8 @@ def revised_contract(contract, review: CriterionReview, history, *, by: str):
         if c.id != cid:
             acceptance.append(c)
         elif review.revised_criterion is not None:
-            acceptance.extend(titled([review.revised_criterion.model_copy(
-                update={"id": review.revised_criterion.id or cid})]))
+            # the same id and serves: criteria above and below it stay linked to it
+            acceptance.extend(titled([review.revised_criterion.model_copy(update={"id": cid, "serves": c.serves})]))
     rev = sum(1 for e in history if isinstance(e, ev.ContractSigned) and e.contract.unit_id == contract.unit_id)
     what = "rewritten" if review.revised_criterion is not None else "waived"
     note = f"Criterion {cid} {what} by {by}: {review.reason}"
@@ -193,7 +195,8 @@ class ContractReviewDriver(BaseDriver):
         child = event.unit_id
         kids = {c.id: c for c in view.children}
         contract = view.child_contracts.get(child)
-        if child not in kids or contract is None or not review_pending(view.history, child):
+        if (child not in kids or contract is None or not review_pending(view.history, child)
+                or Tree.from_history(view.history).units[child].stopped):  # by the user: nothing more goes to it
             return []
         criterion_id, problem = event.criterion_id, event.reason
         ids = [c.id for c in contract.acceptance]
@@ -240,6 +243,7 @@ class ContractReviewDriver(BaseDriver):
 
         review = await self.decide(
             runner, view, "review_criterion", CriterionReview, purpose="contract review", check=check, advise=advise,
+            about_unit=child,
             child=f"{kids[child].title} [{child}]", child_contract=render.contract(contract),
             criterion=criterion_id or "(not named: decide from the problem)", problem=problem, audit=audit_text,
             words=words, contract=render.contract(view.contract), reviews_left=MAX_REVIEWS - n - 1,
@@ -274,7 +278,8 @@ class ContractReviewDriver(BaseDriver):
         out.append(ev.ContractSigned(**base(view, child), contract=revised))
         if review.parent_criterion is not None and view.contract is not None:
             taken = {c.id for c in view.contract.acceptance}
-            pc = review.parent_criterion.model_copy(update={"id": _unique(review.parent_criterion.id, taken)})
+            pc = review.parent_criterion.model_copy(update={
+                "id": _unique(review.parent_criterion.id, taken), "serves": []})  # it was written with this unit's ids
             out.append(ev.ContractSigned(**base(view, me), contract=view.contract.model_copy(update={
                 "acceptance": [*view.contract.acceptance, pc],
                 "notes": (view.contract.notes + f"\nAdded {pc.id} for {child}'s {cid}: {review.reason}").strip()})))

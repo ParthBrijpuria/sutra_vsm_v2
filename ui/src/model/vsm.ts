@@ -1,4 +1,5 @@
-import type { Role } from '@/contracts/types'
+import type { AuditResult, Role } from '@/contracts/types'
+import { auditCount, criterionStatus, onlyUnchecked } from '@/lib/short'
 import type { SutraEvent } from './events'
 import type { ActiveCall, ApprovalModel, SutraState, UnitModel } from './state'
 
@@ -24,6 +25,14 @@ export const ROLE_ORDER: Role[] = ['s5', 's4', 's3', 's3*', 's2', 'leaf']
 
 export type Tone = 'neutral' | 'info' | 'good' | 'bad' | 'warn' | 'signal' | 'change'
 
+/** An audit in a few words: "✓ Notes passed 2/2", "✗ Notes failed c2" or "Notes: couldn't check c2". */
+function auditOutcome(r: AuditResult, who: string): { text: string; tone: Tone } {
+  if (r.passed) return { text: `✓ ${who}passed ${auditCount(r.results)}`, tone: 'good' }
+  const ids = (status: string) => r.results.filter((x) => criterionStatus(x) === status).map((x) => x.criterion_id).join(', ')
+  if (onlyUnchecked(r)) return { text: `${who && `${who.trim()}: `}couldn't check ${ids('unverified')}`, tone: 'warn' }
+  return { text: `✗ ${who}failed ${ids('failed') || 'audit'}`, tone: 'bad' }
+}
+
 /** What a role just did, shown as a chip on its node for a few seconds ("✓ passed 6/6"). */
 export interface Outcome {
   seq: number
@@ -43,26 +52,51 @@ const isRevision = (s: SutraState, id: string | null | undefined, seq: number) =
   (s.units[id ?? '']?.contractVersions.findIndex((v) => v.seq === seq) ?? 0) > 0
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
+// ------------------------------------------------------------------ whose functions act
+
+/**
+ * The unit whose S2–S5 act for `id`: itself when it is a viable system, else its nearest viable
+ * ancestor, else itself (a worker with none above it). Only kind and parent links decide, at any depth.
+ */
+export function functionsOf(s: SutraState, id: string): string {
+  let cur: string | null = id
+  const seen = new Set<string>()
+  while (cur && s.units[cur] && !seen.has(cur)) {
+    if (s.units[cur].kind === 'viable') return cur
+    seen.add(cur)
+    cur = s.units[cur].parentId
+  }
+  return id
+}
+
+/** The unit whose function made a call about `unitId`: the recorded `acting_unit_id`, or for old logs the worker itself (its own work) or the functions acting for it. */
+export function actingUnitOf(s: SutraState, unitId: string, role: Role, recorded?: string | null): string {
+  if (recorded) return recorded
+  return role === 'leaf' ? unitId : functionsOf(s, unitId)
+}
+
+export const isViable = (s: SutraState, id: string | null | undefined) => !!id && s.units[id]?.kind === 'viable'
+
 /**
  * The outcome chips an event leaves on roles: which unit, which role, and the short text.
  * Called by the fold after the event is applied, so names and parents are known.
  */
 export function outcomesOf(e: SutraEvent, s: SutraState): { unit: string; role: Role; outcome: Outcome }[] {
   const out: { unit: string; role: Role; outcome: Outcome }[] = []
-  const put = (unit: string | null | undefined, role: Role, text: string, tone: Tone = 'neutral') => {
+  const put = (at: string | null | undefined, role: Role, text: string, tone: Tone = 'neutral') => {
+    // A worker has only its own work; anything S2–S5 did about it shows on the functions acting for it.
+    const unit = at && s.units[at] && role !== 'leaf' ? functionsOf(s, at) : at
     if (unit && s.units[unit]) out.push({ unit, role, outcome: { seq: e.seq, ts: e.ts, text, tone } })
   }
   switch (e.type) {
     case 'audit_completed': {
       const r = e.result
-      const ok = r.results.filter((x) => x.passed).length
-      const failed = r.results.filter((x) => !x.passed).map((x) => x.criterion_id)
-      const who = r.unit_id !== e.unit_id ? `${title(s, r.unit_id)} ` : ''
+      const { text, tone } = auditOutcome(r, r.unit_id !== e.unit_id ? `${title(s, r.unit_id)} ` : '')
       put(
         e.unit_id ?? r.unit_id,
         's3*',
-        r.passed ? `✓ ${who}passed ${ok}/${r.results.length}` : `✗ ${who}failed ${failed.join(', ') || 'audit'}${r.rework_for?.length ? ' → rework' : ''}`,
-        r.passed ? 'good' : 'bad',
+        `${text}${!r.passed && r.rework_for?.length ? ' → rework' : ''}`,
+        tone,
       )
       break
     }
@@ -108,7 +142,7 @@ export function outcomesOf(e: SutraEvent, s: SutraState): { unit: string; role: 
       put(e.unit_id, 's5', 'identity proposed', 'info')
       break
     case 'child_identity_written':
-      put(e.written_by, 's5', `identity → ${title(s, e.unit_id)}`)
+      put(e.written_by, 's5', `brief → ${title(s, e.unit_id)}`)
       break
     case 'follow_up_classified':
       put(s.project.rootUnitId, 's5', `follow-up: ${e.classification.kind.replace(/_/g, ' ')}`)
@@ -172,11 +206,14 @@ export function approvalRole(a: ApprovalModel, u: UnitModel | undefined): Role {
 /** What one role of one unit is doing, from the fold alone. */
 export function roleView(s: SutraState, unitId: string, role: Role): RoleView {
   const u = s.units[unitId]
+  // A worker is one node: everything running for it shows there (its own work, or calls before it has
+  // any functions above it), and so does anything it waits on you for.
+  const whole = role === 'leaf' && !!u && u.kind !== 'viable'
   const calls = Object.values(u?.activeCalls ?? {})
-    .filter((c) => c.role === role)
+    .filter((c) => whole || c.role === role)
     .sort((a, b) => b.startedSeq - a.startedSeq)
   const call = calls[0] ?? null
-  const waiting = waitingOn(s, unitId, role)
+  const waiting = whole ? (ROLE_ORDER.map((r) => waitingOn(s, unitId, r)).find(Boolean) ?? null) : waitingOn(s, unitId, role)
   const o = u?.outcomes[role] ?? null
   const fresh = o && s.lastSeq - o.seq <= FRESH_EVENTS && (!call || call.startedSeq < o.seq) ? o : null
   const dormant = role === 's2' && !!u && u.children.length === 0
@@ -334,12 +371,8 @@ export function diagramPulses(e: SutraEvent, s: SutraState, at: string): Diagram
     case 'audit_completed': {
       const r = e.result
       const auditor = e.unit_id ?? r.unit_id
-      const ok = r.results.filter((x) => x.passed).length
-      const failed = r.results.filter((x) => !x.passed).map((x) => x.criterion_id)
-      const who = r.unit_id === auditor ? '' : `${title(s, r.unit_id)} `
-      const label = r.passed ? `✓ ${who}passed ${ok}/${r.results.length}` : `✗ ${who}failed ${failed.join(', ') || 'audit'}`
-      const full = `${r.level} audit of ${title(s, r.unit_id)} ${r.passed ? 'passed' : 'failed'} (${ok}/${r.results.length}): ${r.summary}`
-      const tone: Tone = r.passed ? 'good' : 'bad'
+      const { text: label, tone } = auditOutcome(r, r.unit_id === auditor ? '' : `${title(s, r.unit_id)} `)
+      const full = `${r.level} audit of ${title(s, r.unit_id)} ${r.passed ? 'passed' : onlyUnchecked(r) ? "couldn't check everything" : 'failed'} (${auditCount(r.results)}): ${r.summary}`
       if (auditor === at) p('audit', true, label, tone, full, { flash: r.unit_id === at ? 'leaf' : direct(r.unit_id) ? `child:${r.unit_id}` : undefined })
       else if (child(auditor)) flash(`child:${child(auditor)}`, tone)
       break
@@ -371,7 +404,7 @@ export function diagramPulses(e: SutraEvent, s: SutraState, at: string): Diagram
     }
     // Policy and Strategist
     case 'child_identity_written':
-      if (e.written_by === at && direct(e.unit_id)) p(`cmd:${e.unit_id}`, false, 'identity', 'neutral', `Identity for ${title(s, e.unit_id)}`)
+      if (e.written_by === at && direct(e.unit_id)) p(`cmd:${e.unit_id}`, false, 'brief', 'neutral', `Brief for ${title(s, e.unit_id)} from the parent (S5)`)
       break
     case 'analysis_recorded':
       if (e.unit_id === at) p('s4-s3', false, `analysis: ${plural(e.analysis.activities.length, 'activity', 'activities')}`, 'neutral', `Analysis: ${e.analysis.activities.map((a) => a.name).join(', ')}${e.analysis.notes ? `. ${e.analysis.notes}` : ''}`)
@@ -434,6 +467,14 @@ export function diagramPulses(e: SutraEvent, s: SutraState, at: string): Diagram
       break
     }
   }
+  // A worker's diagram is only the worker (and You): what would travel its functions' edges lands on it.
+  if (s.units[at] && s.units[at].kind !== 'viable')
+    for (const x of out) {
+      if (x.edge && x.edge !== 'you') {
+        x.edge = ''
+        x.flash = 'leaf'
+      } else if (x.flash && x.flash !== 'you') x.flash = 'leaf'
+    }
   // Space out several pulses from one event so they read one after another.
   let d = 0
   for (const x of out) {

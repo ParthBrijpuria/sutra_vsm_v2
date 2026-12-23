@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import re
+import shutil
 import signal
 import subprocess
+import sys
+import uuid
 from typing import Any
 
 IS_WINDOWS = os.name == "nt"
+CALL_ENV = "SUTRA_CALL"  # set to the job's name for everything a call starts; how POSIX finds what left the group
 
 
 def new_group_kwargs() -> dict[str, Any]:
@@ -48,6 +54,10 @@ class ProcessJob:
     Used for every CLI call, so a unit's background `python server.py` can't outlive its turn. Kill
     only what is in the job; never processes found by name, port or pattern.
 
+    The job has a name, so the sandbox hook, another process, can ask what belongs to it (`CallProcesses`).
+    On POSIX a program can leave the group (the CLI starts shells in their own session), so a process started
+    with `job.env` is also recognised by that variable, and its descendants with it.
+
         job = ProcessJob(); job.assign(proc.pid)   # right after spawning
         ...
         job.close()                                # call ended, was cancelled, or timed out
@@ -56,11 +66,13 @@ class ProcessJob:
     """
 
     def __init__(self) -> None:
+        self.name = f"sutra-{uuid.uuid4().hex}"
+        self.env = {CALL_ENV: self.name}
         self._handle = None
         self._pgid: int | None = None
         self.closed = False
         if IS_WINDOWS:
-            self._handle = _win_create_kill_on_close_job()
+            self._handle = _win_create_kill_on_close_job(self.name)
 
     def assign(self, pid: int) -> bool:
         """Put the process (and so everything it starts from now on) in the job."""
@@ -85,16 +97,107 @@ class ProcessJob:
                 _win_terminate_and_close(self._handle)
                 self._handle = None
         elif self._pgid is not None:
+            members = _posix_members(self.name)  # looked up first: a dead parent no longer leads to its children
             try:
                 os.killpg(self._pgid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError, OSError):
+            except OSError:
                 pass
+            for pid in members:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
 
     def __del__(self) -> None:  # a forgotten job still kills its tree
         try:
             self.close()
         except Exception:  # noqa: BLE001
             pass
+
+
+class CallProcesses:
+    """What belongs to a running call, by its job's name. Asked from the sandbox hook."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def owns(self, pid: int, *, msys: bool = False) -> bool | None:
+        """True if the process belongs to the call, False if it's someone else's, None if there is no such
+        process. `msys`: the number comes from Git Bash, which counts processes its own way."""
+        if msys and IS_WINDOWS:
+            found = _msys_to_windows_pid(pid)
+            if found is None:
+                return None
+            pid = found
+        if IS_WINDOWS:
+            return _win_owns(self.name, pid)
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return None
+        except OSError:
+            return False
+        return pid in _posix_members(self.name)
+
+    def left_open(self, pid: int, folders: list[str]) -> bool:
+        """Whether it's a hidden Word, Excel or PowerPoint that holds a document of the unit (`runner.office`)."""
+        from sutra.runner import office
+
+        return any(pid in office.left_open(f) for f in folders)
+
+    def strangers(self, text: str) -> list[int]:
+        """Processes that don't belong to the call but have `text` (a folder) in their command line."""
+        want = _plain_path(text)
+        return [pid for pid, line in _command_lines() if want in _plain_path(line) and self.owns(pid) is False]
+
+
+def _plain_path(text: str) -> str:
+    """Lower case with single forward slashes, so `C:\\\\a\\b` and `c:/a/b` compare equal."""
+    return re.sub(r"[\\/]+", "/", text).lower()
+
+
+def _output(argv: list[str]) -> str:
+    return subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, timeout=20, check=True).stdout.decode(
+        "utf-8", errors="replace")
+
+
+def _command_lines() -> list[tuple[int, str]]:
+    if IS_WINDOWS:
+        rows = json.loads(_output(["powershell", "-NoProfile", "-Command",
+                                   "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | "
+                                   "Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress"]))
+        return [(r["ProcessId"], r["CommandLine"] or "") for r in rows]
+    rows = (line.split(None, 1) for line in _output(["ps", "axww", "-o", "pid=,command="]).splitlines())
+    return [(int(r[0]), r[1]) for r in rows if len(r) == 2]
+
+
+def _posix_members(name: str) -> set[int]:
+    """Processes started with the job's environment, and all their descendants and process groups."""
+    show_env = ["-axEww"] if sys.platform == "darwin" else ["axeww"]
+    try:
+        rows = [line.split(None, 3) for line in _output(
+            ["ps", *show_env, "-o", "pid=,ppid=,pgid=,command="]).splitlines()]
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    table = [(int(r[0]), int(r[1]), int(r[2]), r[3]) for r in rows if len(r) == 4]
+    members = {pid for pid, _, _, text in table if f"{CALL_ENV}={name}" in text}
+    while new := {pid for pid, ppid, pgid, _ in table if ppid in members or pgid in members} - members:
+        members |= new
+    return members - {os.getpid()}
+
+
+def _msys_to_windows_pid(pid: int) -> int | None:
+    ps = shutil.which("ps")
+    if ps is None:
+        return pid
+    try:
+        rows = _output([ps, "-p", str(pid)]).splitlines()[1:]
+    except subprocess.CalledProcessError:
+        return None  # no such process
+    except (OSError, subprocess.SubprocessError):
+        return pid
+    fields = [f for f in (rows[0].split() if rows else []) if f.isdigit()]
+    return int(fields[3]) if len(fields) > 3 else None  # PID PPID PGID WINPID
 
 
 if IS_WINDOWS:
@@ -106,6 +209,10 @@ if IS_WINDOWS:
     _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
     _PROCESS_SET_QUOTA = 0x0100
     _PROCESS_TERMINATE = 0x0001
+    _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    _JOB_OBJECT_QUERY = 0x0004
+    _STILL_ACTIVE = 259
+    _ERROR_INVALID_PARAMETER = 87  # OpenProcess: no such process
 
     class _BasicLimit(ctypes.Structure):
         _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
@@ -135,9 +242,30 @@ if IS_WINDOWS:
     _k32.TerminateJobObject.restype = wintypes.BOOL
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
     _k32.CloseHandle.restype = wintypes.BOOL
+    _k32.OpenJobObjectW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    _k32.OpenJobObjectW.restype = wintypes.HANDLE
+    _k32.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+    _k32.IsProcessInJob.restype = wintypes.BOOL
+    _k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    _k32.GetExitCodeProcess.restype = wintypes.BOOL
 
-    def _win_create_kill_on_close_job():
-        h = _k32.CreateJobObjectW(None, None)
+    def _win_owns(name: str, pid: int) -> bool | None:
+        ph = _k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not ph:
+            return None if ctypes.get_last_error() == _ERROR_INVALID_PARAMETER else False
+        job = _k32.OpenJobObjectW(_JOB_OBJECT_QUERY, False, f"Local\\{name}")
+        try:
+            code, inside = wintypes.DWORD(), wintypes.BOOL()
+            if _k32.GetExitCodeProcess(ph, ctypes.byref(code)) and code.value != _STILL_ACTIVE:
+                return None
+            return bool(job and _k32.IsProcessInJob(ph, job, ctypes.byref(inside)) and inside.value)
+        finally:
+            _k32.CloseHandle(ph)
+            if job:
+                _k32.CloseHandle(job)
+
+    def _win_create_kill_on_close_job(name: str):
+        h = _k32.CreateJobObjectW(None, f"Local\\{name}")
         if not h:
             return None
         info = _ExtendedLimit()

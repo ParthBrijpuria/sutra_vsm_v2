@@ -1,6 +1,6 @@
 """PreToolUse sandbox hook (Q22), run by the Claude CLI before each file or shell tool call.
 
-    python -m sutra.workspace.hook --config <session dir>/hook.json
+    python <package>/sutra/workspace/hook.py --config <session dir>/hook.json
 
 Reads the hook payload on stdin. Exit code 2 blocks the call, and stderr is shown to the
 model (docs/cli-facts.md). Every block is reported to the engine as a
@@ -15,6 +15,9 @@ import json
 import re
 import sys
 from pathlib import Path
+
+if __name__ == "__main__":  # run by path, so the agent's environment needs no PYTHONPATH
+    sys.path[0] = str(Path(__file__).resolve().parents[2])
 
 from sutra.workspace.sandbox import SCRATCH_DIR, Sandbox
 
@@ -69,13 +72,25 @@ def violation_detail(tool: str, tool_input: dict, reason: str) -> str:
     return f"{tool}: {reason} — `{subject}`"
 
 
+class _Processes:
+    """`CallProcesses`, imported only when a command stops a program: the hook runs before every tool call."""
+
+    def __init__(self, job: str) -> None:
+        self.job = job
+
+    def __getattr__(self, name: str):
+        from sutra.runner.procs import CallProcesses
+
+        return getattr(CallProcesses(self.job), name)
+
+
 def run(payload: dict, cfg: dict, log_path: Path | None = None) -> tuple[int, str]:
     """Returns (exit code, stderr message). Pure apart from the violation report."""
     tool = str(payload.get("tool_name") or "")
     tool_input = payload.get("tool_input") or {}
     root = cfg["root"]
     cwd = payload.get("cwd") or root
-    sandbox = Sandbox(root, tuple(cfg.get("write_roots") or ()))
+    sandbox = Sandbox(root, tuple(cfg.get("write_roots") or ()), processes=_Processes(cfg["job"]) if cfg.get("job") else None)
     reason = sandbox.check_tool_call(tool, tool_input, cwd)
     if reason is None:
         return 0, ""

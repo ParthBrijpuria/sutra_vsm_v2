@@ -32,7 +32,10 @@ class Settings(Model):
     models: dict[Role, str] = Field(default_factory=lambda: dict(DEFAULT_MODELS))
     max_depth: int = Field(default=3, ge=0)
     max_concurrent_calls: int = Field(default=4, ge=1)
-    reserve_fraction: float = Field(default=0.15, ge=0, lt=1)
+    reserve_fraction: float = Field(default=0.15, ge=0, lt=1, description="Kept by a unit that splits when an estimate "
+                                    "is missing")
+    replan_share: float = Field(default=0.05, ge=0, le=1, description="Of the project's budget: once replanning for lack "
+                                "of budget has cost this much, the user is asked instead")
     thresholds: AlgedonicThresholds = Field(default_factory=AlgedonicThresholds)
     organisation_policy: Policy = Field(
         default_factory=lambda: Policy(
@@ -46,6 +49,10 @@ class Settings(Model):
         description="Small fixed allowance per follow-up question (Q59)",
     )
     call_retries: int = Field(default=2, ge=0, description="Retries per failed CLI call (Q54)")
+    library_enabled: bool = Field(default=True, description="Keep finished work and offer it to new projects "
+                                  "(sutra/library)")
+    improve_rounds: int = Field(default=2, ge=0, le=5, description="Most turns a worker gets to check and improve its first "
+                                "version before the audit (0: none)")
     observer_cap_usd: float = Field(default=1.0, ge=0, description="The observer's own spend cap per project "
                                     "(docs/observer.md); never the run's budget")
     observer_models: dict[str, str] = Field(default_factory=lambda: {"caption": "haiku", "ask": "sonnet"})

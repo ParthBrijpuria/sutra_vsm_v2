@@ -79,7 +79,7 @@ async def test_args_and_session_files(runner, tmp_path):
     assert server_cfg["unit_id"] == "u-root" and server_cfg["role"] == "leaf" and server_cfg["relay"]["token"]
     hooks = json.loads(files.settings.read_text())["hooks"]["PreToolUse"][0]
     assert "Write" in hooks["matcher"] and "Bash" in hooks["matcher"]
-    assert "sutra.workspace.hook" in hooks["hooks"][0]["command"]
+    assert "/sutra/workspace/hook.py" in hooks["hooks"][0]["command"]
     assert files.system_prompt.read_text() == "You are a test."
 
 
@@ -141,7 +141,7 @@ async def test_cancel_kills_the_process_tree(runner, tmp_path, monkeypatch):
         assert not a.done()
         await runner.cancel("p-small", "u-a")
         r = await asyncio.wait_for(a, 15)
-        assert not r.ok and r.error == "cancelled"
+        assert not r.ok and r.error == "cancelled" and r.context_tokens == 765
         await asyncio.sleep(0.5)
         assert not _alive(child)
     finally:
@@ -163,9 +163,9 @@ from runner_alive import alive as _alive  # noqa: E402
 def test_cwd_slug_matches_the_cli():
     # Verified on the real CLI: every non-alphanumeric character becomes '-'.
     if os.name == "nt":
-        assert cwd_slug("C:\\Users\\Parth\\Desktop\\sutra_vsm_2") == "C--Users-Parth-Desktop-sutra-vsm-2"
+        assert cwd_slug("C:\\Users\\me\\Desktop\\my_app") == "C--Users-me-Desktop-my-app"
     else:
-        assert cwd_slug("/home/parth/sutra_vsm_2") == "-home-parth-sutra-vsm-2"
+        assert cwd_slug("/home/me/my_app") == "-home-me-my-app"
 
 
 async def test_first_turn_retry_resumes_an_existing_session(runner, tmp_path, monkeypatch):
@@ -202,6 +202,7 @@ async def test_timeout_kills_the_tree(tmp_path, monkeypatch):
     finally:
         await r.aclose()
     assert not res.ok and res.error_kind is RunErrorKind.CRASH and "timed out" in res.error
+    assert res.context_tokens == 765 and res.context_window is None  # what is known of a stopped call is kept
     child = next(json.loads(l)["child_pid"] for l in log.read_text().splitlines() if "child_pid" in l)
     await asyncio.sleep(0.5)
     assert not _alive(child)
@@ -350,6 +351,144 @@ def test_process_job_refuses_its_own_process_group():
     finally:
         child.kill()
         child.wait()
+
+
+# ------------------------------------------------------------ B3: the call ends with its answer
+async def test_a_program_left_open_does_not_hold_up_the_call(runner, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "left_open")
+    runner.result_grace_seconds = 1
+    try:
+        res = await asyncio.wait_for(
+            runner.run_turn(make_spec(cwd=str(tmp_path)), AgentTurn(prompt="p"), resume=False), 30)
+    finally:
+        await runner.aclose()
+    assert res.ok and res.text == "submitted" and res.turns == 12 and res.duration_ms == 240000
+    assert res.cost_usd == 0.5 and res.session_total_usd == 0  # closed by us, so the CLI didn't save its total
+    pids = [c[k] for c in calls(runner) for k in ("pid", "child_pid") if k in c]
+    for _ in range(50):
+        if not any(_alive(p) for p in pids):
+            break
+        await asyncio.sleep(0.1)
+    assert len(pids) == 2 and not any(_alive(p) for p in pids)
+
+
+async def test_a_second_round_is_waited_for_and_counted(runner, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "rounds")
+    runner.result_grace_seconds = 1
+    try:
+        res = await runner.run_turn(make_spec(cwd=str(tmp_path)), AgentTurn(prompt="p"), resume=False)
+    finally:
+        await runner.aclose()
+    assert (res.text, res.turns, res.duration_ms, res.cost_usd) == ("second", 14, 243000, 0.51)
+
+
+# ------------------------------------------------------------ B2: a resumed session reports its running total
+async def _recorded_turn(store, root, total, resume, **finished):
+    """One call through a new runner (as after a restart), recorded the way the engine does."""
+    from datetime import datetime, timezone
+
+    from sutra.core import events as ev
+
+    t, spec = datetime(2026, 12, 19, tzinfo=timezone.utc), make_spec(cwd=str(root))
+    os.environ["FAKE_CLAUDE_TOTAL"] = str(total)
+    r = ClaudeCodeRunner(store, claude_command=[sys.executable, FAKE], state_dir=root / "state", result_grace_seconds=1)
+    try:
+        res = await r.run_turn(spec, AgentTurn(prompt="p"), resume=resume)
+    finally:
+        await r.aclose()
+    common = dict(ts=t, project_id=spec.project_id, unit_id=spec.unit_id, role=spec.role,
+                  call_id=f"c-{len(store.all(spec.project_id))}")
+    await store.append(ev.AgentCallStarted(**common, session_id=spec.session_id, model="haiku", purpose="p"))
+    await store.append(ev.AgentCallFinished(**common, **{
+        "ok": True, "cost_usd": res.cost_usd, "turns": 1, "duration_ms": 1,
+        "session_total_usd": res.session_total_usd, **finished}))
+    return round(res.cost_usd, 6)
+
+
+async def test_a_resumed_session_is_charged_only_what_it_added(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "total")
+    monkeypatch.setenv("FAKE_CLAUDE_TOTAL", "0")
+    store = InMemoryEventStore()
+    assert await _recorded_turn(store, tmp_path, 0.17, False) == 0.17
+    assert await _recorded_turn(store, tmp_path, 0.28, True) == 0.11
+    assert await _recorded_turn(store, tmp_path, 0.0, True) == 0  # failed before it could report: the total stands
+    assert await _recorded_turn(store, tmp_path, 0.32, True) == 0.04
+    assert await _recorded_turn(store, tmp_path, 0.05, True) == 0.05  # lower: a fresh count
+    assert await _recorded_turn(store, tmp_path, 0.06, True) == 0.01
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "left_open")
+    assert await _recorded_turn(store, tmp_path, 0.16, True) == 0.1  # closed by us: the CLI still has 0.06 on file
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "total")
+    assert await _recorded_turn(store, tmp_path, 0.36, True) == 0.3
+
+
+async def test_a_v010_project_goes_on_from_its_recorded_totals(tmp_path, monkeypatch):
+    """Before v0.2 `cost_usd` was the raw total and there was no `session_total_usd`."""
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "total")
+    monkeypatch.setenv("FAKE_CLAUDE_TOTAL", "0")
+    store = InMemoryEventStore()
+    await _recorded_turn(store, tmp_path, 0.17, False, session_total_usd=None)
+    await _recorded_turn(store, tmp_path, 0.28, True, cost_usd=0.28, session_total_usd=None)
+    assert await _recorded_turn(store, tmp_path, 0.32, True) == 0.04
+
+
+# ------------------------------------------------------------ B5, B7: the environment the agent's shell gets
+async def test_the_agents_shell_gets_the_scratch_folder_and_not_sutras_packages(runner, tmp_path, monkeypatch):
+    from sutra.runner.claude import _package_root
+
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "env")
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(_package_root()), str(tmp_path / "users-own")]))
+    try:
+        res = await runner.run_turn(make_spec(cwd=str(tmp_path), sandbox_root=str(tmp_path)), AgentTurn(prompt="p"),
+                                    resume=False)
+    finally:
+        await runner.aclose()
+    got = json.loads(res.text)
+    assert got["PYTHONPATH"] == str(tmp_path / "users-own")
+    assert {Path(got[k]) for k in ("TMPDIR", "TEMP", "TMP")} == {(tmp_path / "scratch").resolve()}
+    assert (tmp_path / "scratch").is_dir()
+    mcp = json.loads((runner.session_dir(make_spec()) / "mcp.json").read_text())["mcpServers"]["sutra"]
+    assert Path(mcp["env"]["PYTHONPATH"]) == _package_root()
+
+
+def test_the_hook_runs_without_pythonpath_and_knows_whose_program_it_is(tmp_path):
+    """The real hook process, against a real job: our own child may be stopped, another program may not."""
+    import subprocess
+
+    from sutra.runner.claude import _package_root
+    from sutra.runner.procs import ProcessJob, new_group_kwargs
+
+    unit = tmp_path / "unit"
+    unit.mkdir()
+    # the base interpreter: a venv's python.exe starts it as a child, maybe before the job is assigned
+    sleep = [sys._base_executable, "-c", "import time; time.sleep(60)", str(unit / "server.py")]
+    job = ProcessJob()
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    mine = subprocess.Popen(sleep, env={**env, **job.env}, **new_group_kwargs())
+    other = None
+    cfg = tmp_path / "hook.json"
+    cfg.write_text(json.dumps({"root": str(unit), "job": job.name}))
+
+    def hook(command):
+        payload = {"tool_name": "PowerShell", "tool_input": {"command": command}, "cwd": str(unit)}
+        return subprocess.run([sys.executable, str(_package_root() / "sutra/workspace/hook.py"), "--config", str(cfg)],
+                              input=json.dumps(payload).encode(), env=env, cwd=tmp_path, capture_output=True)
+
+    by_folder = (f"Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*{unit}*' }} | "
+                 "ForEach-Object { Stop-Process -Id $_.ProcessId }")
+    try:
+        assert job.assign(mine.pid)
+        assert hook(f"Stop-Process -Id {mine.pid}").returncode == 0
+        done = hook(by_folder)
+        assert done.returncode == 0, done.stderr
+        other = subprocess.Popen(sleep, env=env, **new_group_kwargs())
+        refused = hook(f"Stop-Process -Id {other.pid}")
+        assert refused.returncode == 2 and b"not started by you" in refused.stderr
+        assert hook(by_folder).returncode == 2
+    finally:
+        job.close()
+        for p in filter(None, (mine, other)):
+            p.kill()
+            p.wait()
 
 
 async def test_a_call_without_claude_installed_fails_cleanly(tmp_path, monkeypatch):

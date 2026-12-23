@@ -50,6 +50,11 @@ class AgentTurn(Model):
         description="Run in a one-off session (no resume, not recorded as the (unit, role) session). For self-contained "
         "turns such as child identity, where resuming a long session only adds cache cost.",
     )
+    parent_call_id: str = Field(default="", description="Recorded on AgentCallStarted: the call this one is a part of")
+    part: str = Field(default="", description="Recorded on AgentCallStarted: the part's title")
+    handles: list[int] = Field(default_factory=list, description="Recorded on AgentCallStarted: the routed changes it takes up")
+    about_unit_id: str = Field(default="", description="Recorded on AgentCallStarted: the unit the call is about, "
+                               "when the call runs on another unit (a parent's S5 writing a child's identity)")
 
 
 class RunErrorKind(StrEnum):
@@ -66,12 +71,17 @@ class AgentResult(Model):
     structured: dict | None = None
     session_id: str
     cost_usd: float = 0.0
+    session_total_usd: float | None = Field(
+        default=None, description="The CLI session's running total after this call: what the next resume counts on from")
     turns: int = 0
+    context_tokens: int | None = Field(default=None, description="The most this call held in its context at once")
+    context_window: int | None = Field(default=None, description="How much its model can hold")
     duration_ms: int = 0
     permission_denials: list[dict[str, Any]] = Field(default_factory=list)
     error_kind: RunErrorKind | None = None
     error: str = ""
     retry_after_seconds: int | None = None
+    call_id: str = Field(default="", description="Set by the engine: this call's id in the event log")
 
 
 @runtime_checkable

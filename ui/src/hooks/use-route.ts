@@ -6,6 +6,7 @@ export type Route =
   | { name: 'home' }
   | { name: 'new' }
   | { name: 'settings' }
+  | { name: 'library' }
   | {
       name: 'project'
       projectId: string
@@ -26,6 +27,7 @@ export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent)
   if (parts[0] === 'new') return { name: 'new' }
   if (parts[0] === 'settings') return { name: 'settings' }
+  if (parts[0] === 'library') return { name: 'library' }
   if (parts[0] === 'p' && parts[1]) {
     const r: Extract<Route, { name: 'project' }> = { name: 'project', projectId: parts[1], unitId: null, view: null, at: null, role: null }
     let i = 2
@@ -49,6 +51,8 @@ export function href(r: Route): string {
       return '#/new'
     case 'settings':
       return '#/settings'
+    case 'library':
+      return '#/library'
     case 'project': {
       const e = encodeURIComponent
       let base = `#/p/${e(r.projectId)}`

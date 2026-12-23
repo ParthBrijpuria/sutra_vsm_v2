@@ -50,7 +50,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(panel.getByTestId('role-call')).toHaveCount(2)
     await expect(panel.getByTestId('role-call').first()).toContainText('rework: add sources')
 
-    const call = await expand(page, 1)
+    const call = await expand(page, 1, 'Steps')
     await expect(call.getByTestId('call-step')).toHaveCount(12)
     await expect(call.getByTestId('call-step').nth(1)).toContainText('read CONTRACT.md')
     await page.screenshot({ path: `test-results/role-panel-steps-${theme}.png` })
@@ -83,7 +83,7 @@ test('replay: scrubbed into a call, it is running and shows only the steps made 
   await expect(panel.getByTestId('role-panel-replay')).toBeVisible()
   await expect(panel.getByTestId('role-call')).toHaveCount(1)
   await expect(panel.getByTestId('role-call').first()).toHaveAttribute('data-status', 'running')
-  const call = await expand(page, 0)
+  const call = await expand(page, 0, 'Steps')
   await expect(call.getByTestId('call-step')).toHaveCount(4)
   await expect(call.getByTestId('steps-live')).toHaveCount(0)
   // back to live: the whole call
@@ -105,7 +105,7 @@ test('live: a running call streams its steps into the panel, then finishes', asy
   const panel = page.getByTestId('role-panel')
   await expect(panel.getByTestId('role-call')).toHaveCount(1)
   await expect(panel.getByTestId('role-call').first()).toHaveAttribute('data-status', 'running')
-  const call = await expand(page, 0)
+  const call = await expand(page, 0, 'Steps')
   await expect(call.getByTestId('call-step')).toHaveCount(2)
   await expect(call.getByTestId('steps-live')).toBeVisible()
   // The call finishes: its remaining steps stream in.

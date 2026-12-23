@@ -7,13 +7,16 @@ holds sibling and author ids that drivers must not put into a unit's prompt (ADR
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from sutra.core.domain import BudgetBundle, UnitBudget
 from sutra.core.settings import Settings
 from sutra.core.views import ChildDelivery, InterfaceView, UnitView
+from sutra.orchestrator import funding
 from sutra.store.projection import ProjectState
 
 
-def unit_view(state: ProjectState, unit_id: str, settings: Settings) -> UnitView:
+def unit_view(state: ProjectState, unit_id: str, settings: Settings, now: datetime | None = None) -> UnitView:
     unit = state.units[unit_id]
     budget = state.budgets.get(unit_id) or _zero_budget()
     contract = state.contracts.get(unit_id)
@@ -26,6 +29,7 @@ def unit_view(state: ProjectState, unit_id: str, settings: Settings) -> UnitView
         return InterfaceView(spec=v.spec, published=v.published, path=v.path, problems=list(v.problems))
 
     pending = state.pending_splits.get(unit_id)
+    time = funding.seconds_left(state, now) if now is not None else None
     return UnitView(
         project=state.project,
         unit=unit,
@@ -39,6 +43,7 @@ def unit_view(state: ProjectState, unit_id: str, settings: Settings) -> UnitView
         analysis=state.analyses.get(unit_id),
         budget=budget,
         budget_total=budget.allocated,
+        seconds_left=None if time is None else max(0, int(time)),
         parent_id=unit.parent_id,
         board=list(state.boards.get(unit.parent_id, [])) if unit.parent_id else [],
         own_board=list(state.boards.get(unit_id, [])),

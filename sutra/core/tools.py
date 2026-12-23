@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from sutra.core.documents import BoardDecision, Conflict, InterfaceSpec, ProposedChild
-from sutra.core.domain import Model, Role
+from sutra.core.documents import ASKED, BoardDecision, Conflict, InterfaceSpec, ProposedChild, ResourceEstimate
+from sutra.core.domain import BudgetBundle, Model, Role
 from sutra.core.events import AlgedonicTrigger
 
 
@@ -32,10 +32,17 @@ class ReportProgressIn(Model):
 
 class ProposeSplitIn(Model):
     reason: str
-    driver: str
+    driver: str = Field(description="The axis your job differs along: skill, context needed, audience, certainty, "
+                        "place, time or another")
+    order: str = Field(default="", description="One line: which children start at once, and which wait for what")
     children: list[ProposedChild] = Field(min_length=2)
     interfaces: list[InterfaceSpec] = Field(default_factory=list, description="provider/consumers use child keys")
+    own_work: ResourceEstimate | None = Field(default=None, json_schema_extra=ASKED, description="What you "
+                                              "still have to do yourself from now on")
     keep_completed_work: str = ""
+    kept: list[str] = Field(default_factory=list, description="Ids of your own criteria that no child serves: you meet "
+                            "them yourself, with finished work or when the parts are joined")
+    join: str = Field(default="", description="One line: how the parts become the whole, and how the whole is tested")
 
 
 class SubmitDeliverableIn(Model):
@@ -87,11 +94,21 @@ class PermissionPromptIn(Model):
     tool_use_id: str | None = None
 
 
+class RequestBudgetIn(Model):
+    done: str = Field(description="What is finished and holds up, in one or two sentences")
+    left: str = Field(description="What is still to do, in one or two sentences")
+    reason: str = Field(description="Why the job takes more than was estimated, in one or two sentences")
+    if_refused: str = Field(description="What the deliverable would lack without it, in one sentence")
+    estimate: ResourceEstimate = Field(description="Your whole job as you see it now, what you already used included. "
+                                       "Sutra works out how much more you need")
+
+
 TOOL_INPUTS: dict[str, type[Model]] = {
     "read_contract": ReadContractIn,
     "report_progress": ReportProgressIn,
     "check_manifest": CheckManifestIn,
     "propose_split": ProposeSplitIn,
+    "request_budget": RequestBudgetIn,
     "submit_deliverable": SubmitDeliverableIn,
     "publish_interface": PublishInterfaceIn,
     "post_to_s2": PostToS2In,
@@ -106,7 +123,7 @@ PERMISSION_TOOL = "permission_prompt"
 
 ROLE_TOOLS: dict[Role, list[str]] = {
     Role.LEAF: [
-        "read_contract", "report_progress", "propose_split", "check_manifest", "submit_deliverable",
+        "read_contract", "report_progress", "propose_split", "request_budget", "check_manifest", "submit_deliverable",
         "publish_interface", "post_to_s2", "raise_conflict", "raise_signal",
     ],
     Role.S2: ["read_contract", "resolve_conflict", "raise_signal"],

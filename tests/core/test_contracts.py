@@ -15,6 +15,17 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = sorted((ROOT / "fixtures" / "events").glob("*.jsonl"))
 
 
+def _kept(old, new) -> bool:
+    """Everything in the recorded JSON is still there after a load; newer versions may add fields with defaults."""
+    if isinstance(old, dict):
+        return isinstance(new, dict) and all(
+            [a["name"] for a in new["axes"]] == v if k == "drivers" else k in new and _kept(v, new[k])
+            for k, v in old.items())
+    if isinstance(old, list):
+        return isinstance(new, list) and len(old) == len(new) and all(map(_kept, old, new))
+    return old == new
+
+
 @pytest.mark.parametrize("path", FIXTURES, ids=lambda p: p.name)
 def test_fixture_events_round_trip(path: Path) -> None:
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -22,7 +33,8 @@ def test_fixture_events_round_trip(path: Path) -> None:
     seqs = []
     for line in lines:
         ev = parse_event(line)
-        assert json.loads(dump_event(ev)) == json.loads(line)
+        assert _kept(json.loads(line), json.loads(dump_event(ev)))  # v0.1 recordings: S4's drivers became axes
+        assert parse_event(dump_event(ev)) == ev
         seqs.append(ev.seq)
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs), "seq must strictly increase"
 

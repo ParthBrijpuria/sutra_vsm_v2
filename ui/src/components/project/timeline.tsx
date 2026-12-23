@@ -118,14 +118,15 @@ function shortForm(e: SutraEvent, state: SutraState): { text: string; detail?: R
     const g = state.attachments.find((x) => x.seq === e.seq)
     const n = g ? g.files.filter((f) => !g.files.some((o) => o.annotated_of === f.path)).length : 0
     const ref = g?.messageRef ?? ''
+    if (ref === 'library') return { text: `S4 took ${n === 1 ? 'an item' : `${n} items`} from the library` }
     const where = ref === 'goal' ? 'with the goal' : ref === 'intake' ? 'with your answers' : ref.startsWith('follow-up:') ? 'with a message' : ref.startsWith('approval:') ? 'with a decision' : ''
     return { text: `You attached ${n === 1 ? 'a file' : `${n} files`} ${where}`.trim() }
   }
   if (e.type === 'audit_completed') {
     const contract = state.units[e.result.unit_id]?.contract ?? null
     return {
-      text: `${name(e.unit_id)} S3* audit of ${name(e.result.unit_id)}: ${auditLine(e.result, contract?.acceptance ?? [])}`,
-      detail: <AuditResultView result={e.result} contract={contract} className="mt-0" />,
+      text: `${name(e.unit_id)}'s Auditor on ${name(e.result.unit_id)}: ${auditLine(e.result, contract?.acceptance ?? [])}`,
+      detail: <AuditResultView result={e.result} repeated={e.repeated} contract={contract} className="mt-0" />,
     }
   }
   if (e.type === 'rework_routed') {
@@ -134,6 +135,12 @@ function shortForm(e: SutraEvent, state: SutraState): { text: string; detail?: R
       text: `Rework sent to ${name(e.to_unit_id)}: ${short}`,
       detail: hasMore(e.reason, short) ? <p className="whitespace-pre-wrap">{e.reason}</p> : undefined,
     }
+  }
+  if (e.type === 'change_routed') {
+    const full = describe(e, state).text
+    const who = full.slice(0, full.indexOf(': ') + 2)
+    const short = firstSentence(e.route.reason)
+    return { text: who + short, detail: hasMore(e.route.reason, short) ? <p className="whitespace-pre-wrap">{e.route.reason}</p> : undefined }
   }
   if (e.type === 'question_answered') {
     const short = firstSentence(e.answer)

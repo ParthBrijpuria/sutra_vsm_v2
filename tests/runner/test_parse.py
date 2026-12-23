@@ -8,6 +8,7 @@ from sutra.core.protocols import RunErrorKind
 from sutra.runner.parse import (
     DEFAULT_RATE_LIMIT_BACKOFF_S,
     classify_error,
+    context_facts,
     extract_result_json,
     parse_cli_output,
     parse_init_line,
@@ -149,3 +150,18 @@ def test_large_output_parses():
                        "total_cost_usd": 0.1, "num_turns": 3})
     r = parse_cli_output("Warning: something {odd}\n" + body)
     assert r.ok and len(r.text) == len(big)
+
+
+def test_context_is_the_largest_request_of_the_call_itself():
+    text = (Path(__file__).parent / "fixtures" / "stream" / "tools.jsonl").read_text(encoding="utf-8")
+    assert context_facts(text) == {"context_tokens": 2 + 9976 + 273, "context_window": 1_000_000}
+
+    def says(tokens, **kw):
+        return json.dumps({"type": "assistant", "message": {"model": "big", "usage": {"input_tokens": tokens}}, **kw})
+    result = json.dumps({"type": "result", "usage": {}, "modelUsage": {
+        "small": {"contextWindow": 200}, "big[1m]": {"contextWindow": 1000, "canonicalModel": "big"}}})
+    # The agent compacted (its last request is smaller), and a subagent's context is not the agent's.
+    log = [says(500), says(90), says(900, parent_tool_use_id="toolu_1"), result]
+    assert context_facts("\n".join(log)) == {"context_tokens": 500, "context_window": 1000}
+    assert context_facts(log[0] + "\n" + log[1][:-20]) == {"context_tokens": 500, "context_window": None}
+    assert context_facts("") == {"context_tokens": None, "context_window": None}

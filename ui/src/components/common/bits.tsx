@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { BudgetBundle } from '@/contracts/types'
 import { cn } from '@/lib/utils'
-import { duration, money, pct } from '@/lib/format'
+import { duration, money, over, pct } from '@/lib/format'
 import { CircleAlert, RotateCw } from 'lucide-react'
 import { useState } from 'react'
 import { stallOf } from '@/model/stall'
@@ -36,32 +36,36 @@ export function Meter({ value, tone = 'neutral', className }: { value: number; t
   )
 }
 
-/** One row per budget dimension: spent of allowed. */
-export function BudgetTable({ allowed, spent, reserve }: { allowed: BudgetBundle; spent: BudgetBundle; reserve?: BudgetBundle }) {
+/** One row per budget dimension: spent of allowed. `settled`: the unit is done, so using all it kept isn't running low. */
+export function BudgetTable({ allowed, spent, reserve, reserveLabel = 'Reserve held back for rework', settled }: { allowed: BudgetBundle; spent: BudgetBundle; reserve?: BudgetBundle | null; reserveLabel?: string; settled?: boolean }) {
   const rows: [string, number, number, (n: number) => string][] = [
     ['Cost', spent.cost_usd, allowed.cost_usd, (n) => money(n)],
     ['Turns', spent.turns, allowed.turns, (n) => String(Math.round(n))],
     ['Time', spent.seconds, allowed.seconds, (n) => duration(n)],
   ]
+  // An overrun eats the reserve too.
+  const held = (d: 'cost_usd' | 'turns') => Math.min(reserve?.[d] ?? 0, Math.max(0, allowed[d] - spent[d]))
   return (
     <div className="space-y-2.5">
       {rows.map(([label, s, a, f]) => {
         const frac = a > 0 ? s / a : 0
+        const past = over(s, a, f)
         return (
           <div key={label} className="space-y-1">
             <div className="flex items-baseline justify-between text-[12px]">
               <span className="text-muted-foreground">{label}</span>
               <span className="tabular">
                 {f(s)} <span className="text-faint">of {f(a)}</span>
+                {past && <span className="ml-1.5 text-failed">{past}</span>}
               </span>
             </div>
-            <Meter value={frac} tone={frac > 0.9 ? 'bad' : frac > 0.75 ? 'warn' : 'neutral'} />
+            <Meter value={past ? 1 : frac} tone={past ? 'bad' : settled ? 'neutral' : frac > 0.9 ? 'bad' : frac > 0.75 ? 'warn' : 'neutral'} />
           </div>
         )
       })}
-      {reserve && (
+      {reserve && (reserve.cost_usd > 0 || reserve.turns > 0) && (
         <p className="text-[11.5px] text-muted-foreground">
-          Reserve held back for rework: <span className="tabular text-foreground/80">{money(reserve.cost_usd)} · {reserve.turns} turns</span>
+          {reserveLabel}: <span className="tabular text-foreground/80">{money(held('cost_usd'))} · {held('turns')} turns</span>
         </p>
       )}
     </div>

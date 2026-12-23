@@ -20,8 +20,11 @@ from sutra.core.documents import (
     AuditResult,
     BoardDecision,
     ChangeRoute,
+    CopyStep,
     Conflict,
     Contract,
+    ContractDraft,
+    ResourceEstimate,
     DeliverableManifest,
     FailureAnalysis,
     FollowUpClassification,
@@ -29,6 +32,7 @@ from sutra.core.documents import (
     DesignWarning,
     IntakeQuestions,
     InterfaceSpec,
+    JobSplit,
     Policy,
     RubricVerdict,
     S4Analysis,
@@ -60,6 +64,16 @@ class ProjectStatusChanged(EventBase):
     type: Literal["project_status_changed"] = "project_status_changed"
     status: ProjectStatus
     reason: str = ""
+
+
+# The reason on the Failed status when the human chose "deliver what exists": a choice, so nothing to analyse
+DELIVERED_UNFINISHED = "Delivered unfinished at your request"
+
+# Said instead of a pass (ProgressReported), when what was checked is no longer the unit's work
+CHANGED_MEANWHILE = ("Something changed while this work was checked, so the passed check doesn't count. It is checked "
+                     "again.")
+
+CLOSED = "closed"  # the choice on a question Sutra closed itself because it no longer matters: nobody answered it
 
 
 class ProjectPaused(EventBase):
@@ -101,6 +115,37 @@ class IdentityProposed(EventBase):
     identity: IdentityStatement
 
 
+class Case(StrEnum):
+    """How a plan fits what there is, for money and for turns."""
+
+    EXPECTED = "expected"  # A: everyone gets what is expected, and the pot is full
+    MINIMUM = "minimum"  # B: everyone gets the minimum and the same share of the way to expected
+    NOT_FEASIBLE = "not_feasible"  # C: the minimums don't fit; the grants are what each gets if the user goes on anyway
+
+
+class PlanAmounts(Model):
+    """How a unit's budget is divided when it splits. Money and turns."""
+
+    own: BudgetBundle = Field(description="Kept for the unit's own remaining work")
+    pot: BudgetBundle = Field(description="Kept once for whichever of its units runs over")
+    unallocated: BudgetBundle = Field(description="Free to hand on")
+    cases: dict[str, Case] = Field(description="By dimension: cost_usd, turns")
+    short: BudgetBundle = Field(description="Missing for everyone's expected amount and a full pot")
+    short_minimum: BudgetBundle = Field(description="Missing for everyone's minimum: more than 0 only when not feasible")
+
+
+class DesignUnit(Model):
+    key: str = Field(description="The child's key in the structure")
+    grant: BudgetBundle
+    reason: str = Field(default="", description="Why the grant isn't the expected amount; empty when it is")
+
+
+class DesignPlan(PlanAmounts):
+    """What the design comes to with the budget as it is: what budget_planned will say when it is approved unchanged."""
+
+    units: list[DesignUnit] = Field(default_factory=list, description="Empty when one unit does it all")
+
+
 class DesignProposed(EventBase):
     """The full intake design awaiting the user's approval: S4 analysis + root S3's first structure."""
 
@@ -115,6 +160,8 @@ class DesignProposed(EventBase):
         description="Root S3's first structure. None = the root stays a leaf unit and does the work itself. "
         "On approval the engine applies the split only when this is set.",
     )
+    plan: DesignPlan | None = Field(default=None, description="None in old logs, and when nothing was estimated for a "
+                                    "job one unit does alone")
     warnings: list[DesignWarning] = Field(default_factory=list,
                                           description="Feasibility warnings on the user's structure, with quick fixes")
 
@@ -214,12 +261,38 @@ class UnitReleased(EventBase):
 class AnalysisRecorded(EventBase):
     type: Literal["analysis_recorded"] = "analysis_recorded"
     analysis: S4Analysis
+    draft: ContractDraft | None = Field(default=None, description="At intake, when one worker fits: S4's draft of "
+                                        "the root contract. Root S3 signs it without a call if it passes the checks")
 
 
 class SplitProposed(EventBase):
     type: Literal["split_proposed"] = "split_proposed"
     proposal: SplitProposal
     mid_work: bool = False
+
+
+class BudgetRequested(EventBase):
+    """A worker asks its parent for more budget without splitting: the job is fine for one agent, the budget too small.
+    The worker waits until it is decided."""
+    type: Literal["budget_requested"] = "budget_requested"
+    request_id: str
+    amount: BudgetBundle = Field(description="What it takes to finish beyond what the unit has: worked out by Sutra")
+    reason: str
+    done: str = ""  # this and the fields below: empty in old logs, and when Sutra asks for a unit
+    left: str = ""
+    if_refused: str = Field(default="", description="What happens to the work without it")
+    estimate: ResourceEstimate | None = Field(default=None, description="The whole job as the unit sees it now")
+    least: BudgetBundle | None = Field(default=None, description="Less than this doesn't help")
+
+
+class BudgetRequestDecided(EventBase):
+    """The parent's S3 on a budget request (unit_id: the worker that asked). `granted` is moved to the worker from its
+    parent, and on up the parent links for what the parent lacks; None: refused."""
+    type: Literal["budget_request_decided"] = "budget_request_decided"
+    request_id: str
+    granted: BudgetBundle | None = None
+    reason: str
+    decided_by: str = Field(description="The unit whose S3 decided; \"user\" when nobody above could pay and the user answered")
 
 
 class SplitDecided(EventBase):
@@ -252,6 +325,7 @@ class InterfacePublished(EventBase):
     path: str
     valid: bool
     problems: list[str] = Field(default_factory=list)
+    digest: str = Field(default="", description="Hash of the published file, so an unchanged re-publish is seen as one")
 
 
 class UnitBlocked(EventBase):
@@ -307,6 +381,8 @@ class DeliverableSubmitted(EventBase):
 class AuditCompleted(EventBase):
     type: Literal["audit_completed"] = "audit_completed"
     result: AuditResult
+    fingerprint: str = Field(default="", description="Hash of what was audited: files, criteria and the units below")
+    repeated: bool = Field(default=False, description="No new audit: the last failure, repeated for identical work")
 
 
 class ReworkRouted(EventBase):
@@ -316,11 +392,14 @@ class ReworkRouted(EventBase):
     from_unit_id: str
     to_unit_id: str
     reason: str
+    fix_here: str = Field(default="", description="What the sending unit must fix itself when it assembles again")
 
 
 class IntegrationCompleted(EventBase):
     type: Literal["integration_completed"] = "integration_completed"
     summary: str
+    copies: list[CopyStep] = Field(default_factory=list, description="The copy list Sutra carried out")
+    copied: dict[str, str] = Field(default_factory=dict, description="Each file Sutra put in output/, and its hash")
 
 
 # ---------------------------------------------------------------- budget (Q9, Q24, Q31)
@@ -329,6 +408,51 @@ class BudgetAllocated(EventBase):
     from_unit_id: str | None = Field(description="None for the project's top-level budget")
     amount: BudgetBundle
     reserve: BudgetBundle
+
+
+class EstimateRecorded(EventBase):
+    """What a unit's work needs, by whoever plans it (unit_id = the estimated unit). The latest one counts."""
+
+    type: Literal["estimate_recorded"] = "estimate_recorded"
+    estimate: ResourceEstimate
+    own_work: bool = Field(default=False, description="The unit has split: this is what it still has to do itself from then on")
+    by_unit_id: str
+    by_role: Role
+    reason: str
+    revises: int | None = Field(default=None, description="seq of the unit's estimate this one replaces")
+
+
+class PlannedUnit(Model):
+    unit_id: str
+    estimate: ResourceEstimate | None = Field(default=None, description="None: it had none, so it got an even share")
+    grant: BudgetBundle
+    reason: str = Field(default="", description="Why the grant isn't the expected amount; empty when it is")
+
+
+class BudgetPlanned(PlanAmounts, EventBase):
+    """Who gets what when a unit splits or gets another unit (unit_id = the unit that splits). Its `BudgetAllocated`
+    events follow. Amounts are money and turns."""
+
+    type: Literal["budget_planned"] = "budget_planned"
+    units: list[PlannedUnit] = Field(description="The new units")
+
+
+class ShortageAccepted(EventBase):
+    """Somebody chose to go on with a plan that isn't feasible (unit_id = the unit that splits, or does the job alone).
+    Its own decision, not an approval of the plan; the budget's hard limit still holds."""
+
+    type: Literal["shortage_accepted"] = "shortage_accepted"
+    by: Literal["user"] = "user"
+    plan_seq: int = Field(description="seq of the event with the plan: design_proposed, structure_written, split_decided "
+                          "or change_routed")
+    cases: dict[str, Case]
+    short: BudgetBundle = Field(description="As in budget_planned")
+    short_minimum: BudgetBundle = Field(description="As in budget_planned")
+
+
+def last_estimate(history, unit_id: str) -> int | None:
+    """The seq of the unit's estimate in force."""
+    return next((e.seq for e in reversed(history) if isinstance(e, EstimateRecorded) and e.unit_id == unit_id), None)
 
 
 class BudgetConsumed(EventBase):
@@ -430,6 +554,26 @@ class AgentCallStarted(EventBase):
     session_id: str
     model: str
     purpose: str
+    parent_call_id: str = Field(default="", description="The call whose job this call does a part of, or joins")
+    part: str = Field(default="", description="The part's title; empty on the call that joins the parts")
+    handles: list[int] = Field(default_factory=list, description="The routed changes (seq of each change_routed) this turn takes up")
+    acting_unit_id: str | None = Field(
+        default=None, description="The unit whose function ran the call: a worker "
+        "has no S2-S5 of its own, so an S2, S3, S3*, S4 or S5 call on a worker is its parent's. None (logs from before "
+        "the field): the same as unit_id")
+    about_unit_id: str | None = Field(
+        default=None, description="The unit the call is about when that isn't unit_id: a parent's call about one of "
+        "its units (a child identity, a contract review, a split judgement). None: unit_id")
+
+
+class RoleSplit(EventBase):
+    """A role found one decision too much for one go and split it. Its parts are the calls with this parent_call_id."""
+
+    type: Literal["role_split"] = "role_split"
+    call_id: str = Field(description="The call that answered with the split")
+    role: Role
+    purpose: str
+    split: JobSplit
 
 
 class AgentCallFinished(EventBase):
@@ -441,6 +585,10 @@ class AgentCallFinished(EventBase):
     turns: int
     duration_ms: int
     error: str = ""
+    session_total_usd: float | None = Field(
+        default=None, description="The CLI session's running total after this call (None: not known, or before v0.2)")
+    context_tokens: int | None = Field(default=None, description="The most this call held in its context at once")
+    context_window: int | None = Field(default=None, description="How much its model can hold")
 
 
 class DriverFailed(EventBase):
@@ -567,6 +715,7 @@ class FailureAnalysed(EventBase):
 class RunReportWritten(EventBase):
     type: Literal["run_report_written"] = "run_report_written"
     path: str
+    unfinished: str = Field(default="", description="A run that ended early: the folder with what exists so far")
 
 
 Event = Annotated[
@@ -574,13 +723,14 @@ Event = Annotated[
         ProjectCreated, ProjectStatusChanged, ProjectPaused, ProjectResumed, ProjectCancelled,
         IntakeQuestionsAsked, IntakeAnswered, AttachmentsAdded, IdentityProposed, DesignProposed, DesignDecided, StructureWritten,
         UnitCreated, ChildIdentityWritten, UnitKindChanged, ContractSigned, ContractReviewRequested, ContractReviewed, UnitHeld, UnitReleased, AnalysisRecorded, SplitProposed, SplitDecided,
+        BudgetRequested, BudgetRequestDecided,
         UnitStateChanged, CheckRecorded,
         InterfaceRegistered, InterfacePublished, UnitBlocked, UnitUnblocked, BoardDecisionPosted,
         S2MessagePosted, ConflictRaised, ConflictResolved,
         ProgressReported, DeliverableSubmitted, AuditCompleted, ReworkRouted, IntegrationCompleted,
-        BudgetAllocated, BudgetConsumed, BudgetReturned, ReserveDrawn, BudgetToppedUp,
+        EstimateRecorded, BudgetPlanned, ShortageAccepted, BudgetAllocated, BudgetConsumed, BudgetReturned, ReserveDrawn, BudgetToppedUp,
         AlgedonicSignalRaised, ApprovalRequested, ApprovalResolved, PolicyViolationBlocked,
-        AgentCallStarted, AgentCallFinished, DriverFailed, DriverRetried, RateLimitPaused, RateLimitResumed,
+        AgentCallStarted, RoleSplit, AgentCallFinished, DriverFailed, DriverRetried, RateLimitPaused, RateLimitResumed,
         FollowUpReceived, FollowUpClassified, QuestionAnswered, ChangeRequestQueued,
         ChangeRequestEdited, ChangeRequestWithdrawn,
         ChangeRequestStarted, ChangeRouted, ChangeRequestCompleted,

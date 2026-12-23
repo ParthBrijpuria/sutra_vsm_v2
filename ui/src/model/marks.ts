@@ -1,4 +1,5 @@
 import type { Role } from '@/contracts/types'
+import { auditCount, onlyUnchecked } from '@/lib/short'
 import type { SutraEvent } from '@/model/events'
 import type { SutraState } from '@/model/state'
 
@@ -18,6 +19,7 @@ export interface Mark {
   i: number
   /** For spans (work, approval): the index where it ends; still running → the live end. */
   end?: number
+  /** Undefined on an audit: something couldn't be checked, and nothing failed. */
   ok?: boolean
   label: string
   /** Units it involves, for the drill-in focus. */
@@ -47,7 +49,7 @@ export const MARK_NAME: Record<MarkKind, string> = {
 /** A cluster takes the look of its most telling member. */
 const PRIORITY: MarkKind[] = ['alarm', 'audit', 'rework', 'approval', 'split', 'work']
 
-export const markColor = (m: Pick<Mark, 'kind' | 'ok'>) => (m.kind === 'audit' && m.ok === false ? FAIL_COLOR : MARK_COLOR[m.kind])
+export const markColor = (m: Pick<Mark, 'kind' | 'ok'>) => (m.kind === 'audit' && !m.ok ? (m.ok === false ? FAIL_COLOR : 'var(--state-blocked)') : MARK_COLOR[m.kind])
 
 /** Every mark of a project's events. `head` gives the names (units that exist by the end). */
 export function scrubberMarks(events: readonly SutraEvent[], head: SutraState | null): Mark[] {
@@ -79,12 +81,11 @@ export function scrubberMarks(events: readonly SutraEvent[], head: SutraState | 
       case 'audit_completed': {
         const r = e.result
         const unit = e.unit_id ?? r.unit_id
-        const passed = r.results.filter((x) => x.passed).length
         marks.push({
           kind: 'audit',
           i,
-          ok: r.passed,
-          label: `${r.passed ? '✓' : '✗'} audit of ${title(r.unit_id)} ${r.passed ? 'passed' : 'failed'} ${passed}/${r.results.length}`,
+          ok: onlyUnchecked(r) ? undefined : r.passed,
+          label: `${r.passed ? '✓ ' : onlyUnchecked(r) ? '' : '✗ '}audit of ${title(r.unit_id)} ${r.passed ? 'passed' : onlyUnchecked(r) ? "couldn't check everything:" : 'failed'} ${auditCount(r.results)}`,
           units: [...new Set([unit, r.unit_id])],
           target: { kind: 'role', unit, role: 's3*' },
         })

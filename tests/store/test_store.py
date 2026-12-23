@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 import pytest
 
 from sutra.core import events as e
+from sutra.core.api import AgentStep
+from sutra.core.domain import Role
+from sutra.runner.steps import StepStore
 from sutra.store import SqliteEventStore, StoreHub, stream_from
 
 TS = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
@@ -48,6 +51,16 @@ async def test_append_many_is_atomic(store):
         await store.append_many([progress("p1", "ok"), bad])
     assert [ev.text for ev in await store.read("p1")] == ["first"]
     assert (await store.append(progress("p1", "next"))).seq == 2
+
+
+async def test_reactions_and_the_handled_mark_are_stored_together_or_not_at_all(store):
+    await store.append(progress("p1", "first"))
+    with pytest.raises(Exception):
+        await store.append_many([progress("p1", "reaction")], handled=(1, [("leaf", object())]))  # can't be stored
+    assert len(await store.read("p1")) == 1 and await store.dispatch_cursor("p1") == 0
+    await store.append_many([progress("p1", "reaction")], handled=(1, [("leaf", "u-a")]))
+    assert len(await store.read("p1")) == 2 and await store.dispatch_cursor("p1") == 1
+    assert await store.pending_jobs("p1") == [(1, "leaf", "u-a")]
 
 
 async def test_log_is_append_only(tmp_path, store):
@@ -168,3 +181,29 @@ async def test_hub_is_an_event_store_routed_by_project(tmp_path):
         await hub.append(progress("p3", "x"))
     await s1.close()
     await s2.close()
+
+
+async def test_a_read_never_blocks_a_write_while_steps_are_written(tmp_path):
+    """A SELECT left open between two chunks keeps an old snapshot: once the steps' own connection has written, the next
+    BEGIN IMMEDIATE is "database is locked" at once, whatever the timeout (seen in a dry run: a driver failed, the run hung)."""
+    store, steps = await SqliteEventStore.open(tmp_path / "s.db"), await StepStore.open(tmp_path / "s.db")
+    await store.append_many([progress("p1", str(i)) for i in range(150)])
+    step = AgentStep(project_id="p1", call_id="c", index=0, unit_id="u-a", role=Role.LEAF, ts=datetime.now(UTC), kind="text",
+                     summary="x")
+    stop = asyncio.Event()
+
+    async def again(job):
+        while not stop.is_set():
+            await job()
+
+    others = [asyncio.create_task(again(job)) for job in (
+        lambda: store.read("p1"), lambda: store.pending_jobs("p1"), lambda: steps.for_call("p1", "c"), lambda: steps.add(step))]
+    try:
+        for i in range(60):
+            await store.append(progress("p1", f"more {i}"))
+    finally:
+        stop.set()
+        done = await asyncio.gather(*others, return_exceptions=True)
+        await store.close()
+        await steps.close()
+    assert done == [None] * 4

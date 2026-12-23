@@ -1,13 +1,13 @@
 import { useState } from 'react'
-import { ChevronRight, ShieldAlert } from 'lucide-react'
-import type { AuditResult, Contract } from '@/contracts/types'
+import { Check, ChevronRight, CircleHelp, ShieldAlert, UserCheck, X } from 'lucide-react'
+import type { AuditResult, Contract, CriterionResult } from '@/contracts/types'
 import type { ContractReviewModel, SutraState, UnitModel } from '@/model/state'
 import { REVIEW_DECISION_LABEL, REVIEW_TRIGGER_LABEL, parseAuditSummary } from '@/model/labels'
 import { bundle, clock } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Chip, Mono } from '@/components/common/bits'
 import { Disclosure } from '@/components/ui/disclosure'
-import { auditLine, criterionTitle, firstSentence, hasMore } from '@/lib/short'
+import { auditLine, criterionStatus, criterionTitle, firstSentence, hasMore, onlyUnchecked } from '@/lib/short'
 
 // ------------------------------------------------------------------ revised contracts
 
@@ -148,8 +148,8 @@ export function ContractReviews({ unit, state }: { unit: UnitModel; state: Sutra
 // ------------------------------------------------------------------ audit summaries
 
 /** An audit summary with Sutra's own code checks called out, apart from what S3* said. */
-export function AuditBody({ summary }: { summary: string }) {
-  const a = parseAuditSummary(summary)
+export function AuditBody({ summary, repeated }: { summary: string; repeated?: boolean }) {
+  const a = parseAuditSummary(summary, repeated)
   return (
     <div className="mt-1 space-y-1.5">
       {a.unchanged && <Chip>Resubmitted unchanged: the last audit stands</Chip>}
@@ -167,7 +167,7 @@ export function AuditBody({ summary }: { summary: string }) {
       )}
       {a.text && (
         <p className="text-[12.5px] leading-relaxed">
-          {a.codeChecks && <span className="text-muted-foreground">S3*: </span>}
+          {a.codeChecks && <span className="text-muted-foreground">The Auditor: </span>}
           {a.text}
         </p>
       )}
@@ -175,11 +175,32 @@ export function AuditBody({ summary }: { summary: string }) {
   )
 }
 
+const RESULT_ICON = {
+  passed: { Icon: Check, tone: 'text-final' },
+  failed: { Icon: X, tone: 'text-failed' },
+  unverified: { Icon: CircleHelp, tone: 'text-blocked' },
+  accepted: { Icon: UserCheck, tone: 'text-muted-foreground' },
+}
+
+export function ResultIcon({ result }: { result: CriterionResult }) {
+  const { Icon, tone } = RESULT_ICON[criterionStatus(result)]
+  return <Icon className={cn('mt-0.5 size-3.5 shrink-0', tone)} strokeWidth={2.5} aria-hidden />
+}
+
+/** How a criterion was checked, or that it wasn't. Nothing for old logs and for a plain failure. */
+export function HowChecked({ result: r }: { result: CriterionResult }) {
+  const status = criterionStatus(r)
+  if (status === 'unverified') return <div className="text-[11.5px] font-medium text-blocked">Couldn't be checked</div>
+  if (status === 'accepted') return <div className="text-[11.5px] font-medium">Accepted by you, not checked</div>
+  if (status === 'failed' || !r.how) return null
+  return <div className="text-[11.5px] text-final">{r.how === 'ran' ? 'Checked by running it' : 'Checked by reading only, not run'}</div>
+}
+
 /**
  * An audit result, short first (decision 12): "✓ 6/6" or "✗ failed: <criterion title>", opening to
  * each criterion's verdict and evidence, then the auditor's summary.
  */
-export function AuditResultView({ result, contract, className }: { result: AuditResult; contract: Contract | null; className?: string }) {
+export function AuditResultView({ result, repeated, contract, className }: { result: AuditResult; repeated?: boolean; contract: Contract | null; className?: string }) {
   const criteria = contract?.acceptance ?? []
   const line = auditLine(result, criteria)
   const title = (id: string) => {
@@ -191,21 +212,32 @@ export function AuditResultView({ result, contract, className }: { result: Audit
       className={cn('mt-1', className)}
       testId="audit-result"
       label="Audit details"
-      summaryClassName={cn('font-medium', result.passed ? 'text-final' : 'text-failed')}
+      summaryClassName={cn('font-medium', result.passed ? 'text-final' : onlyUnchecked(result) ? 'text-blocked' : 'text-failed')}
       summary={line}
     >
       <ul className="space-y-1.5">
         {result.results.map((r) => (
           <li key={r.criterion_id} className="flex gap-1.5">
-            <span className={cn('shrink-0 font-medium', r.passed ? 'text-final' : 'text-failed')}>{r.passed ? '✓' : '✗'}</span>
+            <ResultIcon result={r} />
             <span className="min-w-0">
               <span className="font-medium">{title(r.criterion_id)}</span>
+              <HowChecked result={r} />
               {r.evidence && <span className="block text-muted-foreground">{r.evidence}</span>}
             </span>
           </li>
         ))}
       </ul>
-      {result.summary && <AuditBody summary={result.summary} />}
+      {(result.summary || repeated) && <AuditBody summary={result.summary} repeated={repeated} />}
+      {!!result.could_be_better?.length && (
+        <div data-testid="could-be-better">
+          <p className="mt-1.5 text-muted-foreground">Could be better</p>
+          <ul className="ml-4 list-disc">
+            {result.could_be_better.map((i) => (
+              <li key={i}>{i}</li>
+            ))}
+          </ul>
+        </div>
+      )}
     </Disclosure>
   )
 }

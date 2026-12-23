@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { FIXTURES } from '@/source/mock'
 import { foldEvents } from './fold'
 import type { SutraEvent } from './events'
-import { ancestry, branchOf, callsOf, diagramPulses, edgeHistory, roleView } from './vsm'
+import { actingUnitOf, ancestry, branchOf, callsOf, diagramPulses, edgeHistory, functionsOf, roleView } from './vsm'
 import { layoutDiagram } from '@/components/vsm/layout'
 
 const vsm = FIXTURES.vsm
@@ -112,13 +112,31 @@ describe('pulses: each interaction travels its edge', () => {
 })
 
 describe('layout', () => {
-  it('a leaf unit: one Workers node, no frame, and the Coordinator still drawn', () => {
+  it('a worker: only the worker, with You and its Environment; no S2–S5', () => {
     const s = foldEvents(vsm, 'p-vsm')
-    const d = layoutDiagram(s, 'u-notes')
-    const ids = d.nodes.map((n) => n.id)
-    expect(ids).toEqual(expect.arrayContaining(['you', 's5', 's4', 's3', 's3*', 's2', 'leaf', 'env']))
-    expect(ids).not.toContain('workers')
-    expect(d.edges.map((e) => e.id)).toContain('cmd')
+    for (const unit of ['u-notes', 'u-quiz']) {
+      const ids = layoutDiagram(s, unit).nodes.map((n) => n.id)
+      expect(ids, unit).toEqual(['you', 'leaf', 'env'])
+    }
+  })
+  it('a viable unit has its functions at any depth, decided by kind alone', () => {
+    const s = foldEvents(vsm, 'p-vsm')
+    for (const unit of ['u-root', 'u-practice']) {
+      const ids = layoutDiagram(s, unit).nodes.map((n) => n.id)
+      expect(ids, unit).toEqual(expect.arrayContaining(['s5', 's4', 's3', 's3*', 's2', 'workers']))
+    }
+    const frame = (unit: string) => layoutDiagram(s, unit).nodes.find((n) => n.kind === 'frame') as { count: number; viable: number }
+    expect(frame('u-root')).toMatchObject({ count: 3, viable: 1 })
+    expect(frame('u-practice')).toMatchObject({ count: 2, viable: 0 })
+  })
+  it("calls about a worker sit on the functions acting for it: the nearest viable ancestor, at any depth", () => {
+    const s = foldEvents(vsm, 'p-vsm')
+    expect(functionsOf(s, 'u-quiz')).toBe('u-practice')
+    expect(functionsOf(s, 'u-notes')).toBe('u-root')
+    expect(functionsOf(s, 'u-practice')).toBe('u-practice')
+    expect(actingUnitOf(s, 'u-quiz', 's3*')).toBe('u-practice')
+    expect(actingUnitOf(s, 'u-quiz', 'leaf')).toBe('u-quiz')
+    expect(actingUnitOf(s, 'u-quiz', 's3*', 'u-x')).toBe('u-x')
   })
   it('children sit in balanced rows of at most six, inside the frame', () => {
     const s = foldEvents(big, 'p-big')

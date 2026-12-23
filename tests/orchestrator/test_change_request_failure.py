@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from sutra.core import events as e
 from sutra.core import documents as d
-from sutra.core.domain import BudgetBundle, ProjectStatus
+from sutra.core.domain import BudgetBundle, ProjectStatus, UnitState
 from sutra.orchestrator import Engine
 from sutra.store.projection import ChangeRequestStatus
 from sutra.store.sqlite import SqliteEventStore
@@ -36,10 +36,10 @@ async def test_a_failure_ends_the_running_change_request_and_the_next_is_asked(m
                       e.ChangeRequestStarted(ts=orch.now(), project_id="p-test", change_request_id="cr-1"))
     await orch.idle()
     s = orch.state
-    await orch.fail_out_of_budget("u-root", "the deadline has passed")
+    await orch.control("cancel")
     await orch.idle()
     assert s.project.status == ProjectStatus.FAILED
-    assert s.change_requests["cr-1"].status == ChangeRequestStatus.FAILED and s.running_change_request() is None
+    assert s.change_requests["cr-1"].status == ChangeRequestStatus.FAILED and not s.running_change_requests()
     # a change request queued on the failed project is asked at once, and approving it reopens the project
     await orch.append(_queued(orch, "cr-2", 2))
     await orch.idle()
@@ -88,7 +88,7 @@ async def test_a_reopened_project_is_no_longer_cancelled(make_engine, new_projec
     orch = await new_project(make_engine())
     await orch.append(_signed(orch))
     await running(orch)
-    await orch.fail_out_of_budget("u-root", "no turns left")
+    await orch.control("cancel")
     await orch.idle()
     s = orch.state
     assert s.is_cancelled() and s.project.status == ProjectStatus.FAILED
@@ -98,3 +98,15 @@ async def test_a_reopened_project_is_no_longer_cancelled(make_engine, new_projec
     await orch.resolve_approval(ap.id, approved=True)
     await orch.idle()
     assert not s.is_cancelled() and s.project.status == ProjectStatus.RUNNING
+
+
+async def test_a_project_is_not_ready_in_the_moment_a_queued_change_starts(make_engine, new_project):
+    orch = await new_project(make_engine())
+    await orch.append(_signed(orch))
+    await running(orch)
+    # handled one after the other: the change starts, and its event comes after the root's
+    await orch.append(_queued(orch, "cr-1", 1), e.UnitStateChanged(ts=orch.now(), project_id="p-test", unit_id="u-root",
+                                                                  state=UnitState.FINAL))
+    await orch.idle()
+    s = orch.state
+    assert s.project.status == ProjectStatus.RUNNING and s.change_requests["cr-1"].status == ChangeRequestStatus.RUNNING

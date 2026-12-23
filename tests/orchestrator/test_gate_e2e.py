@@ -47,7 +47,7 @@ ANALYSIS = S4Analysis(activities=[Activity(name="Backend", description="API"),
 DESIGN = FirstStructure(
     root_goal="A working expense app", root_acceptance=AC, split=True,
     structure=SplitProposal(
-        unit_id="?", reason="two specialisms", driver=ComplexityDriver.TECHNOLOGY,
+        unit_id="?", reason="two specialisms", driver=ComplexityDriver.TECHNOLOGY, kept=["a1"],
         children=[ProposedChild(key="backend", title="Backend", goal="Serve the API", acceptance=AC,
                                 budget=BudgetBundle(cost_usd=2.0, turns=100, seconds=1000)),
                   ProposedChild(key="frontend", title="Frontend", goal="Build the UI", acceptance=AC,
@@ -60,7 +60,7 @@ CHILD_POLICY = Policy(kind=PolicyLayerKind.CHILD_IDENTITY, rules=["Stay inside y
 
 
 def step(role: str, unit: str | None, purpose: str | None = None, *, structured=None, tools=(), repeat=False,
-         **match) -> dict:
+         files=None, **match) -> dict:
     m = {"role": role, **match}
     if unit:
         m["unit_id"] = unit
@@ -70,7 +70,7 @@ def step(role: str, unit: str | None, purpose: str | None = None, *, structured=
     if structured is not None:
         result["structured"] = structured
     return {"match": m, "result": result, "tool_calls": [{"tool": t, "input": i} for t, i in tools],
-            "repeat": repeat}
+            "repeat": repeat, "files": files or {}}
 
 
 INTAKE_AND_DESIGN = [
@@ -120,7 +120,7 @@ REWORK = [
     step("s3*", ROOT, "audit", structured=audit(ROOT, False, ROOT_CRITERIA, rework_for=[FRONTEND])),
     step("s3", ROOT, "route rework", structured={"fix_here": False, "assignments": [
         {"unit_id": FRONTEND, "reason": "The UI doesn't load the expense list"}]}),
-    step("leaf", FRONTEND, "rework", tools=[
+    step("leaf", FRONTEND, "rework", files={"../frontend/index.html": "<h1>Expenses</h1> fixed"}, tools=[
         ("submit_deliverable", {"summary": "UI fixed", "paths": ["units/root/frontend/index.html"]}),
     ]),
 ]
@@ -132,7 +132,7 @@ REWORK_AGAIN = [
         "notes": "Both failures are the UI's data loading: have the frontend test against the real API"}),
     step("s3", ROOT, "route rework", structured={"fix_here": False, "assignments": [
         {"unit_id": FRONTEND, "reason": "Still no expense list: load it from the API"}]}),
-    step("leaf", FRONTEND, "rework", tools=[
+    step("leaf", FRONTEND, "rework", files={"../frontend/index.html": "<h1>Expenses</h1> loads"}, tools=[
         ("submit_deliverable", {"summary": "UI loads the list", "paths": ["units/root/frontend/index.html"]}),
     ]),
 ]

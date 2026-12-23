@@ -20,7 +20,7 @@ from sutra.core.documents import RubricFactor
 from sutra.core.domain import BudgetBundle, ProjectStatus, UnitKind, UnitState
 
 from .harness import (
-    ROOT_CRITERIA, Scenario, audit, bundle, calls, child_policy, criterion, identity, manifest, purposes, step,
+    ESTIMATE, ROOT_CRITERIA, Scenario, audit, bundle, calls, child_policy, criterion, identity, manifest, purposes, step,
 )
 
 ROOT = "u-root"
@@ -109,7 +109,7 @@ and the project is Ready. No split is proposed at any point.""",
                           "Writes a short, practical comparison of three databases for a desktop app."),
                  [("Write", "Research and write the report")], ["technology"],
                  {"root_goal": "A 500-900 word report comparing SQLite, DuckDB and PostgreSQL at output/report.md",
-                  "root_acceptance": S1_AC, "split": False}),
+                  "root_acceptance": S1_AC, "split": False, "estimate": ESTIMATE}),
         step("leaf", ROOT, "start work", tools=[
             ("report_progress", {"text": "Outline done; writing the comparison"}),
             ("submit_deliverable", {"summary": "Report written", "paths": ["output/report.md"]}),
@@ -142,7 +142,7 @@ S2_STRUCTURE = {
     "root_acceptance": S2_AC, "split": True,
     "structure": {
         "unit_id": "?", "reason": "Backend and frontend are different specialisms joined by one API contract",
-        "driver": "technology",
+        "driver": "technology", "kept": [a["id"] for a in S2_AC],
         "children": [
             {"key": "backend", "title": "Backend", "goal": "Serve the expenses API and the static page",
              "acceptance": BACKEND_AC, "budget": bundle(1.2, 70, 1000)},
@@ -254,11 +254,12 @@ S3_STRUCTURE = {
     "root_goal": "A Spanish verb study kit: a guide and a practice pack", "root_acceptance": S3_AC, "split": True,
     "structure": {
         "unit_id": "?", "reason": "The guide and the practice pack are independent", "driver": "technology",
+        "kept": [a["id"] for a in S3_AC],
         "children": [
             {"key": "guide", "title": "Guide", "goal": "Write output/guide.md", "acceptance": [S3_AC[0]],
-             "budget": bundle(0.7, 40, 700)},
+             "budget": bundle(1.0, 50, 700)},  # at the floor, so it could split
             {"key": "practice", "title": "Practice", "goal": "Make the flashcards, the quiz and its answer key",
-             "acceptance": S3_AC[1:], "budget": bundle(2.0, 130, 2000)},
+             "acceptance": S3_AC[1:], "budget": bundle(1.8, 130, 2000)},
         ],
         "interfaces": [],
     },
@@ -312,9 +313,8 @@ def _check_s3(s) -> None:
     assert decided[-1].decided_by == ROOT, "the proposer's parent judged the split"
     assert max(_depth(s, u) for u in s.units) == 2
     assert s.children.get(proposer), "the proposer now has children"
-    p = purposes(s)
-    assert ("s3", proposer, "integrate") in p and ("s3", ROOT, "integrate") in p
-    assert p.index(("s3", proposer, "integrate")) < p.index(("s3", ROOT, "integrate"))
+    joined = [e.unit_id for e in calls(s, "integration_completed")]  # files side by side: Sutra may join them itself
+    assert joined.index(proposer) < joined.index(ROOT)
 
 
 SCENARIO_3 = Scenario(
@@ -370,12 +370,11 @@ Ready.""",
         step("s3*", GUIDE, "audit", structured=audit(GUIDE, True, ["k-guide"]), repeat=True),
         step("s3*", QUIZ, "audit", structured=audit(QUIZ, True, ["k-quiz"]), repeat=True),
         step("s3*", KEY, "audit", structured=audit(KEY, True, ["k-key"]), repeat=True),
+        # an interface joins Quiz and Answer key, so their parent looks at how they fit; the root needs no S3 call
         step("s3", PRACTICE, "integrate", structured={"summary": "Deck, quiz and key together",
                                                       "paths": ["output/flashcards.csv", "output/quiz.html",
                                                                 "output/answer-key.md"]}, repeat=True),
         step("s3*", PRACTICE, "audit", structured=audit(PRACTICE, True, ["k-deck", "k-quiz", "k-key"]), repeat=True),
-        step("s3", ROOT, "integrate", structured={"summary": "Guide and practice pack",
-                                                  "paths": ["output/deliverable.json"]}, repeat=True),
         step("s3*", ROOT, "audit", structured=audit(ROOT, True, [c["id"] for c in S3_AC] + list(ROOT_CRITERIA)),
              repeat=True),
     ],
@@ -398,11 +397,12 @@ S4_STRUCTURE = {
     "split": True,
     "structure": {
         "unit_id": "?", "reason": "Two independent pages", "driver": "technology",
+        "kept": [a["id"] for a in S4_AC],
         "children": [
             {"key": "menu", "title": "Menu page", "goal": "Write output/menu.html", "acceptance": [S4_AC[0]],
-             "budget": bundle(0.8, 50, 800)},
+             "budget": bundle(1.0, 50, 800)},
             {"key": "about", "title": "About page", "goal": "Write output/about.html", "acceptance": [S4_AC[1]],
-             "budget": bundle(0.8, 50, 800)},
+             "budget": bundle(1.0, 50, 800)},
         ],
         "interfaces": [],
     },
@@ -451,7 +451,7 @@ def _check_s4(s) -> None:
     routed = [e for e in calls(s, "rework_routed") if e.from_unit_id == ROOT and e.seq > first.seq]
     assert routed and {e.to_unit_id for e in routed} <= {MENU, ABOUT}, "rework went down to the page units only"
     p = purposes(s)
-    assert p.count(("s3", ROOT, "integrate")) >= 2
+    assert len([e for e in calls(s, "integration_completed") if e.unit_id == ROOT]) >= 2
     for e in routed:
         assert ("leaf", e.to_unit_id, "rework") in p
 
@@ -495,14 +495,12 @@ then Final and the project is Ready.""",
         step("s3", ROOT, "route rework", structured={"fix_here": False, "assignments": [
             {"unit_id": MENU, "reason": "Add a relative link to about.html"},
             {"unit_id": ABOUT, "reason": "Add a relative link to menu.html"}]}),
-        step("leaf", MENU, "rework", tools=[
+        step("leaf", MENU, "rework", files={"output/menu.html": "<h1>Menu</h1><a href='about.html'>About</a>"}, tools=[
             ("submit_deliverable", {"summary": "Link to about.html added", "paths": ["output/menu.html"]})]),
-        step("leaf", ABOUT, "rework", tools=[
+        step("leaf", ABOUT, "rework", files={"output/about.html": "<h1>About</h1><a href='menu.html'>Menu</a>"}, tools=[
             ("submit_deliverable", {"summary": "Link to menu.html added", "paths": ["output/about.html"]})]),
         step("s3*", MENU, "audit", structured=audit(MENU, True, ["c-menu"]), repeat=True),
         step("s3*", ABOUT, "audit", structured=audit(ABOUT, True, ["c-about"]), repeat=True),
-        step("s3", ROOT, "integrate", structured={"summary": "Both pages, linked",
-                                                  "paths": ["output/deliverable.json"]}, repeat=True),
         step("s3*", ROOT, "audit", structured=audit(ROOT, True, S4_ROOT_IDS), repeat=True),
     ],
     files=S4_FILES,
@@ -530,8 +528,11 @@ def _check_s7(s) -> None:
     queued = calls(s, "change_request_queued")
     assert queued and queued[0].seq < first_ready, "the change was queued while the project ran"
     started = calls(s, "change_request_started")
-    assert started and started[0].seq > first_ready, "the change only started once the project was Ready"
-    assert calls(s, "change_request_completed")
+    assert started and started[0].seq < first_ready, "the change was applied while the project ran"
+    assert not [e for e in calls(s, "approval_requested") if e.kind.value == "change_request"]
+    assert calls(s, "change_request_completed")[0].seq < first_ready, "Ready waited for the change"
+    passed = [e for e in calls(s, "audit_completed") if e.result.passed]
+    assert all("change-1" in {r.criterion_id for r in e.result.results} for e in passed), "audited with the change"
     assert all(c.status.value == "completed" for c in s.change_requests.values())
 
 
@@ -540,10 +541,9 @@ SCENARIO_7 = Scenario(
     title="A question and a change request while running",
     spec="""A one-unit report (as in scenario 1). While the root leaf is working, the user sends a question and a
 change request. S5 classifies the first as a question and answers it at once, while the work goes on; it
-classifies the second as a change request, which is queued. The original work finishes and the project goes
-Ready. Then the change request's approval comes up; once approved it starts: S4 assesses the impact, S3 routes it
-(here to the root itself), the leaf makes the change and resubmits, S3* audits again, and the project is Ready
-again with the change request completed.""",
+classifies the second as a change request, which starts at once: S3 routes it (here to the root itself) and the
+contract now includes it. The leaf gets it with its next turn and resubmits; what it submitted before that is not
+audited. The project is Ready once, with the change request completed.""",
     goal=SCENARIO_1.goal,
     brief_scope=SCENARIO_1.brief_scope,
     brief_rules=SCENARIO_1.brief_rules,
@@ -561,7 +561,7 @@ again with the change request completed.""",
              structured={"kind": "change_request", "reason": "asks for new content"}),
         step("leaf", ROOT, "change request", tools=[
             ("submit_deliverable", {"summary": "Licensing section added", "paths": ["output/report.md"]})]),
-        step("s3*", ROOT, "audit", structured=audit(ROOT, True, [c["id"] for c in S1_AC] + list(ROOT_CRITERIA)),
+        step("s3*", ROOT, "audit", structured=audit(ROOT, True, [c["id"] for c in S1_AC] + [*ROOT_CRITERIA, "change-1"]),
              repeat=True),
     ],
     files=S1_FILES,

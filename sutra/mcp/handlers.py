@@ -21,6 +21,8 @@ from typing import Any
 from pydantic import ValidationError
 
 from sutra.core import events as ev
+from sutra.core.accounts import Accounts
+from sutra.core.allocation import request_terms
 from sutra.core.documents import BoardDecision, Conflict, SplitProposal
 from sutra.core.domain import Role
 from sutra.core.events import ApprovalKind
@@ -72,6 +74,7 @@ class SutraToolHandlers:
 
             interface_validator = vsm_interface_validator(store)
         self.interface_validator = interface_validator
+        self._estimates_returned: set[tuple[str, str]] = set()  # units whose split went back once for its estimates
 
     # ------------------------------------------------------------ public
     @staticmethod
@@ -129,15 +132,40 @@ class SutraToolHandlers:
                 unit_id=ctx.unit_id,
                 reason=data.reason,
                 driver=data.driver,
+                order=data.order,
                 children=data.children,
                 interfaces=getattr(data, "interfaces", []),
                 keep_completed_work=data.keep_completed_work,
+                kept=data.kept,
+                join=data.join,
+                own_work=data.own_work,
             )
         except ValidationError as exc:
             raise ToolError(f"Invalid split proposal: {_short_errors(exc)}") from exc
+        if (wrong := proposal.estimate_problems()) and (ctx.project_id, ctx.unit_id) not in self._estimates_returned:
+            self._estimates_returned.add((ctx.project_id, ctx.unit_id))
+            raise ToolError("Fix the estimates and propose the split again:\n" + "\n".join(f"- {p}" for p in wrong))
+        proposal = proposal.usable()  # still wrong: the split counts, and says why those have no estimate
         mid_work = await self._has_done_work(ctx, proposal.keep_completed_work)
         await self._append(ev.SplitProposed(**self._base(ctx), proposal=proposal, mid_work=mid_work))
         return {"ok": True, "status": "submitted to your parent's S3 for a decision"}
+
+    async def _t_request_budget(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        if wrong := data.estimate.problems():
+            raise ToolError("Fix the estimate and ask again:\n" + "\n".join(f"- {p}" for p in wrong))
+        history = await self.store.read(ctx.project_id)
+        terms = request_terms(Accounts.of(history).budgets[ctx.unit_id], data.estimate)
+        await self._append(ev.EstimateRecorded(
+            **self._base(ctx), estimate=data.estimate, by_unit_id=ctx.unit_id, by_role=ctx.role, reason=data.reason,
+            revises=ev.last_estimate(history, ctx.unit_id)))
+        if not terms.amount.cost_usd and not terms.amount.turns:
+            return {"ok": True, "status": f"nothing was asked: by this estimate you have enough. You have "
+                    f"${terms.has.cost_usd:.2f} and {terms.has.turns} turns left, this turn's use not yet taken off. Go on "
+                    "with the work. If the estimate no longer holds, ask again with a new one for the whole job and why"}
+        await self._append(ev.BudgetRequested(
+            **self._base(ctx), request_id=short_id("br"), amount=terms.amount, least=terms.least,
+            **data.model_dump(include={"done", "left", "reason", "if_refused"}), estimate=data.estimate))
+        return {"ok": True, "status": "sent to your parent's S3; end this turn: you continue once it has decided"}
 
     async def _has_done_work(self, ctx: ToolContext, keep_completed_work: str) -> bool:
         """Whether the unit has done any work before proposing this split (SplitProposed.mid_work): it kept
@@ -173,11 +201,16 @@ class SutraToolHandlers:
         return {"ok": True, "status": "submitted for audit"}
 
     async def _t_publish_interface(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        from sutra.vsm.manifest import digest  # lazily, as everywhere in Runtime
+
         problems = await self.interface_validator(ctx, data.interface_id, data.path)
+        workspace = next((e.workspace for e in await self.store.read(ctx.project_id) if e.type == "project_created"), None)
+        file = Path(workspace) / data.path if workspace else None
         await self._append(
             ev.InterfacePublished(
                 **self._base(ctx), interface_id=data.interface_id, path=data.path,
                 valid=not problems, problems=problems,
+                digest=await asyncio.to_thread(digest, file) if file and file.exists() else "",
             )
         )
         return {"ok": not problems, "problems": problems}
@@ -200,7 +233,9 @@ class SutraToolHandlers:
 
     async def _t_raise_conflict(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
         conflict = Conflict(id=self.new_id("x"), description=data.description, unit_ids=[ctx.unit_id])
-        await self._append(ev.ConflictRaised(**self._base(ctx), conflict=conflict, detected_by="agent"))
+        coordinator = await self._parent_of(ctx) or ctx.unit_id  # whose S2 settles it, as for post_to_s2
+        await self._append(ev.ConflictRaised(**{**self._base(ctx), "unit_id": coordinator}, conflict=conflict,
+                                             detected_by="agent"))
         return {"ok": True, "conflict_id": conflict.id}
 
     async def _t_resolve_conflict(self, ctx: ToolContext, data: Any) -> dict[str, Any]:

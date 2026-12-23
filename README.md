@@ -2,6 +2,20 @@
 
 **Give it a goal. It builds an organisation of Claude agents to deliver it, and shows you every step.**
 
+> **This branch is a preview of v0.2, not a release.** The installer below gives you v0.1; [CHANGES-V02.md](CHANGES-V02.md) says what is new.
+> To try v0.2, run it from this branch (you need git, [uv](https://docs.astral.sh/uv/), Node and Claude Code):
+
+```sh
+git clone -b v0.2 https://github.com/ParthBrijpuria/sutra_vsm_v2
+cd sutra_vsm_v2/ui
+npm ci
+npm run build
+cd ..
+uv run sutra-vsm
+```
+
+It uses the same data folder as v0.1 (`~/.sutra-vsm`). To keep them apart, set `SUTRA_VSM_HOME` to another folder first.
+
 ## Install
 
 ### Install with Claude (easiest)
@@ -140,8 +154,8 @@ When something goes badly wrong (the budget runs low, a policy is broken, audits
 | `uv tool uninstall sutra-vsm` | Uninstall. Your projects stay in `~/.sutra-vsm` until you delete that folder. |
 
 **Costs.** Every agent call uses your Claude account. Each project has a hard budget (presets: $2 / $10 / $40, with
-matching turn and time limits). Sutra VSM holds back a 15% reserve, warns at low budget, and stops rather than
-overspend. The Flow view's captions and the ask bar have their own small meter, capped at $1 per project.
+matching turn and time limits). Each part of the work gets what it is expected to need, and one shared amount is kept
+for whichever part runs over. Sutra VSM warns at low budget, and stops rather than overspend. The Flow view's captions and the ask bar have their own small meter, capped at $1 per project.
 
 **Where things are.**
 - **The app's data:** `~/.sutra-vsm` (Windows: `C:\Users\<you>\.sutra-vsm`).
@@ -163,8 +177,8 @@ overspend. The Flow view's captions and the ask bar have their own small meter, 
 ## For developers
 
 ```sh
-git clone https://github.com/sankalpasawa/sutra
-cd sutra/sutra-vsm
+git clone -b v0.2 https://github.com/ParthBrijpuria/sutra_vsm_v2
+cd sutra_vsm_v2
 uv sync                                  # Python 3.12+ deps
 (cd ui && npm ci && npm run build)       # the React UI, into ui/dist
 uv run sutra-vsm                         # serves ui/dist from the checkout

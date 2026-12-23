@@ -46,6 +46,8 @@ from sutra.core.domain import Role
 from sutra.core.settings import Settings
 from sutra.api.health import check_claude_cli
 from sutra.api.home import ProjectEntry, ProjectRegistry, save_settings
+from sutra.library import Library
+from sutra.library.api import library_router
 from sutra.observer.service import Observer, ObserverCapped, ObserverUnavailable
 from sutra.orchestrator import Engine, EngineError, ProjectOrchestrator
 from sutra.orchestrator.attachments import MAX_BYTES, UploadError, UploadStore
@@ -76,6 +78,7 @@ class Services:
     on_shutdown: list[Callable[[], Any]] = field(default_factory=list)
     run_listeners: set[Callable[[RunOutput], None]] = field(default_factory=set)
     observer: Any = None  # sutra.observer.service.Observer; one without a runner (never calls the CLI) if None
+    library: Any = None  # sutra.library.Library: finished work kept for later projects; made by create_app if None
     update: Any = None  # sutra.api.release.UpdateChecker (docs/packaging.md); none checks nothing
 
     def publish_run_output(self, chunk: RunOutput) -> None:
@@ -178,6 +181,8 @@ def create_app(services: Services) -> FastAPI:
     if observer is None:
         observer = services.observer = Observer(engine, None, claude_projects_dir=services.claude_projects_dir)
     services.on_shutdown.append(observer.aclose)
+    library = services.library = services.library or Library(engine, services.home)
+    services.on_shutdown.append(library.aclose)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -187,6 +192,7 @@ def create_app(services: Services) -> FastAPI:
             except Exception as exc:  # a moved or deleted workspace must not stop Sutra starting
                 log.warning("could not open project %s at %s: %s", entry.id, entry.workspace, exc)
         observer.start()  # captions follow the live event feed; the run never waits on them
+        library.start()  # stores each project that becomes ready, from the same feed
         try:
             yield
         finally:
@@ -246,7 +252,7 @@ def create_app(services: Services) -> FastAPI:
     @app.post("/api/projects/{pid}/design")
     async def design(pid: str, req: DesignDecisionRequest):
         await project(pid).decide_design(req.approved, req.edit_notes, structure=req.structure, budget=req.budget,
-                                         sutra_decides=req.sutra_decides, attach=attach(req.attachments))
+                                         go_on=req.go_on, sutra_decides=req.sutra_decides, attach=attach(req.attachments))
         return {"ok": True}
 
     @app.get("/api/projects/{pid}/design")
@@ -711,6 +717,7 @@ def create_app(services: Services) -> FastAPI:
     from sutra.api.release import release_router
 
     app.include_router(release_router(services))
+    app.include_router(library_router(library, services))
 
     # ------------------------------------------------------------ the built UI
     if services.ui_dir is not None and (services.ui_dir / "index.html").exists():

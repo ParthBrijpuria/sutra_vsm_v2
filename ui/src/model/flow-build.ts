@@ -3,6 +3,7 @@
 import type { Role } from '@/contracts/types'
 import type { SutraEvent } from '@/model/events'
 import type { SutraState } from '@/model/state'
+import { onlyUnchecked } from '@/lib/short'
 import { describe } from '@/model/labels'
 import { ROLE_INFO } from '@/model/vsm'
 import type { FlowData, FlowLane, FlowLink, FlowStep } from '@/source/types'
@@ -34,7 +35,7 @@ function trouble(e: E): 'red' | 'amber' | null {
     case 'policy_violation_blocked':
       return 'red'
     case 'audit_completed':
-      return (e.result as { passed?: boolean })?.passed === false ? 'red' : null
+      return e.result.passed ? null : onlyUnchecked(e.result) ? 'amber' : 'red'
     case 'project_status_changed':
       return e.status === 'failed' ? 'red' : null
     case 'rework_routed':
@@ -118,6 +119,14 @@ export function buildFlow(events: readonly SutraEvent[], s: SutraState, levelIn:
       if (e.ok === false) st.trouble = 'red'
       open.delete(e.call_id as string)
       if (uid && inCall.get(uid) === st) inCall.delete(uid)
+      byEvent.set(e.seq, st)
+      continue
+    }
+    if (e.type === 'role_split') {
+      const st = steps.find((x) => x.call_id === e.call_id)
+      if (!st) continue
+      st.is_split = true
+      st.event_seqs.push(e.seq)
       byEvent.set(e.seq, st)
       continue
     }

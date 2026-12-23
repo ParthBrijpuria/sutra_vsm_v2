@@ -3,6 +3,7 @@ warning with quick fixes, never a silent change."""
 
 from __future__ import annotations
 
+from sutra.core import allocation
 from sutra.core.documents import (
     AcceptanceCriterion, ProposedChild, QuickFixKind, SplitProposal, UserStructure, UserUnit,
 )
@@ -10,9 +11,11 @@ from sutra.core.domain import BudgetBundle
 from sutra.vsm import feasibility, render
 from sutra.vsm.rubric import titled, user_structure_problems
 
+from vsm_helpers import budget, estimate
+
 
 def _proposal(*titles: str) -> SplitProposal:
-    return SplitProposal(unit_id="u-root", reason="r", driver="technology", children=[
+    return SplitProposal(unit_id="u-root", reason="r", driver="technology", kept=["r1"], children=[
         ProposedChild(title=t, goal=t, budget=BudgetBundle(cost_usd=1, turns=50, seconds=600),
                       acceptance=[AcceptanceCriterion(id="c1", description="works")]) for t in titles])
 
@@ -42,22 +45,19 @@ def test_the_structure_renders_for_s3_and_sutra_decides_lifts_it():
 
 def test_infeasible_user_structures_become_warnings_with_quick_fixes():
     total = BudgetBundle(cost_usd=3, turns=200, seconds=3000)
-    available = BudgetBundle(cost_usd=2.5, turns=170, seconds=2500)
-    w = feasibility.warnings(UserStructure(stated=True, count=1), available=available, total=total, max_depth=3)
+    w = feasibility.warnings(UserStructure(stated=True, count=1), seconds_left=2500, total=total, max_depth=3)
     assert [x.code for x in w] == ["too_few_units"] and w[0].fixes[0].units == 2
-    w = feasibility.warnings(UserStructure(stated=True, count=5), available=available, total=total, max_depth=3)
-    assert [x.code for x in w] == ["budget_per_unit"]
-    kinds = [f.kind for f in w[0].fixes]
-    assert kinds[0] == QuickFixKind.RAISE_BUDGET and w[0].fixes[0].budget.cost_usd > 3
-    assert QuickFixKind.USE_UNITS in kinds and kinds[-1] == QuickFixKind.SUTRA_DECIDES
+    five = _proposal("A", "B", "C", "D", "E")  # what the plan needs is what says it: at least $2.50, and there is $2
+    five.children = [c.model_copy(update={"estimate": estimate(1, 20)}) for c in five.children]
+    have = budget(2, 170, 0)
+    funded = allocation.plan([], "u-root", have, {str(i): c for i, c in enumerate(five.children)}, estimate(0.01, 1), fallback=0)
+    [w] = feasibility.warnings(UserStructure(stated=True, count=5), seconds_left=2500, total=total, max_depth=3, plan=five,
+                               funded=funded, have=have, places=5)
+    assert w.code == "not_feasible" and w.fixes[0].budget.cost_usd > 3
+    assert [f.kind for f in w.fixes] == [QuickFixKind.RAISE_BUDGET, QuickFixKind.USE_UNITS, QuickFixKind.SUTRA_DECIDES]
     deep = NAMED.model_copy(update={"sub_splits": {"Engine": [UserUnit(title="R"), UserUnit(title="S")]}})
-    assert "too_deep" in [x.code for x in feasibility.warnings(deep, available=BudgetBundle(cost_usd=50, turns=2000,
-                          seconds=9000), total=total, max_depth=1)]
-    assert feasibility.warnings(None, available=available, total=total, max_depth=3) == []
-    scaled = feasibility.warnings(None, available=available, total=total, max_depth=3,
-                                  fixes=["the children's budgets (...) exceeded ..., so each was scaled to 50%"],
-                                  requested=BudgetBundle(cost_usd=4, turns=300, seconds=100))
-    assert [x.code for x in scaled] == ["scaled"] and scaled[0].fixes[0].kind == QuickFixKind.RAISE_BUDGET
+    assert "too_deep" in [x.code for x in feasibility.warnings(deep, seconds_left=9000, total=total, max_depth=1)]
+    assert feasibility.warnings(None, seconds_left=2500, total=total, max_depth=3) == []
 
 
 def test_criteria_get_a_short_title():

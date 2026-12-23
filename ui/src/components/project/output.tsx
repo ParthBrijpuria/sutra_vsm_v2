@@ -22,15 +22,15 @@ import { errorText, toast } from '@/lib/toast'
 import { getStore, useProjectEntry, useStore } from '@/store/store'
 import { navigate } from '@/hooks/use-route'
 import { BUDGET_PRESETS } from '@/lib/presets'
-import { clock, duration, money, plural } from '@/lib/format'
+import { clock, duration, money, over, plural } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Chip, Empty, Mono, Section } from '@/components/common/bits'
 import { Disclosure } from '@/components/ui/disclosure'
-import { firstSentence } from '@/lib/short'
+import { criterionStatus, criterionTitle, firstSentence } from '@/lib/short'
 import { Markdown, fixText } from '@/lib/mini-md'
-import { PROJECT_STATUS_LABEL } from '@/model/labels'
+import { DELIVERED_UNFINISHED, PROJECT_STATUS_LABEL } from '@/model/labels'
 import { IdentityCard } from './identity-card'
 import { ReworkText } from './contract-parts'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
@@ -90,7 +90,7 @@ export function FailureView({ state, projectId }: { state: SutraState; projectId
       <div className="flex items-start gap-2.5">
         <CircleAlert className="mt-0.5 size-4 shrink-0 text-failed" />
         <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="text-[11px] font-medium tracking-wide text-failed uppercase">The project failed</div>
+          <div className="text-[11px] font-medium tracking-wide text-failed uppercase">{state.project.statusReason === DELIVERED_UNFINISHED ? 'Not finished' : 'The project failed'}</div>
           <h3 className="text-[14px] leading-snug font-semibold" data-testid="failure-cause">{headline}</h3>
           {details && (
             <Disclosure summary="Show details" summaryClassName="text-[12px] text-muted-foreground" testId="failure-details">
@@ -99,6 +99,16 @@ export function FailureView({ state, projectId }: { state: SutraState; projectId
           )}
         </div>
       </div>
+      {state.unfinished && (
+        <div className="flex flex-wrap items-center gap-2 text-[12.5px]" data-testid="unfinished">
+          <span className="min-w-0 flex-1">
+            What exists so far is in <Mono>{state.unfinished}/</Mono>. UNFINISHED.md there says what is done and what isn't.
+          </span>
+          <Button size="sm" variant="outline" onClick={() => void getStore().source.revealFile(projectId, state.unfinished)}>
+            <FolderOpen /> Show in folder
+          </Button>
+        </div>
+      )}
       {f && (
         <>
           <dl className="space-y-2.5 border-t border-failed/15 pt-3 text-[12px]">
@@ -157,7 +167,7 @@ function Deliverables({ state, projectId }: { state: SutraState; projectId: stri
     <Section title="Deliverables">
       {!m ? (
         <Empty className="rounded-xl border border-dashed py-6">
-          {state.project.status === 'failed' ? 'No deliverable was produced.' : 'The deliverables appear here once the root is Final.'}
+          {state.project.status === 'failed' ? 'No finished deliverable was produced.' : 'The deliverables appear here once the root is Final.'}
         </Empty>
       ) : (
         <div className="space-y-3">
@@ -165,9 +175,36 @@ function Deliverables({ state, projectId }: { state: SutraState; projectId: stri
           {m.items.map((item, i) => (
             <DeliverableCard key={`${item.name}-${i}`} item={item} index={i} state={state} projectId={projectId} />
           ))}
+          <CouldBeBetter state={state} projectId={projectId} />
         </div>
       )}
     </Section>
+  )
+}
+
+/** What would most improve the result, from the auditor of the whole: one click asks for it. */
+function CouldBeBetter({ state, projectId }: { state: SutraState; projectId: string }) {
+  const root = state.project.rootUnitId
+  const ideas = (root && state.units[root]?.audits.findLast((a) => a.result.unit_id === root)?.result.could_be_better) || []
+  const [sent, setSent] = useState<string[]>([])
+  if (!ideas.length) return null
+  return (
+    <div className="space-y-2" data-testid="result-could-be-better">
+      <div className="text-[11.5px] text-muted-foreground">Could be better · the auditor's ideas; each sends a change request</div>
+      {ideas.map((idea) => (
+        <button
+          key={idea}
+          type="button"
+          disabled={sent.includes(idea)}
+          onClick={() => void getStore().source.sendFollowUp(projectId, idea).then(() => setSent((s) => [...s, idea]))}
+          className="group flex w-full items-start gap-2.5 rounded-lg border bg-card px-3 py-2 text-left transition-colors hover:border-foreground/30 disabled:opacity-60"
+        >
+          <Sparkles className="mt-0.5 size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground" />
+          <span className="min-w-0 flex-1 text-[12.5px]">{fixText(idea)}</span>
+          <span className="shrink-0 self-center rounded-md border px-2 py-0.5 text-[11px] text-muted-foreground group-hover:text-foreground">{sent.includes(idea) ? 'Sent' : 'Send'}</span>
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -464,18 +501,27 @@ function RunReport({ state, projectId }: { state: SutraState; projectId: string 
   const conflicts = Object.values(state.conflicts)
   const rework = state.rework
   const root = state.project.rootUnitId ? state.units[state.project.rootUnitId] : null
-  const total = root ? root.budget.allocated.cost_usd + root.budget.drawnIn.cost_usd : state.project.budget.cost_usd
+  const total = root ? root.budget.allocated.cost_usd : state.project.budget.cost_usd
   const elapsed = state.lastTs && state.project.createdTs ? (Date.parse(state.lastTs) - Date.parse(state.project.createdTs)) / 1000 : 0
   const maxDepth = Math.max(0, ...units.map((u) => u.depth))
   const status = state.project.status
   const outcome = runOutcome(state)
   const stats = useMemo(
     () => [
-      { label: 'Spent', value: money(state.totals.spent.cost_usd), sub: `of ${money(total)}` },
+      { label: 'Spent', value: money(state.totals.spent.cost_usd), sub: [`of ${money(total)}`, over(state.totals.spent.cost_usd, total)].filter(Boolean).join(' · ') },
       { label: 'Time', value: duration(elapsed), sub: `${state.totals.calls} agent calls` },
       { label: 'Units', value: String(units.length), sub: `depth ${maxDepth} · ${plural(rework.length, 'rework')}` },
     ],
     [state.totals, total, elapsed, units.length, maxDepth, rework.length],
+  )
+  // What you accepted without a check, in any unit's current work.
+  const unchecked = units.flatMap((u) =>
+    ([...u.audits].reverse().find((a) => a.result.unit_id === u.id)?.result.results ?? [])
+      .filter((r) => criterionStatus(r) === 'accepted')
+      .map((r) => {
+        const c = u.contract?.acceptance.find((x) => x.id === r.criterion_id)
+        return { key: `${u.id}-${r.criterion_id}`, title: c ? criterionTitle(c) : r.criterion_id, unit: u.parentId ? u.title : '' }
+      }),
   )
   const happened = splits.length + conflicts.length + rework.length
 
@@ -495,6 +541,19 @@ function RunReport({ state, projectId }: { state: SutraState; projectId: string 
             {outcome}
           </span>
         </div>
+        {status === 'ready' && unchecked.length > 0 && (
+          <div className="rounded-lg border border-blocked/40 bg-blocked/8 px-3 py-2 text-[12.5px]" data-testid="accepted-unchecked">
+            <p className="font-medium">Not checked, accepted by you:</p>
+            <ul className="ml-4 list-disc">
+              {unchecked.map((x) => (
+                <li key={x.key}>
+                  {x.title}
+                  {x.unit && <span className="text-muted-foreground"> ({x.unit})</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-2">
           {stats.map((s) => (
             <div key={s.label}>

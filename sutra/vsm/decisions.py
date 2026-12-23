@@ -10,17 +10,46 @@ from enum import StrEnum
 
 from pydantic import Field
 
-from sutra.core.documents import AcceptanceCriterion, ProposedChild, SplitProposal
+from sutra.core.documents import (
+    AcceptanceCriterion, ContractDraft, CopyStep, IdentityStatement, IntakeQuestions, ProposedChild, ResourceEstimate, S4Analysis,
+    SplitProposal,
+)
 from sutra.core.domain import BudgetBundle, Model
+
+
+class IntakeStart(IntakeQuestions):
+    """Root S5's first answer: questions, or the identity at once when it has none."""
+
+    identity: IdentityStatement | None = Field(default=None, description="Required when you ask no questions; "
+                                               "leave it out otherwise")
+
+
+class FitAnalysis(S4Analysis):
+    """S4's analysis where one worker's fit is the question. The schema requires the axes and the fit; an answer
+    without them is still read (S3 then decides without an estimate)."""
+
+    model_config = {"json_schema_extra": {"required": ["activities", "axes", "fit"]}}
+
+    def plain(self) -> S4Analysis:
+        return S4Analysis.model_validate(self.model_dump(include=set(S4Analysis.model_fields)))
+
+
+class IntakeAnalysis(FitAnalysis):
+    """S4 at intake: when one worker fits, the contract comes in the same answer."""
+
+    draft: ContractDraft | None = Field(default=None, description="Only when the fit is 80 or more: the contract for "
+                                        "the one unit that does it all")
 
 
 class FirstStructure(Model):
     """Root S3's design at intake: the root contract and, if the work needs it, the first split."""
 
     root_goal: str = Field(description="The root contract's goal, one sentence")
+    root_reader: str = Field(default="", description="Who reads or uses the whole result, and what they need from it")
     root_acceptance: list[AcceptanceCriterion] = Field(min_length=1)
     split: bool = Field(description="False when one leaf unit (the root itself) can do the work")
     structure: SplitProposal | None = Field(default=None, description="Required when split is true")
+    estimate: ResourceEstimate | None = Field(default=None, description="Required when split is false: the whole job")
 
 
 class DecisionCheck(Model):
@@ -53,6 +82,9 @@ class ReworkPlan(Model):
     fix_here: bool = Field(description="True when the fault is in this level's integration")
     fix_here_reason: str = ""
     assignments: list[ReworkAssignment] = Field(default_factory=list)
+    agreed: str = Field(default="", description="Only when the units' parts don't fit together: the one thing they must all "
+                        "do the same way now, exactly (the name, the format, the path). Sutra tells it to each of them. "
+                        "Never mentions units")
 
 
 class Ruling(Model):
@@ -67,7 +99,10 @@ class IntegrationReport(Model):
     """Root or intermediate S3 after integrating its operational units' work (Q28)."""
 
     summary: str
-    paths: list[str] = Field(default_factory=list, description="Workspace-relative paths of the integrated result")
+    paths: list[str] = Field(default_factory=list, description="Paths of the integrated result, e.g. output/index.html "
+                             "(empty: everything in output/)")
+    copies: list[CopyStep] = Field(default_factory=list, description="Only to change what Sutra copied: the whole "
+                                   "copy list, in place of Sutra's. Empty keeps the files as they are")
 
 
 class RouteStep(Model):
@@ -77,7 +112,11 @@ class RouteStep(Model):
     to_existing_child: str | None = None
     new_child: ProposedChild | None = None
     reason: str = Field(description="The instruction the receiving unit gets for its part")
-    extra_budget: BudgetBundle | None = Field(default=None, description="Only for an existing child")
+    estimate: ResourceEstimate | None = Field(default=None, description="Only for an existing child: what its part of the "
+                                              "change takes, beyond the work it had")
+    acceptance: list[AcceptanceCriterion] = Field(default_factory=list, description=(
+        "Only for an existing child: the criteria the change adds to its contract. Reuse an old criterion's id to "
+        "rewrite that one"))
 
 
 class ChangePlan(Model):
@@ -98,6 +137,28 @@ class LeafOutcome(Model):
 
     status: LeafStatus
     note: str = Field(default="", description="One line: what is done, what is left, or what blocks you")
+
+
+class Improvement(Model):
+    """How a worker's improve turn ended (`drivers/improve.py`)."""
+
+    changed: bool = Field(default=False, description="True if you changed any file")
+    note: str = Field(default="", description="One line a person reads: what you found and made better, or that nothing "
+                      "is left to improve")
+
+
+class BudgetGrant(StrEnum):
+    ALL = "grant_all"
+    PART = "grant_part"
+    REFUSE = "refuse"
+
+
+class BudgetDecision(Model):
+    """The parent's S3 on a worker's budget request."""
+
+    decision: BudgetGrant
+    amount: BudgetBundle | None = Field(default=None, description="For grant_part only: what you give, less than asked")
+    reason: str = Field(description="One plain line the worker and a person read")
 
 
 class ReviewDecision(StrEnum):

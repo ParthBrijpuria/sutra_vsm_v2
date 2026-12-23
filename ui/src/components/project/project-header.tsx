@@ -5,7 +5,7 @@ import type { SutraState } from '@/model/state'
 import type { ProjectEntry } from '@/store/store'
 import { getStore, useStore } from '@/store/store'
 import { PROJECT_STATUS_LABEL } from '@/model/labels'
-import { money, pct } from '@/lib/format'
+import { money, over, pct } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { navigate } from '@/hooks/use-route'
 import { Button } from '@/components/ui/button'
@@ -47,9 +47,10 @@ export function StatusPill({ status, paused, className }: { status: SutraState['
 export function ProjectHeader({ state, entry }: { state: SutraState; entry: ProjectEntry }) {
   const p = state.project
   const root = p.rootUnitId ? state.units[p.rootUnitId] : null
-  const total = root ? root.budget.allocated.cost_usd + root.budget.drawnIn.cost_usd : p.budget.cost_usd
+  const total = root ? root.budget.allocated.cost_usd : p.budget.cost_usd
   const spent = state.totals.spent.cost_usd
-  const used = total > 0 ? spent / total : 0
+  const past = over(spent, total)
+  const used = past ? 1 : total > 0 ? spent / total : 0
   const [confirm, setConfirm] = useState(false)
   const mock = useStore((s) => (isMock(s.source) ? s.source : null))
   const playback = useStore((s) => (isMock(s.source) ? s.source.playback(p.id) : null), [p.id])
@@ -78,11 +79,12 @@ export function ProjectHeader({ state, entry }: { state: SutraState; entry: Proj
             <div className="h-1 w-20 overflow-hidden rounded-full bg-subtle">
               <div
                 className="h-full rounded-full transition-[width] duration-500"
-                style={{ width: pct(Math.min(1, used)), background: used > 0.9 ? 'var(--state-failed)' : 'var(--foreground)', opacity: used > 0.9 ? 1 : 0.5 }}
+                style={{ width: pct(used), background: used > 0.9 ? 'var(--state-failed)' : 'var(--foreground)', opacity: used > 0.9 ? 1 : 0.5 }}
               />
             </div>
             <span className="tabular whitespace-nowrap text-[11.5px] text-muted-foreground">
               {money(spent)} <span className="text-faint">of {money(total)}</span>
+              {past && <span className="ml-1.5 text-failed">{past}</span>}
             </span>
           </div>
         </TooltipTrigger>

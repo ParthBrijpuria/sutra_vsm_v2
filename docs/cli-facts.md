@@ -4,7 +4,7 @@ Verified on the user's machine on 2026-12-16: Windows 11, Claude Code **2.1.346*
 
 ## Invoking the CLI
 
-- **Resolve the executable with `shutil.which("claude")`.** On this machine it is `C:\Users\Parth\AppData\Roaming\npm\claude.CMD`. A bare `"claude"` passed to `subprocess` fails on Windows with `FileNotFoundError`.
+- **Resolve the executable with `shutil.which("claude")`.** With an npm install it is `C:\Users\<you>\AppData\Roaming\npm\claude.CMD`. A bare `"claude"` passed to `subprocess` fails on Windows with `FileNotFoundError`.
 - **Always pass `stdin=DEVNULL`** (or feed stdin). Otherwise the CLI waits 3 s and prints `Warning: no stdin data received in 3s…` to stdout **before** the JSON, which breaks parsing. Parse defensively from the first `{`.
 - Headless: `claude -p "<prompt>" --output-format json`. One JSON object on stdout when the process exits.
 - Several processes at once work fine: 4 parallel calls finished in 2.9 s of wall time with no interference.
@@ -18,8 +18,8 @@ Fields Sutra uses:
 | `result` | final text |
 | `structured_output` | parsed object when `--json-schema` is given |
 | `session_id` | the session's UUID |
-| `total_cost_usd` | **cost of this call only** (not cumulative across resumes; verified over 3 resumes) |
-| `num_turns` | agent turns in this call |
+| `total_cost_usd` | **running total of the whole session, resumes included** (2.1.349). In 2.1.346 it was the cost of this call only. See "Cost of a resumed session" |
+| `num_turns`, `duration_ms` | of one round. A process can print several result lines, see "When a call ends" |
 | `usage.{input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens}` | tokens |
 | `modelUsage.<model>.costUSD` | cost per model |
 | `is_error` | true on failure. **Note: `subtype` can still say `"success"` when `is_error` is true.** Always check `is_error`. |
@@ -35,17 +35,25 @@ Fields Sutra uses:
   - Every run has a `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed",...}}` line, plus `system/thinking_tokens` lines. These are informational: never classify a failure from them. When there is no result line, only non-JSON output and assistant lines carrying `"error"` are classified.
   - An API error (bad model, 404) arrives as a synthetic `assistant` line (`model: "<synthetic>"`, `"error": "model_not_found"`) before the result.
   - A single line can be megabytes long (a big tool result): read stdout in chunks, not with `readline` (64 KiB limit).
+- **When a call ends (2.1.349, from the v0.1.0 test runs' transcripts).** The CLI doesn't exit while a program the agent started is alive. When that program ends, the CLI tells the agent, which answers again: a second result line, whose `num_turns` and `duration_ms` cover only that round (two calls of 4 to 12 minutes were recorded as 3 seconds). Sutra adds up the rounds. It closes the call's processes 10 seconds after a result line, unless another round has started.
 - `--output-format stream-json --verbose` emits NDJSON. **The first line is a `{"type":"system","subtype":"init"}` message, emitted before any API call**, listing `mcp_servers[] {name,status}`, `tools[]`, `model`, `cwd`, `permissionMode`, `session_id`, `skills`, `plugins`. Reading that line and then killing the process is a **free way to discover the user's available connectors**.
 
 ## Sessions
 
 - `--session-id <uuid>` starts a session with an ID Sutra chooses. `--resume <uuid>` continues it with its memory intact (verified: a code word was recalled after resuming).
-- Sessions are stored at `~/.claude/projects/<cwd-slug>/<session-id>.jsonl` (under `$CLAUDE_CONFIG_DIR` if that is set). The slug is the absolute cwd with **every character outside `[A-Za-z0-9]` replaced by `-`**, so `C:\Users\Parth\Desktop\sutra_vsm_2` becomes `C--Users-Parth-Desktop-sutra-vsm-2` (verified by the Runtime thread).
+- Sessions are stored at `~/.claude/projects/<cwd-slug>/<session-id>.jsonl` (under `$CLAUDE_CONFIG_DIR` if that is set). The slug is the absolute cwd with **every character outside `[A-Za-z0-9]` replaced by `-`**, so `C:\Users\me\Desktop\my_app` becomes `C--Users-me-Desktop-my-app` (verified by the Runtime thread).
 - **Correction (Runtime, Phase 2):** in 2.1.346 a `--resume` from a *different* cwd works. The memory is intact, and the transcript stays in the folder of the cwd that *created* the session. Sutra still resumes from the same cwd (the hook and relative paths depend on it), and it looks a transcript up by session id when it isn't where expected.
 - Starting with `--session-id` when that session already exists fails with exit 1 and `Error: Session ID <id> is already in use.` on stdout, with no JSON. Resuming a session the CLI doesn't have fails with exit 1 and `No conversation found with session ID: <id>` on stderr, with an empty stdout. The runner recovers from both: it resumes or starts the session again.
 - `--no-session-persistence` makes a call that can't be resumed (good for throwaway checks).
 - `--fork-session` with `--resume` branches a session under a new ID.
 - `--system-prompt-snapshot on` (the default) records the system prompt on the first request and **reuses it on every resume, even if later launches pass different text**. Role prompts are therefore fixed for the life of a session; changes to a unit's situation must travel in the user message (turn prompt), not the system prompt.
+
+### Cost of a resumed session (2.1.349)
+
+- The CLI writes a `cost-state` line with `totalCostUSD` to the transcript when it exits, and a `--resume` counts on from it. Sutra charges the difference from the session's previous total (`AgentCallFinished.session_total_usd`). A lower total is a fresh count and is charged whole.
+- The line is written only when the CLI exits by itself: in a call that hung for 5 minutes after its result line, it came at the end of those 5 minutes. So when Sutra closes a call, the next resume is expected to count on from the total before that call. **Unverified:** that the CLI doesn't rebuild the missing part from the transcript. If it does, that one call is charged twice.
+- **An older CLI that reports each call on its own** is told apart only by a lower total. When a resumed call costs more than the one before it, only the difference is charged.
+- **`--max-budget-usd` needs no adjustment:** it counts per process. The CLI's own budget notes start at `used: 0` after every resume, also in a session that had already cost $1.83 (resumed with a ceiling of $1.89, it spent $0.22 and finished normally).
 
 ## Context size and cost: critical finding
 
@@ -72,6 +80,11 @@ Fields Sutra uses:
 - `--model haiku|sonnet|opus|fable|<full id>`. An unknown model gives `is_error: true`, `api_error_status: 404`, `terminal_reason: api_error`, exit 1.
 - `--max-turns` was not tested directly; the flag isn't listed in `--help` in 2.1.346. **Sutra enforces its turn budget itself** using `num_turns` from each call, and keeps prompts per call narrow.
 - `--max-budget-usd <amount>` exists (print mode) and serves as a hard ceiling per call, alongside Sutra's own ledger.
+- **`--max-budget-usd` also tells the model** (2.1.357): the CLI puts `USD budget: $0/$39.36; $39.36 remaining` into the conversation. `CLAUDE_CODE_DISABLE_ATTACHMENTS=1` removes that note, and the limit still stops the call. Sutra sets it for every role except the worker.
+  - Tested with the real CLI against a dummy local API, for all six roles, with a schema and a resume: every Sutra tool is still there. What else goes: the "MCP Server Instructions" text (one trivial line for Sutra's server), a tool-loading placeholder, and `@file` mentions, which stay plain text.
+  - The variable is documented for attachments, not for this note, so a CLI update could bring the note back. `tests/runner/test_budget_note.py` checks the installed CLI, for free.
+  - A session started before this change keeps its old notes in its history when it is resumed.
+- **Context of a call:** each `assistant` line carries its request's `usage`; input + cache read + cache creation is what that request held. The window is `modelUsage.<model>.contextWindow` in the result line, so it is unknown for a call that was stopped.
 - `--effort low|medium|high|xhigh|max` is available per session.
 - `--fallback-model` is available.
 

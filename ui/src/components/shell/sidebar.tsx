@@ -1,5 +1,5 @@
 import { LayoutGroup, motion, AnimatePresence } from 'motion/react'
-import { Moon, Plus, Settings2, Sun, Monitor } from 'lucide-react'
+import { Library, Moon, Plus, Settings2, Sun, Monitor } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { href, type Route } from '@/hooks/use-route'
 import { useTheme, type ThemePref } from '@/hooks/use-theme'
@@ -103,6 +103,17 @@ export function Sidebar({ route }: { route: Route }) {
         >
           <Settings2 className="size-4" />
           Settings
+        </a>
+        <a
+          href={href({ name: 'library' })}
+          className={cn(
+            'flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+            route.name === 'library' && 'bg-accent text-foreground',
+          )}
+          aria-label="Library"
+          title="Library: work kept from earlier projects"
+        >
+          <Library className="size-4" />
         </a>
         <div className="ml-auto flex items-center gap-1">
           <VersionTag />

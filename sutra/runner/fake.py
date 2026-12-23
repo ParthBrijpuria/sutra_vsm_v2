@@ -3,7 +3,7 @@
 A script is a JSON list of steps:
 
     {"match": {...}, "result": {...}, "tool_calls": [{"tool": "...", "input": {...}}],
-     "repeat": false, "delay_ms": 0}
+     "repeat": false, "delay_ms": 0, "files": {"output/page.html": "..."}}
 
 Each turn takes the first unused step whose `match` fits. Match keys:
 
@@ -14,7 +14,7 @@ Each turn takes the first unused step whose `match` fits. Match keys:
 - `prompt_contains`: a string or list of strings that must all appear in the prompt
 - `has_schema`: whether the turn passed a `json_schema`
 
-The step's `tool_calls` run through `SutraToolHandlers` (so the same events are written as
+The step's `files` are written to the session's folder; its `tool_calls` run through `SutraToolHandlers` (so the same events are written as
 in a real run), then its `result` becomes the `AgentResult`; `session_id` is filled in
 from the spec. A `permission_prompt` tool call stands for the CLI asking before a tool that
 isn't pre-approved: it goes to the real `PermissionBridge` (writing `approval_requested` and
@@ -37,7 +37,7 @@ from sutra.mcp.permissions import PermissionBridge
 from sutra.resources import fake_scripts_dir
 
 MATCH_KEYS = {"role", "unit_id", "project_id", "resume", "purpose", "prompt_contains", "has_schema"}
-STEP_KEYS = {"match", "result", "tool_calls", "repeat", "delay_ms", "note"}
+STEP_KEYS = {"match", "result", "tool_calls", "repeat", "delay_ms", "note", "files"}
 
 SCRIPTS_DIR = fake_scripts_dir()  # sutra/runner/fake_scripts in the wheel
 
@@ -59,6 +59,7 @@ class ScriptStep:
     repeat: bool = False
     delay_ms: int = 0
     used: int = 0
+    files: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, index: int, raw: dict[str, Any]) -> ScriptStep:
@@ -81,7 +82,8 @@ class ScriptStep:
         for c in calls:
             if not isinstance(c, dict) or "tool" not in c:
                 raise ScriptError(f"step {index}: each tool call needs a 'tool'")
-        return cls(index, match, result, list(calls), bool(raw.get("repeat")), int(raw.get("delay_ms") or 0))
+        return cls(index, match, result, list(calls), bool(raw.get("repeat")), int(raw.get("delay_ms") or 0),
+                   files=dict(raw.get("files") or {}))
 
     def available(self) -> bool:
         return self.repeat or self.used == 0
@@ -174,6 +176,9 @@ class FakeRunner:
                 self.calls.append(FakeCall(spec, turn, resume, -1, session_error))
                 return session_error
             step = next((s for s in self.steps if s.available() and s.fits(spec, turn, resume)), None)
+            if step is None and turn.purpose == "improve":  # scripts needn't cover the turn every worker gets
+                step = ScriptStep(-1, {}, {"ok": True, "turns": 1, "cost_usd": 0.01, "duration_ms": 1000,
+                                                  "structured": {"changed": False, "note": ""}})
             if step is None:
                 raise NoScriptedStep(
                     f"no scripted step for role={spec.role.value} unit={spec.unit_id} resume={resume} "
@@ -191,6 +196,9 @@ class FakeRunner:
                     await asyncio.wait_for(stop.wait(), step.delay_ms / 1000)
                 except TimeoutError:
                     pass
+            for rel, text in step.files.items():  # what this turn writes in the session's folder
+                (Path(spec.cwd) / rel).parent.mkdir(parents=True, exist_ok=True)
+                (Path(spec.cwd) / rel).write_text(text, encoding="utf-8")
             denials: list[dict[str, Any]] = []
             tool_results: list[dict[str, Any]] = []
             if not stop.is_set():

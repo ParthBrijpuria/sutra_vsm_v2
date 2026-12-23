@@ -13,11 +13,11 @@ fixtures and Engine's demo runner) is still read from there, entry points relati
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 import hashlib
+import json
+import os
 import shutil
+from pathlib import Path
 
 from pydantic import ValidationError
 
@@ -28,6 +28,7 @@ MANIFEST_PATH = "output/deliverable.json"  # relative to the root unit's folder
 MANIFEST_FIELDS = frozenset(DeliverableManifest.model_fields) | frozenset(DeliverableItem.model_fields)
 OUTPUT_DIR = "output"
 ROOT_DIR = "units/root"  # the root unit's folder in the workspace (Engine's ROOT_PATH)
+SKIP_DIRS = frozenset({".git", ".venv", "__pycache__", ".pytest_cache", "node_modules"})  # made again by a setup step
 
 # Generated from the model (validated at import), so the prompt can't drift from what Sutra checks.
 EXAMPLE = DeliverableManifest(
@@ -143,11 +144,31 @@ def resolve(workspace: str | Path, unit_path: str, path: str) -> Path | None:
     return None
 
 
-def fingerprint(workspace: str | Path, unit_path: str, paths: list[str], *, with_manifest: bool) -> str:
-    """A short hash of the submitted files' contents (directories recursively, missing paths as such) and,
-    at the root, of the manifest. Equal fingerprints mean byte-identical files."""
+def digest(path: Path) -> str:
+    """Hash of a file, or of everything in a folder."""
     h = hashlib.sha256()
-    items = list(paths)
+    if path.is_dir():
+        for f in files_in(path):
+            h.update(f.relative_to(path).as_posix().encode() + b"\0" + f.read_bytes())
+    else:
+        h.update(path.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def files_in(folder: Path) -> list[Path]:
+    """Every file below `folder`, installed and generated folders left out."""
+    out: list[Path] = []
+    for at, dirs, names in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        out += [Path(at) / n for n in sorted(names)]
+    return out
+
+
+def fingerprint(workspace: str | Path, unit_path: str, paths: list[str], *, with_manifest: bool) -> str:
+    """A short hash of the submitted files' contents (directories recursively, missing paths as such; output/ when
+    none are named) and, at the root, of the manifest. Equal fingerprints mean byte-identical files."""
+    h = hashlib.sha256()
+    items = list(paths) or [OUTPUT_DIR]
     if with_manifest:
         items.append(str(manifest_location(workspace, unit_path)[0]))
     for p in sorted(set(items)):
@@ -157,7 +178,7 @@ def fingerprint(workspace: str | Path, unit_path: str, paths: list[str], *, with
         if found is None:
             h.update(b"<missing>")
         elif found.is_dir():
-            for f in sorted(x for x in found.rglob("*") if x.is_file()):
+            for f in files_in(found):
                 h.update(f.relative_to(found).as_posix().encode() + b"\0" + f.read_bytes())
         else:
             h.update(found.read_bytes())

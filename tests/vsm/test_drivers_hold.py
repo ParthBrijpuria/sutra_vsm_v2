@@ -7,18 +7,19 @@
 
 from sutra.core import events as ev
 from sutra.core.documents import AcceptanceCriterion, AuditResult, Contract, CriterionResult
-from sutra.core.domain import ProjectStatus, Role, UnitKind
+from sutra.core.domain import ProjectStatus, Role, UnitKind, UnitState
 from sutra.core.events import ApprovalKind
 from sutra.vsm.decisions import CriterionReview, FirstStructure
 from sutra.vsm.drivers.audit import UNCHANGED, AuditDriver
 from sutra.vsm.drivers.control import ReworkDriver
 from sutra.vsm.drivers.hold import AMEND_OPTIONS, AMEND_PREFIX, HoldDriver
-from sutra.vsm.drivers.intake import MANIFEST_CRITERION, ROOT_REQUIREMENTS, USAGE_CRITERION, S3IntakeDriver
+from sutra.vsm.drivers.intake import S3IntakeDriver
+from sutra.vsm.requirements import MANIFEST_CRITERION, ROOT_REQUIREMENTS, USAGE_CRITERION
 from sutra.vsm.drivers.stall import STUCK_PREFIX
 from sutra.vsm.manifest import MANIFEST_PATH, manifest_help
 from sutra.vsm.rubric import manifest_field_problems
 
-from vsm_helpers import FIXED_TS, FakeState, History, ScriptedRunner, budget, make_view, unit
+from vsm_helpers import FIXED_TS, FakeState, History, ScriptedRunner, budget, estimate, make_view, unit
 
 ROOT = unit("u-root", title="Root", kind=UnitKind.VIABLE)
 BE = unit("u-be", parent="u-root", depth=1, title="Backend")
@@ -67,6 +68,7 @@ async def test_the_root_auditor_gets_the_path_rule_and_the_code_checks_are_autho
     import json
 
     h = org()
+    h.state("u-be", UnitState.DELIVERED)
     (tmp_path / "units/root/output").mkdir(parents=True)
     (tmp_path / "units/root/output/app.py").write_text("x")
     (tmp_path / "units/root" / MANIFEST_PATH).write_text(json.dumps({"summary": "s", "items": [
@@ -106,10 +108,10 @@ async def test_first_structure_repairs_a_criterion_with_a_missing_manifest_field
     bad = c("R8", "The manifest serve_command runs `python server.py` with cwd units/root/output/app")
 
     def fs(ac):
-        return FirstStructure(root_goal="app", root_acceptance=[ac], split=False)
+        return FirstStructure(root_goal="app", root_acceptance=[ac], split=False, estimate=estimate())
 
     r = ScriptedRunner().add("first structure", fs(bad)).add("first structure (repair)", fs(R8))
-    (out,) = await d(S3IntakeDriver).handle(
+    (_, out) = await d(S3IntakeDriver).handle(
         ev.AnalysisRecorded(ts=FIXED_TS, project_id="p1", unit_id="u-root", analysis={"activities": [], "drivers": []}),
         make_view(unit("u-root", title="Root"), status=ProjectStatus.INTAKE), r)
     assert "can't express (cwd)" in r.calls[1].turn.prompt

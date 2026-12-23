@@ -55,7 +55,7 @@ def fake_script() -> list[dict]:
             "drivers": ["technology"], "notes": ""}),
         step("s3", ROOT, "first structure", structured={
             "root_goal": "A poem and a fact page about rivers", "root_acceptance": AC, "split": True,
-            "structure": {"unit_id": "?", "reason": "two different kinds of writing", "driver": "technology",
+            "structure": {"unit_id": "?", "reason": "two different kinds of writing", "driver": "technology", "kept": ["a1"],
                           "children": [child("poem", "Poem"), child("facts", "Facts")], "interfaces": []}}),
         step("s5", ROOT, "child identity", structured={"kind": "child_identity", "rules": ["Stay in scope"]},
              repeat=True),
@@ -136,7 +136,7 @@ def test_scenario_8_crash_restart_replay_resume(live):
     assert all(u.state == UnitState.FINAL for u in s.units.values())
     assert not s.calls_in_flight
     if not live.real:
-        assert len(leaf_calls(p, POEM)) == 1  # work finished before the crash wasn't run again
+        assert [c.purpose for c in leaf_calls(p, POEM)] == ["start work", "improve"]  # work finished before the crash wasn't run again
         facts = leaf_calls(p, FACTS)
-        assert len(facts) == 2 and facts[0].session_id == facts[1].session_id  # resumed the same session
+        assert [c.purpose for c in facts] == ["start work", "start work", "improve"] and facts[0].session_id == facts[1].session_id  # resumed the same session
         assert facts[1].seq > seq_at_kill

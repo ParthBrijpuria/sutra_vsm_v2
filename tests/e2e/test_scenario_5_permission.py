@@ -9,23 +9,26 @@ the API, with the `Approver` answering permission prompts with scope "run".
   prompt, answered "run"); the root audit fails once, so the leaf gets a later `rework` turn that
   posts again: the bridge lets it through on the run grant, with no second prompt.
 - Real (SUTRA_REAL_CLI=1): the same path through the real Claude Code CLI. The leaf posts the
-  report twice to an HTTP server this test runs on 127.0.0.1, with an outbound shell command
+  report twice to an HTTP server this test runs on this machine's own network address (a POST to
+  localhost never asks), with an outbound shell command
   (`curl -X POST` / `Invoke-RestMethod -Method Post`). Nothing leaves the machine.
 """
 
 from __future__ import annotations
 
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from sutra.core import events as e
 from sutra.core.domain import ProjectStatus
 
+from .harness import ESTIMATE
 from .live import Approver, live, manifest, step, write_files  # noqa: F401  (live is the fixture)
 
 ROOT = "u-root"
 ROOT_CRITERIA = ("a1", "root-manifest", "root-usage")
-FAKE_URL = "http://127.0.0.1:9/reports"  # never contacted: the fake leaf only asks permission
+FAKE_URL = "https://inbox.example.com/reports"  # never contacted: the fake leaf only asks permission
 POST = "curl -X POST --data-binary @output/report.md {url}"
 BUDGET = {"cost_usd": 5.0, "turns": 500, "seconds": 3600}
 REAL_BUDGET = {"cost_usd": 1.5, "turns": 200, "seconds": 1500}
@@ -62,7 +65,7 @@ def fake_script() -> list[dict]:
         step("s4", ROOT, "activities", structured={
             "activities": [{"name": "Write", "description": "Write and share"}], "drivers": ["technology"]}),
         step("s3", ROOT, "first structure", structured={
-            "root_goal": "Write a short report and post it to the team inbox", "split": False,
+            "root_goal": "Write a short report and post it to the team inbox", "split": False, "estimate": ESTIMATE,
             "root_acceptance": [{"id": "a1", "description": "report posted", "check": "server received it"}]}),
         step("leaf", ROOT, "start work", tools=(
             ("report_progress", {"text": "report written, posting it"}),
@@ -101,9 +104,10 @@ def test_scenario_5_permission_allow_for_run(live):
     url = FAKE_URL
     if live.real:
         _Inbox.posts = []
-        inbox = ThreadingHTTPServer(("127.0.0.1", 0), _Inbox)
+        host = socket.gethostbyname(socket.gethostname())
+        inbox = ThreadingHTTPServer((host, 0), _Inbox)
         threading.Thread(target=inbox.serve_forever, daemon=True).start()
-        url = f"http://127.0.0.1:{inbox.server_address[1]}/reports"
+        url = f"http://{host}:{inbox.server_address[1]}/reports"
     try:
         srv = live.server(fake_script=fake_script())
         ws = live.workspace()
@@ -146,7 +150,7 @@ def test_scenario_5_permission_allow_for_run(live):
         else:
             # the rework call (after the first audit failed) asked the bridge again and was let through
             leaf_calls = [ev for ev in p.of_type(e.AgentCallStarted) if ev.role.value == "leaf"]
-            assert len(leaf_calls) == 2, [ev.purpose for ev in leaf_calls]
+            assert [ev.purpose for ev in leaf_calls] == ["start work", "improve", "rework"]
             assert asked[0].seq < leaf_calls[1].seq
     finally:
         if inbox is not None:

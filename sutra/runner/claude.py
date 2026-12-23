@@ -34,15 +34,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from sutra.core.domain import Role
 from sutra.core.protocols import AgentResult, AgentSessionSpec, AgentTurn, EventStore, RunErrorKind
 from sutra.core.tools import PERMISSION_TOOL, connector_prefix, mcp_tool_name
 from sutra.mcp.handlers import SutraToolHandlers, ToolContext
 from sutra.mcp.permissions import PermissionBridge
 from sutra.mcp.relay import ToolRelay
-from sutra.runner.parse import parse_cli_output, parse_init_line
+from sutra.runner.parse import context_facts, parse_cli_output, parse_init_line
+from sutra.runner import office
 from sutra.runner.procs import ProcessJob, kill_process_tree, new_group_kwargs
 from sutra.runner.steps import StepBuilder, StepRecorder, StepSink, current_call_id
-from sutra.workspace.sandbox import HOOK_MATCHER
+from sutra.workspace.sandbox import HOOK_MATCHER, SCRATCH_DIR
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +55,8 @@ MCP_TOOL_TIMEOUT_MS = str(7 * 24 * 3600 * 1000)
 # Wall-clock cap per CLI call; on expiry the whole process tree is killed. A permission prompt
 # waiting on the user counts, so this is generous; the engine's budget deadline is the real limit.
 DEFAULT_CALL_TIMEOUT_S = 4 * 3600
+# The CLI doesn't exit while a program the agent started is alive. This long after its result line, the call is over.
+DEFAULT_RESULT_GRACE_S = 10.0
 _READ_CHUNK = 1 << 16
 # Recovery markers, verified on the real CLI (2.1.346, docs/cli-facts.md).
 _SESSION_IN_USE = "is already in use"
@@ -139,6 +143,7 @@ class _Running:
     proc: asyncio.subprocess.Process
     job: ProcessJob | None = None
     cancelled: bool = False
+    result_at: float | None = None  # when the agent's answer (the result line) came, if nothing followed it
 
 
 @dataclass
@@ -164,6 +169,7 @@ class ClaudeCodeRunner:
         bridge: PermissionBridge | None = None,
         extra_env: dict[str, str] | None = None,
         call_timeout_seconds: float = DEFAULT_CALL_TIMEOUT_S,
+        result_grace_seconds: float = DEFAULT_RESULT_GRACE_S,
         step_sink: StepSink | None = None,
     ) -> None:
         self.store = store
@@ -175,6 +181,7 @@ class ClaudeCodeRunner:
         self.relay = ToolRelay(self.handlers, self.bridge)
         self.extra_env = dict(extra_env or {})
         self.call_timeout_seconds = call_timeout_seconds
+        self.result_grace_seconds = result_grace_seconds
         self._running: list[_Running] = []
         # Live steps of every call (decision 22): by default kept in the project's own database and handed to
         # listeners (`steps.add_listener`, the /api/stream `agent_step` frames).
@@ -211,7 +218,9 @@ class ClaudeCodeRunner:
             return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.AUTH,
                                error="Claude Code isn't installed. Install it and log in (Sutra's setup screen shows "
                                      "how), then retry."), ""
-        files = self._write_session_files(spec, write_roots=await self._write_roots(spec))
+        # Everything this call starts (a unit's background server included) dies when the call ends.
+        job = ProcessJob()
+        files = self._write_session_files(spec, write_roots=await self._write_roots(spec), job=job.name)
         argv = command + self.build_args(spec, turn, resume=resume, files=files)
         started = time.monotonic()
         try:
@@ -221,71 +230,132 @@ class ClaudeCodeRunner:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                env=self._env(),
+                env=self._env(spec, job),
                 **new_group_kwargs(),
             )
         except OSError as exc:
             self._forget_tokens(files)
+            job.close()
             return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
                                error=f"could not start the Claude CLI: {exc}"), ""
-        # Everything this call starts (a unit's background server included) dies when the call ends.
-        job = ProcessJob()
         if not job.assign(proc.pid):
             log.warning("could not put the CLI process %s in a job; its children may outlive the turn", proc.pid)
         entry = _Running(spec, proc, job)
         self._running.append(entry)
-        timed_out = False
+        timed_out = closed_early = False
         stdout, stderr = bytearray(), bytearray()
         try:
             try:
                 async with asyncio.timeout(self.call_timeout_seconds):
-                    await asyncio.gather(
+                    closed_early = await self._until_done(entry, asyncio.gather(
                         _feed_stdin(proc, turn.prompt.encode("utf-8")),
-                        self._read_stdout(proc, stdout, builder),
+                        self._read_stdout(entry, stdout, builder),
                         _read_all(proc.stderr, stderr),
-                    )
-                    await proc.wait()
+                        proc.wait(),
+                    ))
             except TimeoutError:
                 timed_out = True
                 await kill_process_tree(proc)
-                stdout, stderr = bytearray(), bytearray()
         finally:
             self._running.remove(entry)
             self._forget_tokens(files)
             job.close()
+            await self._close_office(spec)
         elapsed_ms = int((time.monotonic() - started) * 1000)
+        out = stdout.decode("utf-8", errors="replace")
+        context = context_facts(out)
         if entry.cancelled:
             return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH, error="cancelled",
-                               duration_ms=elapsed_ms), ""
+                               duration_ms=elapsed_ms, **context), ""
         if timed_out:
             return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
                                error=f"timed out after {self.call_timeout_seconds:.0f} s; the CLI process tree was killed",
-                               duration_ms=elapsed_ms), ""
-        out = stdout.decode("utf-8", errors="replace")
+                               duration_ms=elapsed_ms, **context), ""
         err = stderr.decode("utf-8", errors="replace")
-        result = parse_cli_output(out, err, proc.returncode, session_id=spec.session_id)
+        code = None if closed_early else proc.returncode  # killed by us: the result line says how it went
+        result = parse_cli_output(out, err, code, session_id=spec.session_id).model_copy(update=context)
         if not result.duration_ms:
             result.duration_ms = elapsed_ms
+        if resume:
+            await self._charge_difference(spec, result, total_saved=not closed_early)
+        elif closed_early:
+            result.session_total_usd = 0.0
         if not result.ok:
-            self._capture_failure(files.dir, out, err, proc.returncode, result)
+            self._capture_failure(files.dir, out, err, code, result)
         return result, f"{out}\n{err}"
 
-    async def _read_stdout(self, proc: asyncio.subprocess.Process, out: bytearray, builder: StepBuilder | None) -> None:
+    async def _until_done(self, entry: _Running, io: asyncio.Future) -> bool:
+        """Wait for the CLI to exit and its pipes to close. A program the agent left open can hold up both, so
+        `result_grace_seconds` after the result line (or the exit) the call's whole process tree is closed.
+        True if the CLI itself had to be closed."""
+        exited_at = None
+        try:
+            while not io.done():
+                if exited_at is None and entry.proc.returncode is not None:
+                    exited_at = time.monotonic()
+                ended = entry.result_at or exited_at
+                left = 1.0 if ended is None else ended + self.result_grace_seconds - time.monotonic()
+                if left <= 0:
+                    early = entry.proc.returncode is None
+                    log.info("closing what a call of %s left open", entry.spec.unit_id)
+                    if entry.job is not None:
+                        entry.job.close()
+                    await kill_process_tree(entry.proc)
+                    await asyncio.wait({io}, timeout=5)  # the pipes close with their last holder
+                    return early
+                await asyncio.wait({io}, timeout=min(left, 1.0))
+            io.result()  # raise what a reader raised
+            return False
+        finally:
+            if not io.done():
+                io.cancel()
+                await asyncio.gather(io, return_exceptions=True)
+
+    async def _close_office(self, spec: AgentSessionSpec) -> None:
+        """A hidden Word or Excel that the call's scripts left open isn't in its job (`runner.office`)."""
+        try:
+            if closed := await asyncio.to_thread(office.close_left_open, spec.cwd or spec.sandbox_root):
+                log.info("closed hidden Office programs %s left open: %s", spec.unit_id, closed)
+        except Exception:  # noqa: BLE001 - tidying up must not fail a call that is done
+            log.exception("could not look for Office programs left open")
+
+    async def _charge_difference(self, spec: AgentSessionSpec, result: AgentResult, *, total_saved: bool) -> None:
+        """The CLI reports a resumed session's running total (2.1.349, docs/cli-facts.md): charge what this call
+        added. A total below the previous one is a fresh count (an older CLI, a reset), charged whole.
+
+        The CLI saves the total only when it exits by itself, so after a call Sutra had to close
+        (`total_saved=False`) the next resume counts on from the same point as this one did."""
+        try:
+            previous = previous_session_total(await self.store.read(spec.project_id), spec.session_id)
+        except Exception:  # noqa: BLE001 - a store hiccup must not lose the call's result
+            log.warning("could not read the previous total of session %s", spec.session_id, exc_info=True)
+            return
+        if result.session_total_usd is not None and result.session_total_usd >= previous:
+            result.cost_usd = result.session_total_usd - previous
+        if not total_saved:
+            result.session_total_usd = previous
+
+    async def _read_stdout(self, entry: _Running, out: bytearray, builder: StepBuilder | None) -> None:
         """Keep the whole stdout (the result line is parsed from it at the end) and turn each complete line
         into steps as it arrives. Read in chunks, not `readline`, so a huge line (a big tool result) can't
         overrun the stream's line limit."""
-        assert proc.stdout is not None
+        stdout = entry.proc.stdout
+        assert stdout is not None
         pending = bytearray()
-        while chunk := await proc.stdout.read(_READ_CHUNK):
+        while chunk := await stdout.read(_READ_CHUNK):
             out.extend(chunk)
-            if builder is None:
-                continue
             pending.extend(chunk)
             if b"\n" in chunk:
                 *lines, rest = bytes(pending).split(b"\n")
                 pending = bytearray(rest)
                 for line in lines:
-                    await self._emit(builder, line)
+                    kind = _line_type(line)
+                    if kind == "result":
+                        entry.result_at = time.monotonic()
+                    elif kind in ("assistant", "user"):  # another round started: wait for its result
+                        entry.result_at = None
+                    if builder is not None:
+                        await self._emit(builder, line)
         if builder is not None and pending.strip():
             await self._emit(builder, bytes(pending))
 
@@ -452,7 +522,8 @@ class ClaudeCodeRunner:
                     roots.append(os.path.join(spec.sandbox_root, folder))
         return roots
 
-    def _write_session_files(self, spec: AgentSessionSpec, write_roots: list[str] | None = None) -> SessionFiles:
+    def _write_session_files(self, spec: AgentSessionSpec, write_roots: list[str] | None = None,
+                             job: str | None = None) -> SessionFiles:
         d = self.session_dir(spec)
         d.mkdir(parents=True, exist_ok=True)
         ctx = ToolContext(project_id=spec.project_id, unit_id=spec.unit_id, role=spec.role)
@@ -480,8 +551,10 @@ class ClaudeCodeRunner:
             tokens.append(hook_token)
             hook_cfg = d / "hook.json"
             _write_json(hook_cfg, {"root": spec.sandbox_root, "write_roots": list(write_roots or [spec.cwd or spec.sandbox_root]),
-                                   "relay": {**relay, "token": hook_token}})
-            command = f'"{_fwd(self.python)}" -m sutra.workspace.hook --config "{_fwd(hook_cfg)}"'
+                                   "job": job, "relay": {**relay, "token": hook_token}})
+            # Run by path: the hook finds Sutra's package from there, so the CLI needs no PYTHONPATH for it.
+            hook = _package_root() / "sutra" / "workspace" / "hook.py"
+            command = f'"{_fwd(self.python)}" "{_fwd(hook)}" --config "{_fwd(hook_cfg)}"'
             settings = d / "settings.json"
             _write_json(settings, {"hooks": {"PreToolUse": [
                 {"matcher": HOOK_MATCHER, "hooks": [{"type": "command", "command": command}]}
@@ -495,12 +568,56 @@ class ClaudeCodeRunner:
         for t in files.tokens:
             self.relay.unregister(t)
 
-    def _env(self) -> dict[str, str]:
+    def _env(self, spec: AgentSessionSpec | None = None, job: ProcessJob | None = None) -> dict[str, str]:
+        """The CLI's environment, which the agent's shell inherits. So Sutra's own package folder must not be on
+        PYTHONPATH (the MCP server gets it in its config), and temporary files go to the unit's scratch folder."""
         env = dict(os.environ)
         env.setdefault("MCP_TOOL_TIMEOUT", MCP_TOOL_TIMEOUT_MS)
-        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(_package_root()), env.get("PYTHONPATH", "")]))
+        kept = [p for p in env.pop("PYTHONPATH", "").split(os.pathsep) if p and Path(p).resolve() != _package_root()]
+        if kept:
+            env["PYTHONPATH"] = os.pathsep.join(kept)
+        if spec is not None and spec.sandbox_root:
+            scratch = Path(spec.cwd or spec.sandbox_root).resolve() / SCRATCH_DIR
+            scratch.mkdir(parents=True, exist_ok=True)
+            env.update(dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(scratch)))
+        if spec is not None and spec.role != Role.LEAF:
+            # With --max-budget-usd the CLI tells the model how much money is left, and roles then judged and planned
+            # by it. This switches that note off; the limit itself still holds. Workers do plan by their budget.
+            env["CLAUDE_CODE_DISABLE_ATTACHMENTS"] = "1"
+        if job is not None:
+            env.update(job.env)
         env.update(self.extra_env)
         return env
+
+
+def previous_session_total(events: Iterable[Any], session_id: str) -> float:
+    """What the CLI session had cost in all when its last call ended, from the event log (0 if unknown). Calls
+    recorded before v0.2 have no `session_total_usd`: their `cost_usd` was the CLI's total, taken as it came."""
+    calls, total = set(), 0.0
+    for e in events:
+        if e.type == "agent_call_started" and e.session_id == session_id:
+            calls.add(e.call_id)
+        elif e.type == "agent_call_finished" and e.call_id in calls:
+            if e.session_total_usd is not None:
+                total = e.session_total_usd
+            elif e.cost_usd > 0:
+                total = e.cost_usd
+    return total
+
+
+_TYPE_RE = re.compile(rb'"type"\s*:\s*"(result|assistant|user)"')
+
+
+def _line_type(line: bytes) -> str | None:
+    """The `type` of a stream-json line if it is a result, assistant or user line. The search first: most lines
+    don't need parsing, and some are megabytes long."""
+    if not _TYPE_RE.search(line):
+        return None
+    try:
+        obj = json.loads(line)
+    except ValueError:
+        return None
+    return obj.get("type") if isinstance(obj, dict) else None
 
 
 async def _feed_stdin(proc: asyncio.subprocess.Process, data: bytes) -> None:

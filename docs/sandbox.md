@@ -32,6 +32,7 @@ older behaviour, still used by the module-level helpers).
 - `Bash`, `PowerShell`: the command is parsed best-effort:
   - Tokens are quote-aware, so `"C:\Program Files\x y\a.exe"` stays one token. Backslashes are literal.
   - Heredoc bodies and PowerShell here-strings are data and are skipped.
+  - The script in `bash -c "..."`, `powershell -Command "..."`, `cmd /c ...` and `eval` is checked like the command itself.
   - Simple assignments (`SCR="..."`, `$p = '...'`), `$HOME`, `~`, `$env:X`, `%X%` and `$PWD` are expanded. `cd`, `Set-Location`, `pushd` and `popd` are followed, and a subshell `( ... )` restores the cwd afterwards.
   - Only tokens in a **write position** must be inside a write root. Write positions are:
     - redirect targets (`>`, `>>`, `2>`, `*>`);
@@ -49,12 +50,23 @@ older behaviour, still used by the module-level helpers).
   - Everything the turn starts joins the job, including a background `python server.py &`, `Start-Process`, and orphans whose parent has already exited.
   - Everything in it is killed when the call ends, is cancelled or times out, and when Sutra exits, because Windows then closes the job's handle.
   - Deliverable runs (the Run button) are separate: `DeliverableRunner` owns and stops them.
-- **Killing processes found by name, port or pattern is blocked:**
-  - `taskkill /IM` and `/FI`, `pkill`, `killall`, `Stop-Process -Name`;
-  - anything piped into `Stop-Process` or `kill`, and `Stop-Process -Id $_.OwningProcess` / `$_.ProcessId`, `$_.Kill()`;
-  - `kill -1`, `kill 0`, `xargs kill`, `fuser -k`, `wmic process ... delete`.
-  
-  In the real s2 run, units stopped "whatever listens on port 8000" and "every python.exe running server.py started between 20:36 and 20:40". Commands like these can stop Sutra or the user's own programs. A unit may stop only a process it started, by PID (`Stop-Process -Id $p.Id`, `kill $!`, `taskkill /PID n`).
+- **An agent may stop only programs that belong to its own call**, meaning those in its process container. The hook gets the container's name in `hook.json` and asks the system (`sutra.runner.procs.CallProcesses`): a named Job Object on Windows, the `SUTRA_CALL` variable plus descendants on POSIX.
+  - **By PID:** `kill 1234`, `taskkill /PID 1234`, `Stop-Process -Id 1234`. Refused if the process is someone else's. Git Bash's `kill` uses its own process numbers, so these are translated first.
+  - **By variable:** allowed when the command itself started the process (`$!`, `$p = Start-Process ... -PassThru`). Any other unknown value (`$(cat pid)`, `(Get-Process word).Id`) is refused: look the PID up first, then use the number.
+  - **By command line:** allowed when the filter has the full path of the agent's own folder (`pkill -f <folder>`, `... | Where-Object { $_.CommandLine -like '*<folder>*' } | ForEach-Object { Stop-Process -Id $_.ProcessId }`), and no program outside the call has that folder in its command line. The user may have a file from it open in an editor.
+  - **By name, port or any other pattern:** refused (`taskkill /IM` and `/FI`, `pkill`, `killall`, `Stop-Process -Name`, `... | Stop-Process`, `kill -1`, `kill 0`, `xargs kill`, `fuser -k`, `wmic process ... delete`).
+
+  In the real s2 run, units stopped "whatever listens on port 8000". In a v0.1.0 test run, an auditor found Word by name and closed it by number. Either can hit the user's own programs.
+- **A program started through COM** (`New-Object -ComObject Word.Application`) is started by Windows, not by the agent, so it isn't in the container. It can't be stopped by PID and isn't closed with the call: use its `Quit()`.
+
+## Temporary files
+
+- `TMPDIR`, `TEMP` and `TMP` point at the unit's `scratch/` folder for everything in the call, the CLI's own scratchpad included.
+- `/tmp` in Git Bash can't be redirected: all Git Bash processes of a user share one mount, set by the first of them (tried). Writing there is refused with a message that names the scratch folder.
+
+## Commands that ask the user
+
+`sutra/mcp/permissions.py` uses the same tokenizer. It looks at command names and arguments (`git push`, `curl -X POST`, `shutdown`, ...), also inside `bash -c "..."`, `$(...)` and a heredoc fed to a shell. It doesn't look at other heredoc bodies, program text or quoted strings. A request to `localhost` or `127.0.0.1` doesn't ask. An address it can't work out does.
 
 ## Known limits (accepted in Q22)
 

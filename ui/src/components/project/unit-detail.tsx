@@ -7,17 +7,19 @@ import { ROLE_LABEL, STATE_LABEL } from '@/model/labels'
 import { getStore, useProjectEntry } from '@/store/store'
 import type { TranscriptLine } from '@/source/types'
 import { clock, since } from '@/lib/format'
+import { onlyUnchecked } from '@/lib/short'
 import { cn } from '@/lib/utils'
 import { SplitBody } from './split-card'
 import { Button } from '@/components/ui/button'
-import { BudgetTable, CallFailure, Chip, Empty, Mono, Section } from '@/components/common/bits'
+import { CallFailure, Chip, Empty, Mono, Section } from '@/components/common/bits'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { STATE_COLOR } from '@/components/graph/colors'
 import { Timeline } from './timeline'
 import { HeldCard } from './held'
+import { UnitBudget } from './unit-budget'
 import { IdentityCard } from './identity-card'
 import { FileChip } from '@/components/common/file-chip'
-import { AuditResultView, ContractChanges, ContractReviews, RevisedBadge, openReviewOf } from './contract-parts'
+import { AuditResultView, ContractChanges, ContractReviews, HowChecked, ResultIcon, RevisedBadge, openReviewOf } from './contract-parts'
 
 const TABS = ['Overview', 'Events', 'Outputs', 'Transcript'] as const
 type Tab = (typeof TABS)[number]
@@ -124,11 +126,6 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
   const criterion = (id: string) => latestAudit?.result.results.find((r) => r.criterion_id === id)
   const iface = (id: string) => state.interfaces[id]?.spec.name ?? id
   const calls = Object.values(unit.activeCalls)
-  const allowed = {
-    cost_usd: unit.budget.allocated.cost_usd + unit.budget.drawnIn.cost_usd,
-    turns: unit.budget.allocated.turns + unit.budget.drawnIn.turns,
-    seconds: unit.budget.allocated.seconds + unit.budget.drawnIn.seconds,
-  }
   const board = state.boards[unit.id] ?? []
   const conflicts = Object.values(state.conflicts).filter((x) => x.at === unit.id)
   const p = unit.policy
@@ -163,17 +160,14 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
                 const r = criterion(a.id)
                 return (
                   <li key={a.id} className="flex gap-2 text-[12.5px]">
-                    {r ? (
-                      r.passed ? <Check className="mt-0.5 size-3.5 shrink-0 text-final" strokeWidth={2.5} /> : <X className="mt-0.5 size-3.5 shrink-0 text-failed" strokeWidth={2.5} />
-                    ) : (
-                      <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-faint" />
-                    )}
+                    {r ? <ResultIcon result={r} /> : <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-faint" />}
                     <div className="min-w-0 space-y-0.5">
                       <div>
                         {a.description}
                         {openReviewOf(unit, a.id) && <span className="ml-1.5 rounded bg-blocked/12 px-1 py-px text-[10.5px] font-medium text-blocked">Under review</span>}
                       </div>
-                      {a.check ? <Mono>{a.check}</Mono> : <span className="text-[11px] text-faint">Judged by S3*</span>}
+                      {a.check ? <Mono>{a.check}</Mono> : <span className="text-[11px] text-faint">Judged by the Auditor</span>}
+                      {r && <HowChecked result={r} />}
                       {r?.evidence && <div className="text-[11.5px] text-muted-foreground">{r.evidence}</div>}
                     </div>
                   </li>
@@ -194,12 +188,7 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
         )}
       </Section>
 
-      <Section title="Budget bundle">
-        <BudgetTable allowed={allowed} spent={unit.budget.treeSpent} reserve={unit.budget.reserve} />
-        {unit.kind === 'viable' && (
-          <p className="text-[11.5px] text-muted-foreground">Includes what its units spent. Carved out to units: {unit.budget.delegated.turns} turns.</p>
-        )}
-      </Section>
+      <UnitBudget state={state} unit={unit} projectId={projectId} />
 
       <Section title="Meta-system">
         <ul className="divide-y rounded-xl border">
@@ -280,11 +269,12 @@ function Outputs({ unit, state, projectId }: { unit: UnitModel; state: SutraStat
     ...unit.audits.map((a) => ({
       seq: a.seq,
       ts: a.ts,
-      kind: `${state.units[a.auditor]?.title ?? a.auditor} S3* · ${a.result.level} audit ${a.result.passed ? 'passed' : 'failed'}`,
+      kind: `${state.units[a.auditor]?.title ?? a.auditor}'s Auditor · ${a.result.level} audit ${a.result.passed ? 'passed' : onlyUnchecked(a.result) ? "couldn't check everything" : 'failed'}`,
       body: a.result.summary,
       paths: [],
-      tone: a.result.passed ? 'good' : 'bad',
+      tone: a.result.passed ? 'good' : onlyUnchecked(a.result) ? 'warn' : 'bad',
       audit: a.result,
+      repeated: a.repeated,
     })),
   ].sort((a, b) => b.seq - a.seq)
   if (items.length === 0) return <Empty>No outputs yet.</Empty>
@@ -292,12 +282,12 @@ function Outputs({ unit, state, projectId }: { unit: UnitModel; state: SutraStat
     <ol className="space-y-3 p-4">
       {items.map((it) => (
         <li key={`${it.kind}-${it.seq}`} className="rounded-xl border p-3">
-          <div className={cn('text-[11px]', it.tone === 'bad' ? 'text-failed' : it.tone === 'good' ? 'text-final' : 'text-muted-foreground')}>
+          <div className={cn('text-[11px]', it.tone === 'bad' ? 'text-failed' : it.tone === 'warn' ? 'text-blocked' : it.tone === 'good' ? 'text-final' : 'text-muted-foreground')}>
             {it.kind}
             {it.ts && <span className="text-faint"> · {clock(it.ts)}</span>}
           </div>
           {'audit' in it ? (
-            <AuditResultView result={it.audit as AuditResult} contract={state.units[(it.audit as AuditResult).unit_id]?.contract ?? null} />
+            <AuditResultView result={it.audit as AuditResult} repeated={(it as { repeated?: boolean }).repeated} contract={state.units[(it.audit as AuditResult).unit_id]?.contract ?? null} />
           ) : (
             <p className="mt-1 text-[12.5px] leading-relaxed">{it.body}</p>
           )}

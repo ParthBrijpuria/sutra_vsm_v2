@@ -2,8 +2,8 @@ import pytest
 
 from sutra.core import events as ev
 from sutra.core.documents import (
-    AcceptanceCriterion, BoardDecision, ComplexityDriver, Conflict, Contract, FactorScore, InterfaceSpec,
-    ProposedChild, RubricFactor, RubricVerdict, S4Analysis, SplitProposal, Verdict,
+    AcceptanceCriterion, Axis, BoardDecision, ComplexityDriver, Conflict, Contract, Fit, IdentityStatement, InterfaceSpec,
+    ProposedChild, RubricVerdict, S4Analysis, SplitProposal, Tascoi, UserStructure, Verdict,
 )
 from sutra.core.domain import ProjectStatus, Role, UnitKind
 from sutra.core.settings import Settings
@@ -12,7 +12,7 @@ from sutra.vsm.drivers.leaf import LeafDriver
 from sutra.vsm.drivers.s2 import RESOLUTION_TAG, S2Driver
 from sutra.vsm.drivers.splits import SplitJudgeDriver
 
-from vsm_helpers import FIXED_TS, ROOT_POLICY, FakeState, ScriptedRunner, budget, make_view, unit
+from vsm_helpers import FIXED_TS, ROOT_POLICY, FakeState, ScriptedRunner, budget, estimate, make_view, unit
 
 AC = [AcceptanceCriterion(id="c1", description="works")]
 ROOT = unit("u-root", kind=UnitKind.VIABLE, title="Root")
@@ -50,13 +50,12 @@ def be_proposal(cost=0.8) -> SplitProposal:
                               budget=budget(cost, 50, 600))]
     spec = InterfaceSpec(id="i-settle", name="Settlement module", description="d", path="units/root/u-be/s.py",
                          provider="settle", consumers=["api"])
-    return SplitProposal(unit_id="u-be", reason="specialism", driver=ComplexityDriver.TECHNOLOGY,
+    return SplitProposal(unit_id="u-be", reason="specialism", driver=ComplexityDriver.TECHNOLOGY, kept=[a.id for a in AC],
                          children=children, interfaces=[spec])
 
 
-def verdict(v=Verdict.APPROVE, counter=None, skip=None) -> RubricVerdict:
-    return RubricVerdict(scores=[FactorScore(factor=f, score=4, note="ok") for f in RubricFactor if f != skip],
-                         verdict=v, reason="clear specialisms", counter=counter)
+def verdict(v=Verdict.APPROVE, counter=None) -> RubricVerdict:
+    return RubricVerdict(verdict=v, reason="clear specialisms", counter=counter)
 
 
 def split_view(**kw):
@@ -65,7 +64,7 @@ def split_view(**kw):
     return make_view(ROOT, children=[BE, FE], child_contracts={"u-be": contract}, history=backend_history(), **kw)
 
 
-ANALYSIS = S4Analysis(activities=[], drivers=[ComplexityDriver.TECHNOLOGY], notes="fine")
+ANALYSIS = S4Analysis(activities=[], axes=[Axis(name="skill")], notes="fine")
 
 
 # ------------------------------------------------------------------ split judgement
@@ -80,8 +79,7 @@ async def test_split_is_analysed_then_judged():
     judge = r.calls[1].turn.prompt
     assert "units/root/u-be/_interfaces/i-settle/s.py" in judge  # normalised before judging
     assert "Mid-work split: yes" in judge and "depth 2 (cap 3)" in judge
-    # available = 2.5 - 0.375 reserve - 0.5 spent
-    assert "$1.62" in judge or "$1.63" in judge
+    assert "$2.00" not in judge and "What it has left" not in judge  # it may write a counter with estimates
 
 
 async def test_depth_cap_refuses_without_calls():
@@ -90,28 +88,52 @@ async def test_depth_cap_refuses_without_calls():
     out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id="u-be"), proposal=be_proposal()), view, r)
     assert r.calls == []
     (decided,) = out  # the engine raises the limit_exceeded signal itself
-    assert decided.verdict.verdict == Verdict.REJECT and "depth cap" in decided.verdict.reason
+    assert decided.verdict.verdict == Verdict.REJECT and "safety limit" in decided.verdict.reason
 
 
-async def test_missing_factor_is_repaired():
-    r = ScriptedRunner().add("split analysis", ANALYSIS).add("judge split", verdict(skip=RubricFactor.BUDGET_FIT)) \
-        .add("judge split (repair)", verdict())
+async def test_a_split_is_questioned_when_one_worker_fits_and_the_verdict_keeps_the_fit():
+    fits = ANALYSIS.model_copy(update={"axes": [Axis(name="skill", evidence="two languages")],
+                                       "fit": Fit(chance=90, reason="one small API")})
+    r = ScriptedRunner().add("split analysis", fits).add("judge split", verdict()) \
+        .add("judge split (repair)", verdict(Verdict.REJECT))
     out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id="u-be"), proposal=be_proposal()),
                                            split_view(), r)
-    assert "budget_fit" in r.calls[2].turn.prompt and out[1].verdict.verdict == Verdict.APPROVE
+    assert "90% chance" in r.calls[2].turn.prompt
+    v = out[1].verdict
+    assert v.verdict == Verdict.REJECT and v.fit.chance == 90 and v.axis == "skill" and v.scores == []
+    assert "Build an expense-sharing web app" in r.calls[1].turn.prompt  # the user's words, for the contracts
+
+
+async def test_the_root_judges_its_own_split_unless_the_user_asked_for_one_unit():
+    root = unit("u-root", title="Root")
+    p = be_proposal().model_copy(update={"unit_id": "u-root"})
+    asked = ev.SplitProposed(**base(10, unit_id="u-root"), proposal=p)
+    assert d(SplitJudgeDriver).target_unit(asked, FakeState([root])) == "u-root"
+    history = [created(root, 1), ev.BudgetAllocated(**base(2, unit_id="u-root"), from_unit_id=None,
+                                                   amount=budget(), reserve=budget(1.5, 90, 1000))]
+    r = ScriptedRunner().add("split analysis", ANALYSIS).add("judge split", verdict())
+    out = await d(SplitJudgeDriver).handle(asked, make_view(root, history=history), r)
+    assert out[1].unit_id == out[1].decided_by == "u-root" and out[1].verdict.verdict == Verdict.APPROVE
+
+    one = IdentityStatement(tascoi=Tascoi(transformation="t", actors=[], suppliers=[], customers=[], owners=[],
+                                          interveners=[]), statement="s", user_structure=UserStructure(stated=True, split=False))
+    (out,) = await d(SplitJudgeDriver).handle(asked, make_view(root, history=history, identity=one), ScriptedRunner())
+    assert out.verdict.verdict == Verdict.REJECT and "one unit" in out.verdict.reason
 
 
 async def test_approving_an_unusable_proposal_becomes_a_reject():
+    unusable = be_proposal()
+    unusable.children[0].acceptance = []
     r = ScriptedRunner().add("split analysis", ANALYSIS).add("judge split", verdict())
-    out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id="u-be"), proposal=be_proposal(cost=5)),
-                                           split_view(), r)
-    assert "exceed what can be carved" in r.calls[1].turn.prompt
+    out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id="u-be"), proposal=unusable), split_view(), r)
     v = out[1].verdict
     assert v.verdict == Verdict.REJECT and "Rejected by Sutra" in v.reason
 
 
 async def test_counter_is_normalised_and_checked():
     counter = be_proposal().model_copy(update={"unit_id": "junk"})
+    counter = counter.model_copy(update={"children": [k.model_copy(update={"budget": budget(1, 50, 600)})
+                                                      for k in counter.children]})  # at the floor: no advice
     r = ScriptedRunner().add("split analysis", ANALYSIS).add("judge split", verdict(Verdict.COUNTER, counter=counter))
     out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id="u-be"), proposal=be_proposal()),
                                            split_view(), r)
@@ -260,7 +282,7 @@ async def test_registration_blocks_consumers():
     assert [(type(e), e.unit_id, e.waiting_for) for e in out] == [(ev.UnitBlocked, "u-fe", ["i-api"])]
 
 
-async def test_publish_releases_then_republish_announces():
+async def test_publish_releases_and_a_republish_waits_for_the_providers_audit():
     pub = ev.InterfacePublished(**base(4, unit_id="u-be"), interface_id="i-api", path=API.path, valid=True)
     h = [*coord_history(), pub]
     view = make_view(ROOT, children=[BE, FE], history=h)
@@ -268,12 +290,29 @@ async def test_publish_releases_then_republish_announces():
     assert isinstance(unblocked, ev.UnitUnblocked) and unblocked.unit_id == "u-fe"
 
     again = pub.model_copy(update={"seq": 5})
-    (notice,) = await d(S2CoordinationDriver).handle(again, make_view(ROOT, children=[BE, FE], history=[*h, again]),
-                                                     ScriptedRunner())
-    assert notice.delivered_to == ["u-fe"] and "u-be" not in notice.text and notice.unit_id == "u-root"
+    assert await d(S2CoordinationDriver).handle(again, make_view(ROOT, children=[BE, FE], history=[*h, again]),
+                                                ScriptedRunner()) == []
 
     bad = pub.model_copy(update={"seq": 6, "valid": False})
     assert await d(S2CoordinationDriver).handle(bad, view, ScriptedRunner()) == []
+
+
+async def test_a_submission_publishes_what_the_unit_promised(tmp_path):
+    """Real X2: the checking unit waited for a formal publish of files that were already in their place."""
+    sub = ev.DeliverableSubmitted(**base(4, unit_id="u-be"), summary="done", paths=[])
+
+    async def submit(*since):
+        view = make_view(ROOT, children=[BE, FE], history=[*coord_history(), *since, sub], workspace=str(tmp_path))
+        return await d(S2CoordinationDriver).handle(sub, view, ScriptedRunner())
+
+    assert await submit() == []  # nothing in place: nothing to publish
+    (tmp_path / API.path).parent.mkdir(parents=True)
+    (tmp_path / API.path).write_text("{}")
+    (pub,) = await submit()
+    assert pub.valid and pub.unit_id == "u-be" and pub.interface_id == "i-api" and pub.digest
+    assert await submit(pub) == []  # published as it is
+    (tmp_path / API.path).write_text('{"a": 1}')
+    assert (await submit(pub))[0].digest != pub.digest  # changed since: published again
 
 
 async def test_messages_are_routed_by_interface_topic_or_broadcast():
@@ -286,6 +325,52 @@ async def test_messages_are_routed_by_interface_topic_or_broadcast():
     general = ev.S2MessagePosted(**base(6, unit_id="u-fe"), topic="style", text="Tabs not spaces")
     (routed,) = await d(S2CoordinationDriver).handle(general, view, ScriptedRunner())
     assert routed.delivered_to == ["u-be", "u-doc"]
+    named = ev.S2MessagePosted(**base(7, unit_id="u-fe"), topic="publishing failed", text="i-api is in its folder anyway")
+    (routed,) = await d(S2CoordinationDriver).handle(named, view, ScriptedRunner())
+    assert routed.delivered_to == ["u-be"]  # it is about one interface: nobody else is woken
     state = FakeState([ROOT, BE, FE, doc])
     assert d(S2CoordinationDriver).target_unit(general, state) == "u-root"
     assert d(S2CoordinationDriver).target_unit(routed, state) is None
+
+
+# ------------------------------------------------------------------ budget for splits (worker-until-split.md)
+BE_VIABLE = unit("u-be", parent="u-root", depth=1, title="Backend", kind=UnitKind.VIABLE)
+API_UNIT = unit("u-api", parent="u-be", depth=2, title="API")
+
+
+def judging(level: int):
+    """(judge's view, proposer id): Root judges Backend, or Backend (viable, inside Root) judges API. Both proposers
+    have 2 USD left; the judge has more to give."""
+    if level == 1:
+        return split_view(), "u-be"
+    history = backend_history() + [
+        created(API_UNIT, 5),
+        ev.BudgetAllocated(**base(6, unit_id="u-api"), from_unit_id="u-be", amount=budget(2.5, 150, 1800),
+                           reserve=budget(0.375, 22, 270)),
+        ev.BudgetConsumed(**base(7, unit_id="u-api"), role=Role.LEAF, amount=budget(0.5, 20, 100)),
+    ]
+    view = make_view(BE_VIABLE, children=[API_UNIT], history=history, allocated=budget(10, 600, 7200),
+                     child_contracts={"u-api": Contract(id="k-u-api", unit_id="u-api", goal="API", acceptance=AC,
+                                                        budget=budget(2.5, 150, 1800))})
+    return view, "u-api"
+
+
+def proposal_of(uid: str, cost: float) -> SplitProposal:
+    return be_proposal(cost=cost).model_copy(update={"unit_id": uid, "interfaces": []})
+
+
+@pytest.mark.parametrize("level", [1, 2])
+@pytest.mark.parametrize("cost,said,calls", [
+    (2, "none. What the units above don't need is counted in. Every child gets", ["split analysis", "judge split"]),
+    (50, "% more money than there is", ["split analysis", "judge split", "judge split (replan)"]),  # goes back once, then it's the engine's
+])
+async def test_the_judging_turns_hear_what_the_split_gets(level, cost, said, calls):
+    view, uid = judging(level)
+    p = proposal_of(uid, 1)
+    p.children = [c.model_copy(update={"estimate": estimate(cost)}) for c in p.children]
+    r = ScriptedRunner().add("split analysis", ANALYSIS).add("judge split", verdict()).add("judge split (replan)", verdict())
+    out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id=uid), proposal=p), view, r)
+    assert r.purposes() == calls and all(said in c.turn.prompt for c in r.calls[:2])
+    assert out[1].verdict.verdict == Verdict.APPROVE and out[1].decided_by == view.unit.id
+
+

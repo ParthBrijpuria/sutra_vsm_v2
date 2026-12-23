@@ -11,6 +11,7 @@ import { Crumbs, Intro, TopBar, useIntro } from '@/components/vsm/chrome'
 import { MiniMap } from '@/components/vsm/minimap'
 import { Scrubber } from '@/components/graph/scrubber'
 import { scrubberMarks, subtreeOf, type Mark } from '@/model/marks'
+import { actingUnitOf } from '@/model/vsm'
 import { ProjectHeader } from './project-header'
 import { RightRail } from './right-rail'
 import { Banners } from './banners'
@@ -90,7 +91,7 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
     const root = state?.project.rootUnitId ?? head?.project.rootUnitId
     const t = m.target
     const atOf = (id: string | null | undefined) => (!id || id === root ? null : id)
-    if (t.kind === 'role') navigate({ name: 'project', projectId, unitId: null, view: null, at: atOf(t.unit), role: { unit: t.unit, role: t.role } })
+    if (t.kind === 'role') navigate({ name: 'project', projectId, unitId: null, view: null, at: null, role: { unit: t.unit, role: t.role } })
     else if (t.kind === 'unit') navigate({ name: 'project', projectId, unitId: t.unit, view: null, at: atOf(head?.units[t.unit]?.parentId), role: null })
     else navigate({ name: 'project', projectId, unitId: null, view: 'approvals', at: atOf(t.unit), role: null })
   }
@@ -149,6 +150,7 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
                         flow={flow}
                         error={flowError}
                         state={state}
+                        at={at}
                         events={events}
                         projectId={projectId}
                         crumbs={<Crumbs state={state} at={at} onAt={onAt} />}
@@ -174,7 +176,7 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
                     state={state}
                     events={events}
                     at={at}
-                    selectedRole={route.role?.unit === at ? route.role.role : null}
+                    selectedRole={route.role && actingUnitOf(state, route.role.unit, route.role.role) === at ? route.role.role : null}
                     onRole={onRole}
                     onChild={onChild}
                     onYou={onYou}
@@ -235,12 +237,13 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
 
 /**
  * The unit whose diagram fills the canvas: the route's `at`, else the root. A unit opened in the
- * panel without `at` shows where it sits (its parent's diagram). While scrubbing back to before
- * the unit existed, its nearest ancestor that did.
+ * panel without `at` shows where it sits (its parent's diagram); a role, the unit whose functions act
+ * for it (a worker's Auditor is its parent's). While scrubbing back to before the unit existed, its
+ * nearest ancestor that did.
  */
 function diagramUnit(s: SutraState, head: SutraState | null, route: Extract<Route, { name: 'project' }>): string | null {
   const root = s.project.rootUnitId ?? head?.project.rootUnitId ?? null
-  const wanted = route.at ?? (route.unitId ? ((head ?? s).units[route.unitId]?.parentId ?? route.unitId) : route.role?.unit) ?? root
+  const wanted = route.at ?? (route.unitId ? ((head ?? s).units[route.unitId]?.parentId ?? route.unitId) : route.role && actingUnitOf(s, route.role.unit, route.role.role)) ?? root
   let cur: string | null = wanted
   while (cur && !s.units[cur]) cur = (head ?? s).units[cur]?.parentId ?? null
   return cur ?? (root && s.units[root] ? root : null)

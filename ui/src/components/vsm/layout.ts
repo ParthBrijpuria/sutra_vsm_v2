@@ -24,9 +24,9 @@ export interface Box {
 
 export type DiagramNode =
   | ({ id: 'you'; kind: 'you' } & Box)
-  | ({ id: string; kind: 'role'; role: Exclude<Role, 's2'> } & Box)
+  | ({ id: string; kind: 'role'; role: Exclude<Role, 's2'>; worker?: boolean } & Box)
   | ({ id: 's2'; kind: 'band'; role: 's2' } & Box)
-  | ({ id: 'workers'; kind: 'frame'; count: number } & Box)
+  | ({ id: 'workers'; kind: 'frame'; count: number; viable: number } & Box)
   | ({ id: string; kind: 'child'; unitId: string } & Box)
   | ({ id: 'env'; kind: 'env' } & Box)
 
@@ -81,9 +81,33 @@ export function rounded(points: [number, number][], r = 12): string {
   return `${d} L ${lx} ${ly}`
 }
 
+export const WORKER_H = 132
+
+/**
+ * A worker's diagram: only the worker, with You above it and its
+ * Environment below. No S2–S5: a unit gets those when its own split is approved, at any depth.
+ */
+function workerDiagram(): Diagram {
+  const width = 640
+  const you: Box = { x: width / 2 - 84, y: 0, w: 168, h: 48 }
+  const worker: Box = { x: width / 2 - ROLE_W / 2 - 40, y: 96, w: ROLE_W + 80, h: WORKER_H }
+  const env: Box = { x: PAD, y: worker.y + worker.h + 40, w: width - 2 * PAD, h: 44 }
+  return {
+    width,
+    height: env.y + env.h + 8,
+    nodes: [
+      { id: 'you', kind: 'you', ...you },
+      { id: 'leaf', kind: 'role', role: 'leaf', worker: true, ...worker },
+      { id: 'env', kind: 'env', ...env },
+    ],
+    edges: [{ id: 'you', d: rounded([[width / 2, you.y + you.h], [width / 2, worker.y]]), style: 'solid' }],
+  }
+}
+
 /** The diagram of unit `at` in state `s`. Children are laid out in balanced rows of at most six. */
 export function layoutDiagram(s: SutraState, at: string): Diagram {
   const u = s.units[at]
+  if (u && u.kind !== 'viable') return workerDiagram()
   const kids = u?.children.filter((c) => s.units[c]) ?? []
   const n = kids.length
   const rows = n ? Math.ceil(n / MAX_PER_ROW) : 0
@@ -131,7 +155,7 @@ export function layoutDiagram(s: SutraState, at: string): Diagram {
     innerH = rows * CHILD_H + (rows - 1) * ROW_GAP
   }
   const frame: Box = leaf ? { x: bandX, y: frameY, w: bandW, h: innerH } : { x: bandX, y: frameY, w: bandW, h: innerH + 22 + 34 }
-  if (!leaf) nodes.push({ id: 'workers', kind: 'frame', count: n, ...frame })
+  if (!leaf) nodes.push({ id: 'workers', kind: 'frame', count: n, viable: kids.filter((c) => s.units[c]?.kind === 'viable').length, ...frame })
   if (leaf) nodes.push({ id: 'leaf', kind: 'role', role: 'leaf', ...leaf })
   for (const c of childBoxes) nodes.push({ id: `child:${c.id}`, kind: 'child', unitId: c.id, ...c.box })
   const env: Box = { x: bandX, y: frame.y + frame.h + 16, w: bandW, h: 44 }

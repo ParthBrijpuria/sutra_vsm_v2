@@ -1,4 +1,4 @@
-import type { AcceptanceCriterion, AuditResult } from '@/contracts/types'
+import type { AcceptanceCriterion, AuditResult, CriterionResult } from '@/contracts/types'
 
 /**
  * "Short first, detail on demand" (docs/intake-redesign.md, decision 12): the one line a person reads
@@ -25,16 +25,34 @@ export function criterionTitle(c: Pick<AcceptanceCriterion, 'description'> & { t
   return c.title?.trim() || firstSentence(c.description, max)
 }
 
-/** "✓ 6/6", or "✗ failed: <first failed criterion's title>" (+ how many more). */
+/** What came of one criterion: `CriterionResult.status` in sutra/core/documents.py. Old logs have no `how`. */
+export function criterionStatus(r: CriterionResult): 'passed' | 'failed' | 'unverified' | 'accepted' {
+  if (r.how === 'not_possible') return r.accepted ? 'accepted' : 'unverified'
+  return r.passed ? 'passed' : 'failed'
+}
+
+/** Nothing failed, but something couldn't be checked: `unverified` in sutra/vsm/drivers/audit.py. */
+export function onlyUnchecked(result: Pick<AuditResult, 'passed' | 'results' | 'summary'>): boolean {
+  const all = (result.results ?? []).map(criterionStatus)
+  return !result.passed && all.includes('unverified') && !all.includes('failed') && !result.summary.includes("Sutra's code checks failed")
+}
+
+/** "6/6", or "5/6, 1 accepted unchecked". */
+export function auditCount(results: readonly CriterionResult[]): string {
+  const accepted = results.filter((r) => criterionStatus(r) === 'accepted').length
+  return `${results.filter((r) => r.passed).length}/${results.length}${accepted ? `, ${accepted} accepted unchecked` : ''}`
+}
+
+/** "✓ 6/6", "✗ failed: <first failed criterion's title>" (+ how many more), or "Couldn't be checked: <title>". */
 export function auditLine(result: Pick<AuditResult, 'passed' | 'results' | 'summary'>, criteria: readonly (AcceptanceCriterion & { title?: string | null })[] = []): string {
   const results = result.results ?? []
-  const passed = results.filter((r) => r.passed).length
-  if (result.passed) return results.length ? `✓ ${passed}/${results.length}` : '✓ passed'
-  const failed = results.filter((r) => !r.passed)
+  if (result.passed) return results.length ? `✓ ${auditCount(results)}` : '✓ passed'
+  const unchecked = onlyUnchecked(result)
+  const failed = results.filter((r) => criterionStatus(r) === (unchecked ? 'unverified' : 'failed'))
   if (!failed.length) return `✗ failed: ${firstSentence(result.summary, 90) || 'see the details'}`
   const c = criteria.find((x) => x.id === failed[0].criterion_id)
   const title = c ? criterionTitle(c) : failed[0].criterion_id
-  return `✗ failed: ${title}${failed.length > 1 ? ` (+${failed.length - 1} more)` : ''}`
+  return `${unchecked ? "Couldn't be checked" : '✗ failed'}: ${title}${failed.length > 1 ? ` (+${failed.length - 1} more)` : ''}`
 }
 
 /** Older signals repeat the tool name ("Bash: Bash: …"); show it once. */

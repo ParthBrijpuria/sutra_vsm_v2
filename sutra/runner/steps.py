@@ -279,11 +279,9 @@ class StepStore:
 
     async def for_call(self, project_id: str, call_id: str) -> list[AgentStep]:
         """Every step of one call, in order."""
-        async with self._db.execute(
+        return [_step(r) for r in await self._db.execute_fetchall(  # in one step, like the event store's reads
             f"SELECT {_COLUMNS} FROM steps WHERE project_id = ? AND call_id = ? ORDER BY ts, idx",
-            (project_id, call_id),
-        ) as cur:
-            return [_step(r) for r in await cur.fetchall()]
+            (project_id, call_id))]
 
     async def between(self, project_id: str, since: datetime | None = None, until: datetime | None = None, *,
                       unit_id: str | None = None, limit: int = 5000) -> list[AgentStep]:
@@ -301,8 +299,7 @@ class StepStore:
             args.append(unit_id)
         sql += " ORDER BY ts, call_id, idx LIMIT ?"
         args.append(int(limit))
-        async with self._db.execute(sql, args) as cur:
-            return [_step(r) for r in await cur.fetchall()]
+        return [_step(r) for r in await self._db.execute_fetchall(sql, args)]
 
 
 class StepRecorder:

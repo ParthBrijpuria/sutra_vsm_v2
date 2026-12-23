@@ -31,7 +31,7 @@ class Ids:
 from dataclasses import dataclass, field as dfield  # noqa: E402
 from typing import Any  # noqa: E402
 
-from sutra.core.documents import Contract, Policy, PolicyLayerKind  # noqa: E402
+from sutra.core.documents import Contract, EstimateBasis, Policy, PolicyLayerKind, ResourceEstimate  # noqa: E402
 from sutra.core.domain import (  # noqa: E402
     BudgetBundle, Project, ProjectStatus, Role, Unit, UnitBudget, UnitKind,
 )
@@ -89,6 +89,12 @@ def unit(uid: str, *, parent: str | None = None, depth: int = 0, title: str | No
 
 def budget(cost: float = 10, turns: int = 600, seconds: int = 7200) -> BudgetBundle:
     return BudgetBundle(cost_usd=cost, turns=turns, seconds=seconds)
+
+
+def estimate(cost: float = 1.0, turns: int = 40, seconds: int = 300, high: float = 2) -> ResourceEstimate:
+    mid = budget(cost, turns, seconds)
+    return ResourceEstimate(minimum=mid.scaled(0.5), expected=mid, high=mid.scaled(high), activities=[],
+                            basis=EstimateBasis.BREAKDOWN)
 
 
 def make_view(u: Unit, *, status: ProjectStatus = ProjectStatus.RUNNING, history: list | None = None,

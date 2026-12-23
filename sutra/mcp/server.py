@@ -21,11 +21,12 @@ from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as McpToolError
-from pydantic import Field
+from pydantic import Field, WithJsonSchema
 from pydantic_core import to_jsonable_python
 
 from sutra.core.tools import PERMISSION_TOOL, TOOL_INPUTS
 from sutra.mcp.relay import RelayClient
+from sutra.vsm.structured import schema_of
 
 log = logging.getLogger("sutra.mcp.server")
 
@@ -34,6 +35,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "read_contract": "Read your unit's contract (goal, acceptance criteria, budget, interfaces) and policy.",
     "report_progress": "Report progress on your work in one or two sentences.",
     "propose_split": "Propose splitting your task into child units when it is too complex for one unit. Your parent's S3 decides.",
+    "request_budget": "Ask your parent for more budget when your job is fine for one unit but your budget is too small. Your parent's S3 decides; you continue in a later turn.",
     "submit_deliverable": "Submit your finished deliverable for audit, with a summary and the paths of the files.",
     "publish_interface": "Publish an interface you provide (for example an API schema file) so units that depend on it can continue.",
     "post_to_s2": "Post a message to coordination (S2). Add a decision to record it on the decision board.",
@@ -71,13 +73,14 @@ def _make_tool(name: str, client: RelayClient):
             raise McpToolError(f"{type(exc).__name__}: {exc}") from exc
 
     params = []
+    asked = schema_of(model)["properties"] if model.model_fields else {}  # like a decision's: only what is asked for
     for field_name, field in model.model_fields.items():
         # Keep constraints and descriptions, but never the field's own default: the
         # parameter carries it (a FieldInfo default plus a parameter default is an error).
-        extras = [*field.metadata]
+        extras = [*field.metadata, WithJsonSchema(asked[field_name])]
         if field.description:
             extras.append(Field(description=field.description))
-        annotation = Annotated[(field.annotation, *extras)] if extras else field.annotation
+        annotation = Annotated[(field.annotation, *extras)]
         if field.is_required():
             default = inspect.Parameter.empty
         elif field.default_factory is not None:

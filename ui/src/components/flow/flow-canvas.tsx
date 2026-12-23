@@ -9,6 +9,7 @@ import { getStore } from '@/store/store'
 import type { FlowData, FlowStep } from '@/source/types'
 import { FlowLanes } from './flow-view'
 import { unitCode } from '@/model/unit-code'
+import { FitLine, whyOf } from '@/components/project/fit-line'
 
 /** VSM | Flow (docs/observer.md 1), over the canvas in both modes. */
 export function ModeSwitch({ projectId, className }: { projectId: string; className?: string }) {
@@ -68,6 +69,7 @@ export function FlowCanvas({
   flow,
   error,
   state,
+  at,
   events,
   projectId,
   crumbs,
@@ -81,6 +83,8 @@ export function FlowCanvas({
   flow: FlowData | null
   error: string | null
   state: SutraState
+  /** The unit this flow is of. */
+  at: string
   events: readonly SutraEvent[]
   projectId: string
   crumbs: ReactNode
@@ -102,6 +106,7 @@ export function FlowCanvas({
       chips.push(code ? { id: l.lane_id, label: code, name: state.units[l.unit_id!]?.title ?? l.title } : { id: l.lane_id, label: l.title })
     }
   }
+  const why = whyOf(state, at)
   const you = flow?.lanes.find((l) => l.kind === 'you')
   if (you) chips.push({ id: you.lane_id, label: 'You' })
   return (
@@ -127,6 +132,7 @@ export function FlowCanvas({
           </button>
         </div>
       </div>
+      {why && <FitLine why={why} compact className="shrink-0 px-4 pt-2.5" />}
       <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 pt-2.5 pb-1">
         {chips.map((c) => (
           <button

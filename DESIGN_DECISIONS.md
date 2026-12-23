@@ -53,7 +53,7 @@ Living log of the design interview. Each entry has the question, the options off
 - **Decision: accepted as recommended.** A proposal contains:
   - the child units, each with its own goal
   - the reason for the split (which complexity driver justifies it)
-  - a budget request per child
+  - a budget request per child (v0.2: an estimate per child and of the unit's own work)
   - the commitments each child will deliver
   - the interfaces between children (S2 contracts)
 - The parent S3 can **approve, reject or counter** (for example, "two children, not four").
@@ -137,6 +137,7 @@ Living log of the design interview. Each entry has the question, the options off
 
 ### Q24: What unit is the budget measured in?
 - **Decision: (c), a bundle** of estimated cost, maximum agent turns and a wall-clock deadline, all carved from the parent.
+- **Updated in v0.2:** only cost and turns are carved. Time is one deadline the whole project shares, so handing it on takes nothing from the giver.
 
 ### Q25: How does S3 decide on a split proposal?
 - **Decision: (a), an LLM judgement against a fixed rubric**, with a score per factor, a verdict (approve, reject or counter) and a written reason, all logged.
@@ -153,6 +154,7 @@ Living log of the design interview. Each entry has the question, the options off
 
 ### Q29: What can the human do mid-run from the UI?
 - **Decision: (a) for v1.** Pause, resume or cancel the whole run or a single unit; approve or deny escalations; read any unit's contract, events and outputs.
+- **Updated in v0.2:** a change can also be sent mid-run, and starts at once.
 
 ---
 
@@ -164,6 +166,8 @@ Living log of the design interview. Each entry has the question, the options off
 
 ### Q31: Who pays for rework?
 - **Decision: each unit keeps a 15% reserve** that it doesn't hand to its children. Rework uses the child's leftover budget first, then the parent's reserve. If both run out, the low-budget signal fires.
+- **Updated in v0.2:** the fixed 15% is gone where there are estimates. A unit that splits protects what its own remaining work needs plus one shared contingency for whichever unit runs over; rework draws on that contingency. 15% is only the fallback when an estimate is missing.
+- **Updated in v0.2:** budgets are no longer scaled to fit. Each unit gets its expected amount; when that doesn't fit, everyone gets the minimum first and then the same share of the way to expected; when the minimums don't fit, the plan is not feasible and says what is short. Cost and turns are handled separately, and estimates stay as they were.
 
 ### Q32: How does a rejection travel back down?
 - **Decision: (a), one level at a time.** Each level passes the rejection to its direct child that owns the problem, and intermediate levels can fix integration problems themselves.
@@ -302,7 +306,7 @@ An LLM is used only for conflicts in meaning.
   - Opus for S5/S4; Sonnet for S3/S3*/S1; Haiku for S2 checks
   - maximum depth 3
   - 4 concurrent CLI processes
-  - 15% reserve per unit
+  - 15% reserve per unit (v0.2: only when an estimate is missing, see Q31)
   - algedonic thresholds: budget below 10%, 3 audit failures in a row
   - outbound actions: ask, with "allow for this run" available
   - an editable organisation-policy text section
@@ -377,8 +381,8 @@ Every branch of the design tree has been visited, and the design interview is co
   - **Start:** top-down. Intake questions, then the root S5 forms identity (TASCOI), the root S4 analyses activities, the root S3 proposes the first units, and the human approves.
   - **Every unit has the full S2–S5.** S2 is mostly code (dependency graph, interface registry, locks, decision board, publish/subscribe), with a Haiku check for conflicts in meaning.
   - **Leaves don't know their siblings exist**; they see only their contract, policy, inputs and expected outputs.
-- **Splitting:** an S1 proposes a split on intake or mid-work. Its parent S3 judges it against a fixed rubric (approve, reject or counter). Limits: maximum depth 3, budgets carved from the parent (cost, turns, deadline), and a 15% reserve per unit.
-- **Quality:** acceptance criteria are fixed at contract time; S3* audits at every level. States are Working → Delivered → Accepted → Final, rejections travel down one level at a time, and rework is paid from leftovers and then the parent's reserve.
+- **Splitting:** an S1 proposes a split on intake or mid-work. Its parent S3 judges it against a fixed rubric (approve, reject or counter). Limits: maximum depth 3, cost and turns carved from the parent by estimate, beside what the parent protects (Q31), and one deadline for the whole project.
+- **Quality:** acceptance criteria are fixed at contract time; S3* audits at every level. States are Working → Delivered → Accepted → Final, rejections travel down one level at a time, and rework is paid from leftovers and then the parent's shared contingency.
 - **Safety:** policy in three layers (organisation, goal, child), where a child can only narrow its parent's policy. The workspace is sandboxed by a hook. Outbound actions need approval (once, for this unit, or for this run). Five algedonic signals escalate to the human.
 - **UI** (Vite, React, Tailwind, shadcn/ui, React Flow):
   - **Sidebar:** New project at the top, then Needs your approval, Running, Ready and Failed.

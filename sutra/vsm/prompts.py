@@ -108,6 +108,17 @@ def load_template(role: Role, directory: Path | str | None = None) -> RoleTempla
     return _load(role, str(directory or PROMPTS_DIR))
 
 
+@lru_cache(maxsize=None)
+def _shared(directory: str) -> dict[str, str]:
+    return parse_sections((Path(directory) / "_common.md").read_text(encoding="utf-8"))[1]
+
+
+def shared_turn(name: str, directory: Path | str | None = None, **values: object) -> str:
+    """A turn any role can get: the `## turn:` sections of `_common.md`."""
+    return render(_shared(str(directory or PROMPTS_DIR))[name], values)
+
+
 def reload_templates() -> None:
     """Forget cached templates (after editing prompt files)."""
     _load.cache_clear()
+    _shared.cache_clear()

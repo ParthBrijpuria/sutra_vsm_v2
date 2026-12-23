@@ -79,7 +79,7 @@ class DemoRunner:
     # ------------------------------------------------------------ AgentRunner
     async def run_turn(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool) -> AgentResult:
         stop = self._stop.setdefault(spec.project_id, asyncio.Event())
-        label = (turn.purpose or "the task").removesuffix(" (repair)").strip()
+        label = _task(turn.purpose or "the task")
         await self._step(spec, 0, "text", f"Demo: working on {label}.")
         await self._step(spec, 1, "tool", "read the contract", tool="mcp__sutra__read_contract")
         if self.delay_s:
@@ -91,7 +91,7 @@ class DemoRunner:
             self._stop.pop(spec.project_id, None)
             return AgentResult(ok=False, session_id=spec.session_id, error="cancelled")
         facts = Facts(await self.store.read(spec.project_id), spec.unit_id)
-        purpose = (turn.purpose or "").removesuffix(" (repair)").strip().lower()
+        purpose = _task(turn.purpose or "").lower()
         structured: Any = None
         text = "Done."
         if spec.role == Role.LEAF:
@@ -131,7 +131,9 @@ class DemoRunner:
             case "activities" | "change impact" | "audit failures advice" | "split analysis":
                 return {"activities": [{"name": "Groundwork", "description": "Gather and outline"},
                                        {"name": "Deliverable", "description": "Write the result"}],
-                        "drivers": ["technology"], "notes": "Demo analysis.",
+                        "axes": [{"name": "kind of work", "evidence": "Gathering and writing need different skills"}],
+                        "fit": {"chance": 60, "reason": "Demo: the research alone would fill one worker's attention"},
+                        "notes": "Demo analysis.",
                         "affected_unit_ids": [c for c in f.children(f.unit_id)][:1]}
             case "first structure":
                 share = f.allocation(f.unit_id)
@@ -139,7 +141,7 @@ class DemoRunner:
                           else {"cost_usd": 0.5, "turns": 20, "seconds": 600})
                 return {"root_goal": goal, "root_acceptance": ac, "split": True, "structure": {
                     "unit_id": f.unit_id, "reason": "Groundwork and the deliverable are separate work",
-                    "driver": "technology", "interfaces": [{
+                    "driver": "technology", "kept": [a["id"] for a in ac], "interfaces": [{
                         "id": INTERFACE_ID, "name": "Notes", "description": "Outline for the deliverable",
                         "path": "notes.json", "provider": "groundwork", "consumers": ["deliverable"]}],
                     "children": [
@@ -153,15 +155,17 @@ class DemoRunner:
                 criteria = f.criteria(f.unit_id) or ["a1"]
                 return {"unit_id": f.unit_id, "level": "unit", "passed": True, "summary": "Demo audit: all good",
                         "results": [{"criterion_id": c, "passed": True, "evidence": "checked (demo)"}
-                                    for c in criteria], "rework_for": []}
+                                    for c in criteria], "rework_for": [],
+                        "could_be_better": ["Add a one-page summary at the top"]}
             case "route rework":
                 return {"fix_here": True, "fix_here_reason": "Demo: fix it in the integration", "assignments": []}
             case "route change":  # to the last child, with budget for the work (its leftover went back)
                 kids = f.children(f.unit_id)
                 share = f.allocation(kids[-1]) if kids else None
-                extra = share.scaled(0.25).model_dump(mode="json") if share is not None else None
+                part = share.scaled(0.25).model_dump(mode="json") if share is not None else None
                 return {"routes": [{"at_unit_id": f.unit_id, "to_existing_child": kids[-1] if kids else None,
-                                    "extra_budget": extra, "reason": f.latest_change or "Make the requested change"}]}
+                                    "estimate": part and {"minimum": part, "expected": part, "high": part, "activities": [],
+                                                          "basis": "fallback"}, "reason": f.latest_change or "Make the requested change"}]}
             case "classify follow-up":
                 text = f.latest_follow_up
                 kind = "question" if text.strip().endswith("?") else "change_request"
@@ -180,6 +184,8 @@ class DemoRunner:
     async def _leaf(self, spec: AgentSessionSpec, f: Facts, purpose: str) -> str:
         ctx = ToolContext(project_id=spec.project_id, unit_id=spec.unit_id, role=Role.LEAF)
         ws = Path(f.workspace)
+        if purpose == "improve":
+            return json.dumps({"changed": False, "note": "Demo: nothing left to improve"})
         waiting = [i for i in f.consumes(spec.unit_id) if i not in f.published]
         if waiting and purpose != "inputs available":
             await self.tools.call(ctx, "report_progress", {"text": f"Waiting for {', '.join(waiting)}"})
@@ -291,6 +297,11 @@ class Facts:
 
     def consumes(self, unit_id: str) -> list[str]:
         return [i["id"] for i in self.interfaces.values() if unit_id in i["consumers"]]
+
+
+def _task(purpose: str) -> str:
+    """What a call is for, the same when it repeats one."""
+    return purpose.removesuffix(" (repair)").removesuffix(" (replan)").strip()
 
 
 def slug(text: str) -> str:

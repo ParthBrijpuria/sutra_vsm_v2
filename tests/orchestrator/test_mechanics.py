@@ -12,9 +12,10 @@ from sutra.core import events as e
 from sutra.core.domain import BudgetBundle, ProjectStatus, Role, UnitState
 from sutra.core.protocols import AgentResult, RunErrorKind
 from sutra.core.settings import Settings
-from sutra.orchestrator import Engine, EngineError, signals
+from sutra.orchestrator import Engine, EngineError
+from sutra.orchestrator.engine import Limiter
 
-from .fakes import FnDriver, ScriptedRunner, call, create_children, ev, fail, ok, proposed
+from .fakes import FnDriver, ScriptedRunner, call, change_done, create_children, ev, fail, ok, proposed
 
 
 async def spawn_children(orch, n: int, parent: str = "u-root", budget: float = 1.0, prefix: str = "u-k"):
@@ -69,6 +70,25 @@ async def test_global_concurrency_cap(make_engine, new_project, runner):
     await orch.idle()
     assert runner.peak == 2 and engine.limiter.peak == 2
     assert len(submissions(orch)) == 5
+
+
+async def test_planning_does_not_wait_behind_workers():
+    """Real runs: four new projects sat for minutes because workers held every place."""
+    cap, held = Limiter(1), []
+
+    async def hold(role):
+        async with cap.place(role):
+            held.append(role)
+            await asyncio.Event().wait()
+
+    tasks = [asyncio.create_task(hold(r)) for r in (Role.LEAF, Role.LEAF, Role.S3_STAR, Role.S5, Role.S3, Role.S4)]
+    await until(lambda: len(held) == 3)
+    await asyncio.sleep(0)
+    assert held == [Role.LEAF, Role.S5, Role.S3]
+    for t in tasks:
+        t.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    assert cap.running == 0
 
 
 async def test_cap_is_shared_by_projects(make_engine, new_project, runner):
@@ -189,13 +209,15 @@ async def test_failed_call_is_retried_twice_with_backoff(make_engine, new_projec
     engine = make_engine([leaf_driver()])
     orch = await new_project(engine)
     [k] = await spawn_children(orch, 1)
-    runner.script(k, Role.LEAF, fail(), fail(), ok())
+    context = {"context_tokens": 70, "context_window": 200}
+    runner.script(k, Role.LEAF, fail().model_copy(update=context), fail(), ok().model_copy(update=context))
     await poke(orch, k)
     await orch.idle()
     assert len(runner.calls) == 3 and clock.sleeps == [2.0, 8.0]
     assert submissions(orch)[k].startswith("ok=True")
     finished = [x for x in orch.state.recent_events(k) if x.type == "agent_call_finished"]
     assert [f.ok for f in finished] == [False, False, True]
+    assert [(f.context_tokens, f.context_window) for f in finished] == [(70, 200), (None, None), (70, 200)]
 
 
 async def test_failure_after_retries_goes_back_to_the_driver(make_engine, new_project, runner):
@@ -263,55 +285,20 @@ async def test_call_cost_ceiling_is_what_is_left(make_engine, new_project, runne
     assert runner.calls[0][1].max_cost_usd == pytest.approx(1.0)
 
 
-async def test_low_budget_signal_and_grant_from_parent_reserve(make_engine, new_project, runner):
+async def test_a_unit_that_runs_low_gets_more_without_asking(make_engine, new_project, runner):
     engine = make_engine([leaf_driver()])
     orch = await new_project(engine)
     [k] = await spawn_children(orch, 1, budget=1.0)
-    runner.script(k, Role.LEAF, ok(cost=0.95))
-    await poke(orch, k)
-    await orch.idle()
+    runner.script(k, Role.LEAF, ok(cost=0.95), ok(cost=0.1))
+    for _ in range(2):
+        await poke(orch, k)
+        await orch.idle()
     s = orch.state
-    [sig] = [x for x in s.signals.values() if x.trigger == e.AlgedonicTrigger.LOW_BUDGET]
-    assert sig.unit_id == k
-    [ap] = s.pending_approvals(k)
-    assert ap.request.kind == e.ApprovalKind.SIGNAL and ap.request.options == ["grant", "deny"]
-    reserve_before = s.budgets["u-root"].reserve
-    alloc_before = s.budgets[k].allocated
-    await orch.resolve_approval(ap.id, approved=True, choice="grant")
-    await orch.idle()
-    drawn = s.budgets[k].allocated - alloc_before
-    assert drawn == BudgetBundle(cost_usd=1.0, turns=50, seconds=600).scaled(0.25)
-    assert s.budgets["u-root"].reserve == reserve_before - drawn
-    assert k not in s.low_budget_signalled
-
-
-async def test_low_budget_signal_fires_once(make_engine, new_project, runner):
-    engine = make_engine([leaf_driver()])
-    orch = await new_project(engine)
-    [k] = await spawn_children(orch, 1, budget=1.0)
-    runner.script(k, Role.LEAF, ok(cost=0.92), ok(cost=0.01))
-    await poke(orch, k)
-    await orch.idle()
-    await poke(orch, k)
-    await orch.idle()
-    assert len([x for x in orch.state.signals.values() if x.unit_id == k]) == 1
-    assert len(runner.calls) == 2  # low but not empty: work continues while the human decides
-
-
-async def test_exhausted_unit_waits_for_the_signal_decision(make_engine, new_project, runner):
-    engine = make_engine([leaf_driver()])
-    orch = await new_project(engine)
-    [k] = await spawn_children(orch, 1, budget=1.0)
-    runner.script(k, Role.LEAF, ok(cost=1.0))
-    await poke(orch, k)
-    await orch.idle()
-    await poke(orch, k)  # nothing left: the call must wait
-    await orch.idle()
-    assert len(runner.calls) == 1
-    [ap] = orch.state.pending_approvals(k)
-    await orch.resolve_approval(ap.id, approved=True, choice="grant")
-    await orch.idle()
-    assert len(runner.calls) == 2 and orch.errors == []
+    assert not s.signals and len(runner.calls) == 2 and orch.errors == []
+    # before its second call it got a quarter of its contract again: 0.05 left, so 0.45 more (half of it is enough
+    # for a call like its biggest)
+    assert runner.calls[1][1].max_cost_usd == pytest.approx(0.5)
+    assert s.budgets["u-root"].allocated.cost_usd == 10  # moved, not added
 
 
 async def running(orch) -> None:
@@ -319,7 +306,38 @@ async def running(orch) -> None:
     await orch.idle()
 
 
-async def test_exhausted_unit_fails_the_project_after_deny(make_engine, new_project, runner):
+async def test_the_project_asks_once_and_waits_when_nothing_is_left(make_engine, new_project, runner):
+    engine = make_engine([leaf_driver()])
+    orch = await new_project(engine)
+    await running(orch)
+    [a, b] = await spawn_children(orch, 2, budget=3.0)
+    runner.script(a, Role.LEAF, ok(cost=9.3))  # the project has $0.70 of $10 left
+    await poke(orch, a)
+    await orch.idle()
+    s = orch.state
+    [ap] = s.pending_approvals()
+    assert ap.request.unit_id == "u-root" and ap.request.options == ["add budget", "deliver what exists", "stop"]
+    assert ap.request.detail.startswith("Spent: $9.30 of $10.00") and "Left: K0, K1." in ap.request.detail
+    runner.script(b, Role.LEAF, ok(cost=0.7))
+    await poke(orch, b)  # b still has some: it goes on while the human decides
+    await orch.idle()
+    assert len(runner.calls) == 2
+    await poke(orch, a)
+    await poke(orch, b)
+    await orch.idle()
+    assert len(runner.calls) == 2 and len(s.signals) == 1  # both wait, one question
+    assert s.project.status == ProjectStatus.RUNNING
+    await orch.resolve_approval(ap.id, approved=True, choice="add budget")
+    await orch.idle()
+    assert len(runner.calls) == 4 and orch.errors == []
+    [top] = [x for x in s.history if x.type == "budget_topped_up"]
+    assert top.unit_id == "u-root" and top.amount.cost_usd == pytest.approx(5)  # half of the approved budget
+
+
+@pytest.mark.parametrize("choice, approved, reason", [
+    ("stop", False, "Out of budget: stopped by the user"),
+    ("deliver what exists", True, "Delivered unfinished at your request")])
+async def test_out_of_budget_ends_only_by_the_humans_choice(make_engine, new_project, runner, choice, approved, reason):
     async def analyse(event, view, runner_):
         if event.status == ProjectStatus.FAILED:
             r = await call(view, runner_, Role.S4, "failure analysis")
@@ -327,29 +345,37 @@ async def test_exhausted_unit_fails_the_project_after_deny(make_engine, new_proj
 
     engine = make_engine([leaf_driver(), FnDriver(Role.S4, ["project_status_changed"], analyse,
                                                   target=lambda event, state: "u-k0")])
-    orch = await new_project(engine)
+    orch = await new_project(engine, budget=BudgetBundle(cost_usd=1.0, turns=100, seconds=3600))
     await running(orch)
-    [k] = await spawn_children(orch, 1, budget=1.0)
-    runner.script(k, Role.LEAF, ok(cost=1.0))
+    [k] = await spawn_children(orch, 1, budget=0.8)
+    runner.script(k, Role.LEAF, ok(cost=0.95))
     await poke(orch, k)
     await orch.idle()
-    [ap] = orch.state.pending_approvals(k)
-    await orch.resolve_approval(ap.id, approved=False, choice="deny")
-    await poke(orch, k)
+    [ap] = orch.state.pending_approvals()
+    await orch.resolve_approval(ap.id, approved=approved, choice=choice)
     await orch.idle()
     s = orch.state
     assert s.project.status == ProjectStatus.FAILED and s.is_cancelled()
-    status = [x for x in s.history if x.type == "project_status_changed"][-1]
-    assert status.reason == "Out of budget: K0 (no cost budget left)"
-    assert list(submissions(orch).values())[-1] == "ok=False budget"
+    assert [x for x in s.history if x.type == "project_status_changed"][-1].reason == reason
     assert orch.errors == []
-    # the failure analysis runs at any time, even on the exhausted unit, with a small ceiling
+    # what runs after the failure runs at any time, even on the exhausted unit, with what was kept for it
     assert [c[1].purpose for c in runner.calls] == ["work", "failure analysis"]
-    assert runner.calls[-1][1].max_cost_usd == pytest.approx(0.25)
-    assert any(x.type == "progress_reported" and x.text == "analysed ok=True" for x in s.history)
+    assert runner.calls[-1][1].max_cost_usd == pytest.approx(0.05)
+
+@pytest.mark.parametrize("choice, reason", [("deliver what exists", e.DELIVERED_UNFINISHED), ("try again", ""),
+                                            ("stop this unit", "Stopped by the user: Root")])  # nothing above it goes on
+async def test_an_escalation_can_end_the_project(make_engine, new_project, choice, reason):
+    orch = await new_project(make_engine())
+    await running(orch)
+    await orch.append(e.ApprovalRequested(ts=orch.now(), project_id="p-test", unit_id="u-root", approval_id="ap-unchecked-u-root-1",
+                                          kind=e.ApprovalKind.ESCALATION, title="t", detail="d", options=[choice]))
+    await orch.resolve_approval("ap-unchecked-u-root-1", approved=True, choice=choice)
+    await orch.idle()
+    assert orch.errors == [] and (orch.state.project.status == ProjectStatus.FAILED) == bool(reason)
+    assert [x.reason for x in orch.state.history if x.type == "project_status_changed"][-1] == reason
 
 
-async def test_call_that_uses_up_the_budget_asks_then_resumes_after_grant(make_engine, new_project, runner):
+async def test_a_call_cut_off_by_its_units_budget_goes_on_with_more(make_engine, new_project, runner):
     engine = make_engine([leaf_driver()])
     orch = await new_project(engine)
     await running(orch)
@@ -359,13 +385,9 @@ async def test_call_that_uses_up_the_budget_asks_then_resumes_after_grant(make_e
     runner.script(k, Role.LEAF, hit_ceiling, ok())
     await poke(orch, k)
     await orch.idle()
-    assert len(runner.calls) == 1  # waits for the decision instead of failing the driver
-    [ap] = orch.state.pending_approvals(k)
-    await orch.resolve_approval(ap.id, approved=True, choice="grant")
-    await orch.idle()
-    assert len(runner.calls) == 2 and runner.calls[1][2] is True  # resumed the session it started
+    assert len(runner.calls) == 2 and runner.calls[1][2] is True  # resumed the session it started, nobody asked
     assert list(submissions(orch).values())[-1] == "ok=True None"
-    assert orch.state.project.status == ProjectStatus.RUNNING and orch.errors == []
+    assert orch.state.project.status == ProjectStatus.RUNNING and orch.errors == [] and not orch.state.signals
 
 
 async def test_per_call_ceiling_alone_is_not_exhaustion(make_engine, new_project, runner):
@@ -398,12 +420,13 @@ async def test_change_request_reopens_a_failed_project(make_engine, new_project,
     await orch.resolve_approval(ap.id, approved=True)
     await orch.idle()
     assert s.project.status == ProjectStatus.RUNNING and not s.is_cancelled()
-    assert s.running_change_request().follow_up_id == fid
+    assert s.running_change_requests()[0].follow_up_id == fid
     topped = [x for x in s.history if x.type == "budget_topped_up"]
     assert topped[-1].amount.cost_usd == 2
     await poke(orch, "u-root")  # work runs again
     await orch.idle()
     assert list(submissions(orch).values())[-1] == "ok=True None"
+    await change_done(orch, f"cr-{fid}")
     await orch.append(e.UnitStateChanged(ts=orch.now(), project_id="p-test", unit_id="u-root",
                                          state=UnitState.FINAL))
     await orch.idle()
@@ -434,17 +457,26 @@ async def test_driver_failing_after_cancel_is_not_an_engine_error(make_engine, n
     assert orch.errors == []
 
 
-async def test_deadline_counts_as_exhausted(make_engine, new_project, runner, clock):
+async def test_only_the_projects_deadline_stops_a_unit(make_engine, new_project, runner, clock):
     engine = make_engine([leaf_driver()])
     orch = await new_project(engine)
     await running(orch)  # the deadline clock runs only while the project is Running
     [k] = await spawn_children(orch, 1)
-    clock.advance(601)  # the child's 600 s have passed
+    clock.advance(601)  # the child's 600 s have passed: only a plan, the project has time
     await poke(orch, k)
     await orch.idle()
-    assert runner.calls == []
-    [sig] = orch.state.signals.values()
-    assert "deadline" in sig.detail.lower()
+    assert len(runner.calls) == 1
+    clock.advance(7200)
+    await poke(orch, k)
+    await orch.idle()
+    assert len(runner.calls) == 1
+    [ap] = orch.state.pending_approvals()
+    assert "120 min of 120 min" in ap.request.detail
+    await orch.resolve_approval(ap.id, approved=True)  # no choice: carry on, with half the time again
+    await orch.idle()
+    assert len(runner.calls) == 2
+    [top] = [x for x in orch.state.history if x.type == "budget_topped_up"]
+    assert top.amount == BudgetBundle(cost_usd=0, turns=0, seconds=3600)
 
 
 async def test_rework_paid_from_leftover_then_parent_reserve(make_engine, new_project, runner):
@@ -456,14 +488,16 @@ async def test_rework_paid_from_leftover_then_parent_reserve(make_engine, new_pr
     await orch.append(e.BudgetConsumed(ts=orch.now(), project_id="p-test", unit_id=k, role=Role.LEAF,
                                        amount=BudgetBundle(cost_usd=0.95, turns=45, seconds=100)))
     await orch.idle()
-    reserve_before = s.budgets["u-root"].reserve
+    pot, zero = BudgetBundle(cost_usd=1.0, turns=50, seconds=0), BudgetBundle.zero()
+    await orch.append(e.BudgetPlanned(ts=orch.now(), project_id="p-test", unit_id="u-root", own=zero, pot=pot, cases={},
+                                      unallocated=zero, short=zero, short_minimum=zero, units=[]))
     await orch.append(e.ReworkRouted(ts=orch.now(), project_id="p-test", unit_id="u-root", from_unit_id="u-root",
                                      to_unit_id=k, reason="fix it"))
     await orch.idle()
     [draw] = [x for x in s.recent_events(k) if x.type == "reserve_drawn"]
     assert draw.from_unit_id == "u-root"
     assert draw.amount.cost_usd == pytest.approx(0.10, abs=1e-9) and draw.amount.turns == 2 and draw.amount.seconds == 0
-    assert s.budgets["u-root"].reserve == reserve_before - draw.amount
+    assert s.budgets["u-root"].reserve == pot - draw.amount
 
 
 async def test_no_reserve_draw_when_leftover_covers_rework(make_engine, new_project):
@@ -477,30 +511,33 @@ async def test_no_reserve_draw_when_leftover_covers_rework(make_engine, new_proj
 
 
 # ------------------------------------------------------------------ guards and limit signals
-async def test_split_below_depth_cap_raises_signal_and_does_not_wake_s3(make_engine, new_project):
-    s3 = FnDriver(Role.S3, ["split_proposed"], lambda *a: asyncio.sleep(0))
-    engine = make_engine([s3], settings=Settings(max_depth=1))
+@pytest.mark.parametrize("old_log", [False, True])
+async def test_a_split_past_the_depth_cap_is_refused_and_the_worker_goes_on(make_engine, new_project, runner, tmp_path, old_log):
+    from sutra.vsm.drivers.splits import SplitJudgeDriver
+
+    drivers = [leaf_driver("split_decided"), *([] if old_log else [SplitJudgeDriver()])]
+    engine = make_engine(drivers, settings=Settings(max_depth=1))
     orch = await new_project(engine)
+    await running(orch)
     [k] = await spawn_children(orch, 1)
     proposal = d.SplitProposal(unit_id=k, reason="big", driver=d.ComplexityDriver.TECHNOLOGY,
                                children=[proposed("x", 0.1), proposed("y", 0.1)])
     await orch.append(e.SplitProposed(ts=orch.now(), project_id="p-test", unit_id=k, proposal=proposal))
     await orch.idle()
-    [sig] = orch.state.signals.values()
-    assert sig.trigger == e.AlgedonicTrigger.LIMIT_EXCEEDED and "depth" in sig.detail
-    assert s3.seen == []
-
-
-async def test_split_over_budget_raises_signal(make_engine, new_project):
-    engine = make_engine()
-    orch = await new_project(engine)
-    [k] = await spawn_children(orch, 1, budget=1.0)
-    proposal = d.SplitProposal(unit_id=k, reason="big", driver=d.ComplexityDriver.TECHNOLOGY,
-                               children=[proposed("x", 0.6), proposed("y", 0.6)])
-    await orch.append(e.SplitProposed(ts=orch.now(), project_id="p-test", unit_id=k, proposal=proposal))
-    await orch.idle()
-    [sig] = orch.state.signals.values()
-    assert sig.trigger == e.AlgedonicTrigger.LIMIT_EXCEEDED and "budget" in sig.detail
+    if old_log:  # it asked the user instead, and "continue" led nowhere
+        await orch.append(e.AlgedonicSignalRaised(ts=orch.now(), project_id="p-test", unit_id=k, signal_id="s1",
+                                                  trigger="limit_exceeded", detail="Splitting K would go below the depth cap of 1"))
+        await orch.idle()
+        await orch.resolve_approval("ap-s1", approved=True, choice="continue")
+        await orch.idle()
+        assert runner.calls == []
+        await engine.close()
+        orch = await make_engine(drivers, settings=Settings(max_depth=1)).open_project(str(tmp_path / "p-test"), "p-test")
+        await orch.idle()
+    [no] = [x for x in orch.state.history if isinstance(x, e.SplitDecided)]
+    assert no.verdict.verdict == "reject" and "safety limit" in no.verdict.reason
+    assert not orch.state.pending_approvals() and orch.errors == []
+    assert [c[0].unit_id for c in runner.calls] == [k]  # it goes on as one unit
 
 
 async def test_guard_refuses_units_past_the_depth_cap(make_engine, new_project):
@@ -518,13 +555,13 @@ async def test_guard_refuses_units_past_the_depth_cap(make_engine, new_project):
 async def test_guard_refuses_carving_more_than_available(make_engine, new_project):
     engine = make_engine()
     orch = await new_project(engine)
-    await spawn_children(orch, 1, budget=9.0)  # the root has 8.5 outside its 15% reserve
+    await spawn_children(orch, 1, budget=10.5)  # the root has 10
     s = orch.state
     assert list(s.children["u-root"]) == []
     assert [x.trigger for x in s.signals.values()] == [e.AlgedonicTrigger.LIMIT_EXCEEDED]
 
 
-async def test_guard_sets_the_reserve_and_refuses_widening_policy(make_engine, new_project):
+async def test_guard_gives_a_new_unit_no_reserve_and_refuses_widening_policy(make_engine, new_project):
     from sutra.orchestrator.context import unit_view
 
     engine = make_engine()
@@ -538,7 +575,7 @@ async def test_guard_sets_the_reserve_and_refuses_widening_policy(make_engine, n
     await orch.idle()
     s = orch.state
     assert "u-ok" in s.units and "u-wide" not in s.units and "u-wide" not in s.contracts
-    assert s.budgets["u-ok"].reserve == BudgetBundle(cost_usd=2.0, turns=100, seconds=1200).scaled(0.15)
+    assert s.budgets["u-ok"].reserve == BudgetBundle.zero()
     assert [x.trigger for x in s.signals.values()] == [e.AlgedonicTrigger.POLICY_VIOLATION]
 
 
@@ -760,7 +797,8 @@ async def test_change_requests_wait_for_ready_and_run_in_order(make_engine, new_
     await orch.resolve_approval(ap.id, approved=True)
     await orch.idle()
     assert s.project.status == ProjectStatus.RUNNING
-    assert s.running_change_request().follow_up_id == f1
+    assert s.running_change_requests()[0].follow_up_id == f1
+    await change_done(orch, f"cr-{f1}")
     assert not [a for a in s.pending_approvals() if a.request.kind == e.ApprovalKind.CHANGE_REQUEST]
 
     await orch.append(e.UnitStateChanged(ts=orch.now(), project_id="p-test", unit_id="u-root",
@@ -1084,7 +1122,7 @@ async def test_driver_failure_is_recorded_and_the_user_can_retry_it(make_engine,
         await orch.retry_driver("u-root", 1)
 
 
-async def test_grant_after_leftover_return_is_a_share_of_the_contract(make_engine, new_project, runner):
+async def test_a_reopened_unit_gets_a_share_of_its_contract(make_engine, new_project, runner):
     engine = make_engine([leaf_driver()])
     orch = await new_project(engine)
     await running(orch)
@@ -1096,20 +1134,19 @@ async def test_grant_after_leftover_return_is_a_share_of_the_contract(make_engin
     await orch.idle()
     s = orch.state
     assert s.budgets[k].allocated.turns == 3  # the leftover went back to the parent
-    await poke(orch, k)  # reopened (e.g. a change request) with nothing left: the human is asked
+    await poke(orch, k)  # reopened (e.g. a change request) with nothing left
     await orch.idle()
-    [ap] = s.pending_approvals(k)
-    await orch.resolve_approval(ap.id, approved=True, choice="grant")
-    await orch.idle()
-    drawn = [x for x in s.history if x.type == "reserve_drawn"][-1].amount
-    assert drawn == BudgetBundle(cost_usd=1.0, turns=50, seconds=600).scaled(0.25)  # not a quarter of 3 turns
-    assert list(submissions(orch).values())[-1] == "ok=True None"
+    assert s.budgets[k].allocated.turns == 3 + 13  # a quarter of the contract's 50 turns, not of 3
+    assert list(submissions(orch).values())[-1] == "ok=True None" and not s.signals
 
 
 @pytest.mark.parametrize("detail, kind", [
     ("Bash: rm -rf build is outside the workspace", "destructive"),
     ("PowerShell: Remove-Item -Recurse C:\\x is outside the workspace", "destructive"),
     ("Bash: curl https://example.com", "outbound"),
+    ("Bash: ../../inputs/m1/__pycache__ is in inputs/, the user's attachments: read them, but — `rm -rf ../../inputs/m1/"
+     "__pycache__`", None),  # real L2: the auditor tidied up after itself
+    ("Bash: inputs/m1/brief.pdf is in inputs/, the user's attachments: read them — `rm inputs/m1/brief.pdf`", "destructive"),
     ("Bash: \\\\srv\\share is a network path outside the workspace", "outbound"),
     ("Bash: git push origin main", "outbound"),
     # the sandbox's everyday false positives from a real run are not dangerous
@@ -1125,40 +1162,25 @@ def test_what_counts_as_a_dangerous_blocked_action(detail, kind):
     assert dangerous(detail.split(":")[0], detail) == kind
 
 
-async def test_repeat_low_budget_ask_shows_the_grants_and_puts_stop_first(make_engine, new_project, runner, clock):
-    from sutra.orchestrator import signals
-
+async def test_a_second_budget_question_shows_what_was_added_and_the_failed_criterion(make_engine, new_project, runner):
     engine = make_engine([leaf_driver()])
-    orch = await new_project(engine)
+    orch = await new_project(engine, budget=BudgetBundle(cost_usd=2.0, turns=100, seconds=3600))
     [k] = await spawn_children(orch, 1, budget=1.0)
-    runner.script(k, Role.LEAF, ok(cost=0.95), ok(cost=0.2))
+    runner.script(k, Role.LEAF, ok(cost=1.9), ok(cost=1.0))
     await poke(orch, k)
     await orch.idle()
-    [first] = orch.state.pending_approvals(k)
-    assert first.request.options == ["grant", "deny"] and "Already granted" not in first.request.detail
+    [first] = orch.state.pending_approvals()
+    assert "Added so far" not in first.request.detail
     await orch.append(e.AuditCompleted(ts=orch.now(), project_id="p-test", unit_id=k, result=d.AuditResult(
         unit_id=k, level="unit", passed=False, summary="UI broken", results=[
             d.CriterionResult(criterion_id="a1", passed=True, evidence="ok"),
             d.CriterionResult(criterion_id="fe-a3", passed=False, evidence="the submit button does nothing")])))
-    await orch.resolve_approval(first.id, approved=True, choice="grant")
+    await orch.resolve_approval(first.id, approved=True, choice="add budget")
+    await poke(orch, k)
     await orch.idle()
-    clock.advance(120)
-    await poke(orch, k)  # spends 0.2 of the 0.25 granted: low again
-    await orch.idle()
-    [again] = orch.state.pending_approvals(k)
-    assert again.request.options == ["stop", "grant", "deny"]
-    assert again.request.detail.endswith(
-        "Already granted 1 time, $0.25 and 12 turns in all. Spent $0.20 and 1 turns in the 2 min since the last "
-        "grant. Rework 1 time; last failing criterion fe-a3: the submit button does nothing."), again.request.detail
-    await orch.resolve_approval(again.id, approved=False, choice="stop")
-    await orch.idle()
-    assert orch.state.project.status == ProjectStatus.FAILED
-
-    # a grant longer ago than the window makes the next ask a first ask again
-    clock.advance(signals.REPEAT_WINDOW.total_seconds() + 60)
-    await orch.append(e.ProgressReported(ts=orch.now(), project_id="p-test", unit_id=k, text="later"))
-    await orch.idle()
-    assert signals.repeat_context(orch.state, k) is None
+    [again] = orch.state.pending_approvals()
+    assert "Added so far: $1.00." in again.request.detail
+    assert "Last failed check of K0: fe-a3: the submit button does nothing." in again.request.detail
 
 
 # ------------------------------------------------------------------ one-off sessions (AgentTurn.ephemeral, Q17)
@@ -1260,16 +1282,29 @@ async def test_a_runaway_driver_loop_is_held_by_a_root_signal(make_engine, new_p
     assert s.project.status == ProjectStatus.FAILED
 
 
-async def test_a_busy_loop_with_agent_calls_is_not_a_runaway(make_engine, new_project, runner,
-                                                                                 clock):
+async def test_a_busy_loop_with_agent_calls_is_not_a_runaway_but_stops_for_the_human(make_engine, new_project, runner):
+    from sutra.orchestrator import funding
+
     engine = make_engine([looping_driver(with_call=True)])  # an agent call in every round
+    runner.turns = 3  # bigger calls: the same loop in a third of the rounds
     orch = await new_project(engine)
     [k] = await spawn_children(orch, 1)
-    runner.script(k, Role.LEAF, *[ok() for _ in range(40)], *[fail(RunErrorKind.AUTH)] * 3)
     await poke(orch, k)
     await orch.idle(timeout=10)
+    s = orch.state
     assert len(runner.calls) > 40
-    assert not [x for x in orch.state.signals.values() if x.trigger == e.AlgedonicTrigger.LIMIT_EXCEEDED]
+    assert not [x for x in s.signals.values() if x.trigger == e.AlgedonicTrigger.LIMIT_EXCEEDED]
+    # but it can't drain the project: past three times its contract the human is asked
+    contract, spent = s.contracts[k].budget, s.budgets[k].spent
+    assert funding.over(s, k) and spent.turns <= 3.5 * contract.turns  # the last move was up to a quarter
+    assert not funding.project_low(s, 0.1, orch.now())
+    [ap] = s.pending_approvals("u-root")
+    assert "keeps using budget" in ap.request.title and ap.request.options[0] == funding.ADD
+    before, calls = s.budgets["u-root"].allocated, len(runner.calls)
+    await orch.resolve_approval(ap.id, approved=True, choice=funding.ADD)  # as much as its contract, and it goes on
+    await orch.idle(timeout=10)
+    assert s.budgets["u-root"].allocated.cost_usd == pytest.approx(before.cost_usd + contract.cost_usd)
+    assert len(runner.calls) > calls and len(s.pending_approvals("u-root")) == 1
 
 
 async def test_many_events_spread_over_time_are_not_a_runaway(make_engine, new_project, clock):
@@ -1282,21 +1317,17 @@ async def test_many_events_spread_over_time_are_not_a_runaway(make_engine, new_p
 
 
 # ------------------------------------------------------------------ turns behave like cost (real s3 run 2)
-async def test_low_on_turns_signals_before_zero_and_a_grant_adds_turns(make_engine, new_project, runner):
+async def test_turns_are_moved_like_money(make_engine, new_project, runner):
     engine = make_engine([leaf_driver()])
     orch = await new_project(engine)
     [k] = await spawn_children(orch, 1, budget=1.0)  # 50 turns, $1
     runner.script(k, Role.LEAF, ok(cost=0.01, turns=46))  # plenty of money, 4 turns left
     await poke(orch, k)
     await orch.idle()
-    s = orch.state
-    [ap] = s.pending_approvals(k)
-    assert ap.request.options == ["grant", "deny"]
-    assert ap.request.detail.startswith("K0 has 4 of its 50 turns left (8%)"), ap.request.detail
-    turns_before = s.budgets[k].allocated.turns
-    await orch.resolve_approval(ap.id, approved=True, choice="grant")
+    await poke(orch, k)
     await orch.idle()
-    assert s.budgets[k].allocated.turns == turns_before + 12  # 25% of the contract's 50 turns
+    b = orch.state.budgets[k].allocated
+    assert b.turns == 50 + 21 and b.cost_usd == pytest.approx(1.0) and not orch.state.signals  # 25 turns to go on with
 
 
 async def test_a_call_bigger_than_what_is_left_is_low_even_above_the_share(make_engine, new_project, runner):
@@ -1306,46 +1337,45 @@ async def test_a_call_bigger_than_what_is_left_is_low_even_above_the_share(make_
     orch = await new_project(engine)
     [k] = await spawn_children(orch, 1, budget=1.0)
     runner.script(k, Role.LEAF, ok(cost=0.01, turns=2), ok(cost=0.01, turns=30))  # 18 of 50 left (36%)
-    await poke(orch, k)
-    await orch.idle()
-    assert not orch.state.pending_approvals(k)
-    await poke(orch, k)
-    await orch.idle()
+    for _ in range(2):
+        await poke(orch, k)
+        await orch.idle()
     low = ledger.low_budget(orch.state, k, 0.10)
     assert (low.dimension, low.left, low.peak) == ("turns", 18, 30)
-    [ap] = orch.state.pending_approvals(k)
-    assert "its biggest call took 30 turns" in ap.request.detail
 
 
-async def test_a_grant_leaves_the_parent_half_its_reserve_and_the_parent_is_checked(make_engine, new_project,
-                                                                                   runner):
-    engine = make_engine([leaf_driver()])
-    orch = await new_project(engine)
+async def test_budget_comes_from_the_parent_then_from_finished_units_and_never_from_a_unit_that_needs_it(make_engine, new_project):
+    from sutra.orchestrator import funding, ledger
+    from sutra.orchestrator.context import unit_view
+
+    orch = await new_project(make_engine())
     s = orch.state
-    from sutra.core.protocols import AgentTurn
-    from sutra.orchestrator.metered import EngineUnitRunner
-
-    [k] = await spawn_children(orch, 1, budget=8.0)  # most of the root's money goes to the child: $2 left
-    root_reserve = s.budgets["u-root"].reserve
-    runner.script("u-root", Role.S3, ok(cost=0.55), ok(cost=0.55))  # the root's own work: $0.90 left
-    for _ in range(2):
-        await EngineUnitRunner(orch, "u-root").call(Role.S3, "S3", AgentTurn(prompt="work"))
+    [done, busy, k] = await spawn_children(orch, 3, budget=2.5)
+    sub = "u-sub"
+    await orch.submit(create_children(unit_view(s, done, orch.settings),
+                                      [(sub, proposed("Sub", cost=2.0, turns=30, seconds=300))]))
     await orch.idle()
-    assert not s.pending_approvals("u-root")
-    runner.script(k, Role.LEAF, ok(cost=7.9, turns=10))
-    await poke(orch, k)
+    now = orch.now()
+    await orch.append(e.UnitStateChanged(ts=now, project_id="p-test", unit_id=sub, state=UnitState.DELIVERED),
+                      ledger.charge("p-test", "u-root", Role.S3, cost_usd=0.9, turns=1, duration_ms=0, ts=now),
+                      ledger.charge("p-test", k, Role.LEAF, cost_usd=3.2, turns=1, duration_ms=0, ts=now))
     await orch.idle()
-    [ap] = s.pending_approvals(k)
-    await orch.resolve_approval(ap.id, approved=True, choice="grant")
+    total = funding.spent(s, "cost_usd") + sum(funding.left(s, u, "cost_usd") for u in s.budgets)
+    moves = funding.fund(s, k, now)  # wants $1.25 (half its contract, its biggest call was bigger) and owes $0.70, which the root has paid
+    await orch.append(*moves)
     await orch.idle()
-    [draw] = [x for x in s.history if x.type == "reserve_drawn"]
-    assert draw.amount.cost_usd == pytest.approx(root_reserve.cost_usd / 2)  # capped: the root keeps half
-    # the grant left the root itself low (its pool counts the reserve it gave away): it is asked at once
-    [root_ask] = s.pending_approvals("u-root")
-    assert root_ask.request.detail.startswith("Root has"), root_ask.request.detail
+    left = {u: round(funding.left(s, u, "cost_usd"), 3) for u in s.budgets}
+    assert left[k] == 1.25 and left["u-root"] == 0.45  # half of the root's $0.90: nobody said what its own work needs
+    assert left[sub] == 1.2 and left[busy] == 2.5  # the rest came up from the finished unit, two levels away
+    assert sum(left.values()) + funding.spent(s, "cost_usd") == pytest.approx(total)
+    assert s.budgets[done].delegated.cost_usd >= 0 and s.budgets["u-root"].allocated.cost_usd == 10
+    # more than the project has: nothing moves
+    await orch.append(ledger.charge("p-test", busy, Role.LEAF, cost_usd=6.9, turns=1, duration_ms=0, ts=now))
+    await orch.idle()
+    assert funding.fund(s, busy, now) is None
 
 
-async def test_root_low_on_turns_but_not_money_can_be_granted_turns_and_time(make_engine, new_project, runner):
+async def test_the_root_out_of_turns_but_not_money_is_offered_turns(make_engine, new_project, runner):
     engine = make_engine([leaf_driver()])
     orch = await new_project(engine)
     s = orch.state
@@ -1353,32 +1383,30 @@ async def test_root_low_on_turns_but_not_money_can_be_granted_turns_and_time(mak
     await poke(orch, "u-root")
     await orch.idle()
     [ap] = s.pending_approvals("u-root")
-    assert ap.request.options == ["grant", "continue", "stop"]
-    assert "grant 150 more turns and 30 more minutes (cost stays as set)" in ap.request.detail, ap.request.detail
+    assert '"add budget" adds 300 turns and the work goes on.' in ap.request.detail, ap.request.detail
     before = s.budgets["u-root"].allocated
-    await orch.resolve_approval(ap.id, approved=True, choice="grant")
+    await orch.resolve_approval(ap.id, approved=True, choice="add budget")
     await orch.idle()
-    [top] = [x for x in s.history if x.type == "budget_topped_up"]
-    assert top.change_request_id is None and top.reason
-    after = s.budgets["u-root"].allocated
-    assert (after.turns - before.turns, after.seconds - before.seconds) == (150, 1800)
-    assert after.cost_usd == before.cost_usd  # never money
+    assert s.budgets["u-root"].allocated == before + BudgetBundle(cost_usd=0, turns=300, seconds=0)
 
 
-async def test_root_low_on_money_still_only_continues_or_stops(make_engine, new_project, runner):
-    engine = make_engine([leaf_driver()])
-    orch = await new_project(engine)
-    runner.script("u-root", Role.LEAF, ok(cost=9.5, turns=5))
-    await poke(orch, "u-root")
+async def test_a_grant_still_waiting_from_v01_adds_budget(make_engine, new_project):
+    orch = await new_project(make_engine())
+    await orch.append(e.AlgedonicSignalRaised(ts=orch.now(), project_id="p-test", unit_id="u-root", signal_id="old",
+                                              trigger=e.AlgedonicTrigger.LOW_BUDGET, detail="Root is low"),
+                      e.ApprovalRequested(ts=orch.now(), project_id="p-test", unit_id="u-root", approval_id="ap-old",
+                                          kind=e.ApprovalKind.SIGNAL, title="t", detail="d",
+                                          options=["grant", "continue", "stop"]))
     await orch.idle()
-    [ap] = orch.state.pending_approvals("u-root")
-    assert ap.request.options == ["continue", "stop"]
+    await orch.resolve_approval("ap-old", approved=True, choice="grant")
+    await orch.idle()
+    assert [x.type for x in orch.state.history].count("budget_topped_up") == 1
 
 
 async def test_an_audit_waits_for_the_units_call_in_flight_and_then_sees_its_turns(make_engine, new_project, runner):
     """Real s6b: the leaf submitted mid-call, the S3* audit started at once while that call (13 turns) was still
     running, neither was charged for the other, and the root reached Ready on 25 of its 15 turns. One call at a
-    time per unit: the audit waits for the leaf call to end, sees no turns left, and the project fails."""
+    time per unit: the audit waits for the leaf call to end, sees no turns left, and the human is asked."""
     from sutra.orchestrator import ledger
 
     async def leaf(event, view, runner_):
@@ -1413,14 +1441,14 @@ async def test_an_audit_waits_for_the_units_call_in_flight_and_then_sees_its_tur
     runner.release(("u-root", Role.LEAF))
     await orch.idle()
     assert s.budgets["u-root"].spent.turns == 21
-    [ap] = s.pending_approvals("u-root")  # asked first, with the pool the human set
-    assert ap.request.detail.startswith("Root has 0 of its 15 turns left"), ap.request.detail
+    [ap] = s.pending_approvals("u-root")
+    assert "21 of 15 turns" in ap.request.detail, ap.request.detail
     assert [c[0].role for c in runner.calls] == [Role.LEAF]  # the audit waits for the decision
-    # "continue" on a root with no turns left carries on: it is the grant, never a failure (real p-d444fced)
-    await orch.resolve_approval(ap.id, approved=True, choice="continue")
+    await orch.resolve_approval(ap.id, approved=True, choice="add budget")
     await orch.idle()
-    assert [x.reason for x in s.history if x.type == "budget_topped_up"] == [signals.ROOT_TOP_UP_REASON]
-    assert [c[0].role for c in runner.calls][:2] == [Role.LEAF, Role.S3_STAR]  # the audit ran on the granted turns
+    [top] = [x for x in s.history if x.type == "budget_topped_up"]
+    assert top.amount.turns == 6 + 8  # what was overspent, and half of the 15 again
+    assert [c[0].role for c in runner.calls][:2] == [Role.LEAF, Role.S3_STAR]
     assert s.project.status == ProjectStatus.RUNNING
 
 
@@ -1458,3 +1486,36 @@ async def test_a_change_requests_top_up_survives_a_restart(tmp_path, clock, work
         assert s.project.status == ProjectStatus.RUNNING
     finally:
         await engine2.close()
+
+
+# ------------------------------------------------------------------ open questions end with what they are about (B4)
+async def test_questions_close_when_the_unit_is_final_or_the_project_ends(make_engine, new_project):
+    orch = await new_project(make_engine())
+    s = orch.state
+    [k, other] = await spawn_children(orch, 2)
+    now = orch.now()
+
+    def signal(uid, sid):
+        return e.AlgedonicSignalRaised(ts=now, project_id="p-test", unit_id=uid, signal_id=sid,
+                                       trigger=e.AlgedonicTrigger.REPEATED_AUDIT_FAILURE, detail="d")
+    await orch.append(signal(k, "a"), signal(other, "b"), e.ApprovalRequested(
+        ts=now, project_id="p-test", unit_id="u-root", approval_id="ap-q", kind=e.ApprovalKind.ESCALATION, title="t",
+        detail="d", options=["x"]))
+    await orch.idle()
+    await orch.append(e.UnitStateChanged(ts=now, project_id="p-test", unit_id=k, state=UnitState.FINAL))
+    await orch.idle()
+    assert {a.id for a in s.pending_approvals()} == {"ap-b", "ap-q"}
+    await orch.append(e.ProjectStatusChanged(ts=now, project_id="p-test", status=ProjectStatus.READY))
+    await orch.idle()
+    assert s.pending_approvals() == [] and s.approvals["ap-b"].resolution.choice == "closed"
+    assert s.project.status == ProjectStatus.READY and not s.is_cancelled()  # closing is not a "stop"
+
+
+async def test_a_refused_kill_is_the_agents_to_fix_not_an_alarm(make_engine, new_project):
+    from sutra.workspace.sandbox import KILL_HINT
+    orch = await new_project(make_engine([]))
+    for i in range(6):
+        await orch.append(e.PolicyViolationBlocked(ts=orch.now(), project_id=orch.project_id, unit_id="u-root",
+                                                   tool_name="Bash", detail=f"{KILL_HINT} — `curl localhost; kill $pid`"))
+    await orch.idle()
+    assert not orch.state.signals

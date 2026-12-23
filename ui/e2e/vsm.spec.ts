@@ -50,9 +50,16 @@ test('the root diagram: every role, the Coordinator, a circle per child, the env
   await expect(page.getByTestId('role-leaf')).toHaveCount(0)
 })
 
-test("a unit with no children: one Workers node, and the Coordinator has nothing to coordinate", async ({ page }) => {
+test('a unit that never split: only its Worker, no functions of its own', async ({ page }) => {
   await finished(page, 'p-small')
-  await expect(page.getByTestId('role-leaf')).toBeVisible()
+  await expect(page.getByTestId('role-leaf')).toContainText('It gets its own S2–S5 only if it splits.')
+  for (const r of ['s5', 's4', 's3', 's3*', 's2']) await expect(page.getByTestId(`role-${r}`)).toHaveCount(0)
+})
+
+test('a unit whose split was just approved has its functions, and the Coordinator has nothing to coordinate yet', async ({ page }) => {
+  await finished(page, 'p-vsm', '/at/u-practice')
+  await scrubTo(page, 'p-vsm', { type: 'unit_kind_changed', unit_id: 'u-practice' })
+  for (const r of ['s5', 's4', 's3', 's3*']) await expect(page.getByTestId(`role-${r}`)).toBeVisible()
   await expect(page.getByTestId('role-s2')).toHaveAttribute('data-status', 'dormant')
   await expect(page.getByTestId('role-s2')).toContainText('nothing to coordinate')
 })
@@ -63,9 +70,16 @@ test('role states follow the events: working, waiting on you, just finished', as
   await expect(page.getByTestId('role-s3')).toHaveAttribute('data-status', 'working')
   await expect(page.getByTestId('role-s3')).toContainText('judge split')
   await expect(page.getByTestId('role-s4')).not.toHaveAttribute('data-status', 'working')
-  // A child's own roles light up on its circle.
+  // Practice is still a worker: the root's Strategist acts for it, and its circle has one light.
   await scrubTo(page, 'p-vsm', { type: 'agent_call_started', unit_id: 'u-practice', role: 's4' })
-  await expect(page.getByTestId('unit-u-practice').locator('[data-role="s4"]')).toHaveAttribute('data-status', 'working')
+  await expect(page.getByTestId('role-s4')).toHaveAttribute('data-status', 'working')
+  await expect(page.getByTestId('role-s4').getByTestId('role-about')).toHaveText('about S1.2')
+  await expect(page.getByTestId('unit-u-practice').locator('[data-role]')).toHaveCount(1)
+  await expect(page.getByTestId('vsm-view')).toContainText('3 workers')
+  // Once it has split, its own functions light up on its circle.
+  await scrubTo(page, 'p-vsm', { type: 'agent_call_started', unit_id: 'u-practice', role: 's2' })
+  await expect(page.getByTestId('unit-u-practice').locator('[data-role="s2"]')).toHaveAttribute('data-status', 'working')
+  await expect(page.getByTestId('vsm-view')).toContainText('3 units, 1 viable')
 
   await scrubTo(page, 'p-vsm', { type: 'approval_requested', approval_id: 'ap-fetch' })
   await expect(page.getByTestId('vsm-you')).toContainText('1')
@@ -133,7 +147,7 @@ test('drill in: a child circle opens its diagram, the crumbs lead back to the ro
   await finished(page, 'p-vsm')
   await page.getByTestId('unit-u-practice').click()
   await expect(page).toHaveURL(/#\/p\/p-vsm\/at\/u-practice/)
-  await expect(page.getByTestId('vsm-title')).toHaveText('Practice')
+  await expect(page.getByTestId('vsm-title')).toHaveText('S1.2 Practice')
   await expect(page.getByTestId('crumb-u-root')).toHaveText('Root')
   for (const u of ['u-quiz', 'u-cards']) await expect(page.getByTestId(`unit-${u}`)).toBeVisible()
   await expect(page.getByTestId('unit-u-notes')).toHaveCount(0)
@@ -159,11 +173,11 @@ test('the mini-map: the whole tree, the open unit marked, a click opens that uni
 
 test('scrubbing back before an open unit existed shows its nearest ancestor', async ({ page }) => {
   await finished(page, 'p-vsm', '/at/u-quiz')
-  await expect(page.getByTestId('vsm-title')).toHaveText('Quiz')
+  await expect(page.getByTestId('vsm-title')).toHaveText('S1.2.1 Quiz')
   await scrubTo(page, 'p-vsm', { type: 'unit_created', unit_id: 'u-practice' })
-  await expect(page.getByTestId('vsm-title')).toHaveText('Practice')
+  await expect(page.getByTestId('vsm-title')).toHaveText('S1.2 Practice')
   await (await w(page)).evaluate((s) => s.setCursor('p-vsm', null))
-  await expect(page.getByTestId('vsm-title')).toHaveText('Quiz')
+  await expect(page.getByTestId('vsm-title')).toHaveText('S1.2.1 Quiz')
 })
 
 test('the mini-map holds all 50 units of the big organisation', async ({ page }) => {

@@ -1,6 +1,8 @@
 """No leaf turn ends in silence: LeafWatchDriver (continue turns, then an escalation) and the
 leaf's own "blocked" report."""
 
+import pytest
+
 from sutra.core import events as ev
 from sutra.core.documents import Contract
 from sutra.core.domain import ProjectStatus, Role, UnitKind
@@ -145,6 +147,31 @@ async def test_nothing_to_do_when_it_submitted_or_waits_on_something():
         r = ScriptedRunner()
         assert await d(LeafWatchDriver).handle(leaf_call(h), view(h), r) == [], wait
         assert r.calls == [], wait
+
+
+async def test_a_low_budget_card_is_nothing_to_wait_for():
+    h = started()
+    h.add(ev.ApprovalRequested, "u-fe", approval_id="ap-s1", kind=ApprovalKind.SIGNAL, title="t", detail="d")
+    r = ScriptedRunner().add("continue work", MORE)  # its answer wakes nobody, so the unit goes on by itself
+    await d(LeafWatchDriver).handle(leaf_call(h), view(h), r)
+    assert r.purposes() == ["continue work"]
+
+
+@pytest.mark.parametrize("answer", ["budget", "human"])
+async def test_an_answer_that_came_during_the_turn_starts_the_next_one_itself(answer):
+    h = started()
+    h.add(ev.AgentCallStarted, "u-fe", call_id="c", role=Role.LEAF, session_id="s", model="m", purpose="start work")
+    if answer == "budget":
+        h.add(ev.BudgetRequested, "u-fe", request_id="br", amount=budget(1, 10, 0), reason="r")
+        h.add(ev.BudgetRequestDecided, "u-fe", request_id="br", granted=None, reason="no", decided_by="u-root")
+    else:
+        h.add(ev.ApprovalRequested, "u-fe", approval_id=f"{STUCK_PREFIX}u-fe-9", kind=ApprovalKind.ESCALATION, title="t", detail="d")
+        h.add(ev.ApprovalResolved, None, approval_id=f"{STUCK_PREFIX}u-fe-9", approved=True, note="Use the example")
+    ended = h.add(ev.ProgressReported, "u-fe", text="Leaf's report: [needs_more_turns] asked")
+    assert await d(LeafWatchDriver).handle(ended, view(h), ScriptedRunner()) == []  # the answer's turn is on its way
+    r = ScriptedRunner().add("continue work", MORE)
+    await d(LeafWatchDriver).handle(leaf_call(h, "budget decided"), view(h), r)
+    assert r.purposes() == ["continue work"]
 
 
 async def test_only_turn_markers_wake_it_and_non_leaves_are_ignored():

@@ -82,3 +82,7 @@ def test_repeated_audit_failures_go_to_the_parent_while_its_reviews_last():
     hr = History()
     hr.unit(unit("u-root", title="Root"))
     assert redundant_signal(hr.events, "u-root", RAF, FIXED_TS) is None
+
+
+def test_low_budget_is_sutras_own_business():
+    assert "moves budget to you" in redundant_signal(org().events, "u-fe", AlgedonicTrigger.LOW_BUDGET, FIXED_TS)

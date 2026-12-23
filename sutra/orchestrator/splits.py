@@ -2,7 +2,7 @@
 
 Used for an approved (or countered) split, for the approved intake design (the root's first
 structure is a SplitProposal) and for a change request routed to a new child. The engine
-creates, for each proposed child: the unit, its budget carved from the parent with a reserve,
+creates, for each proposed child: the unit, its budget (`core/allocation.plan` says how much),
 its contract, and the interfaces between the children, with proposal keys rewritten to unit
 ids. The result still goes through the guards (depth cap, budget, policy narrowing).
 
@@ -24,8 +24,11 @@ import re
 from datetime import datetime
 
 from sutra.core import events as e
-from sutra.core.documents import Contract, InterfaceSpec, Policy, PolicyLayerKind, ProposedChild, SplitProposal
-from sutra.core.domain import BudgetBundle, UnitKind
+from sutra.core.allocation import plan, why
+from sutra.core.documents import (
+    Contract, InterfaceSpec, Policy, PolicyLayerKind, ProposedChild, ResourceEstimate, SplitProposal,
+)
+from sutra.core.domain import BudgetBundle, Role, UnitKind, UnitState
 from sutra.store.projection import ProjectState
 
 
@@ -65,17 +68,19 @@ def plan_children(children: list[ProposedChild], taken: set[str]
 
 def child_events(state: ProjectState, parent_id: str, children: list[ProposedChild], ts: datetime,
                  taken: set[str], interfaces: list[InterfaceSpec] | None = None,
-                 planned: list[tuple[ProposedChild, str]] | None = None,
+                 planned: list[tuple[ProposedChild, str]] | None = None, *, by: tuple[str, Role], reason: str,
+                 fallback: float, extra: BudgetBundle | None = None, own_work: ResourceEstimate | None = None,
                  ) -> tuple[list[e.EventBase], dict[str, str]]:
-    """UnitCreated + BudgetAllocated + ContractSigned per child. Returns the events and the names map
-    (see `plan_children`). `interfaces`, already naming unit ids, fill in each contract's provides
-    and consumes."""
+    """BudgetPlanned, then UnitCreated + EstimateRecorded (when it has one: `by` a unit's role, for `reason`) +
+    BudgetAllocated + ContractSigned per child. Returns the events and the names map (see `plan_children`).
+    `interfaces`, already naming unit ids, fill in each contract's provides and consumes. `extra`: what the parent gets
+    for this first. Without its own estimate it keeps `fallback` of what it has."""
     pid = state.project.id
     parent = state.units[parent_id]
     names: dict[str, str] = {}
     if planned is None:
         planned, names = plan_children(children, taken)
-    out: list[e.EventBase] = []
+    kids: dict[str, ProposedChild] = {}
     for child, uid in planned:
         provides, consumes = list(child.provides), list(child.consumes)
         for spec in interfaces or []:
@@ -83,20 +88,35 @@ def child_events(state: ProjectState, parent_id: str, children: list[ProposedChi
                 provides.append(spec.id)
             if uid in spec.consumers and spec.id not in consumes:
                 consumes.append(spec.id)
-        child = child.model_copy(update={"provides": provides, "consumes": consumes})
+        kids[uid] = child.model_copy(update={"provides": provides, "consumes": consumes})
+    grants = plan(state.history, parent_id, state.budgets[parent_id].remaining + (extra or BudgetBundle.zero()), kids,
+                  own_work, fallback=fallback,
+                  running=[k for k in state.children.get(parent_id, []) if state.units[k].state == UnitState.WORKING])
+    out: list[e.EventBase] = [e.BudgetPlanned(
+        ts=ts, project_id=pid, unit_id=parent_id, **grants.amounts,
+        units=[e.PlannedUnit(unit_id=uid, estimate=c.estimate, grant=grants.grants[uid],
+                             reason=why(c.estimate, grants.grants[uid])) for uid, c in kids.items()])]
+    for uid, child in kids.items():
+        budget = grants.grants[uid].model_copy(update={"seconds": child.budget.seconds})
         out.append(e.UnitCreated(ts=ts, project_id=pid, unit_id=uid, parent_id=parent_id, depth=parent.depth + 1,
                                  title=child.title, path=f"{parent.path}/{uid}",
                                  policy=child_policy(state.policies[parent_id], child.goal)))
-        out.append(e.BudgetAllocated(ts=ts, project_id=pid, unit_id=uid, from_unit_id=parent_id, amount=child.budget,
-                                     reserve=BudgetBundle.zero()))  # the guard sets the reserve
+        if child.estimate is not None:
+            out.append(e.EstimateRecorded(ts=ts, project_id=pid, unit_id=uid, estimate=child.estimate, by_unit_id=by[0],
+                                          by_role=by[1], reason=reason))
+        out.append(e.BudgetAllocated(ts=ts, project_id=pid, unit_id=uid, from_unit_id=parent_id, amount=budget,
+                                     reserve=BudgetBundle.zero()))
         out.append(e.ContractSigned(ts=ts, project_id=pid, unit_id=uid, contract=Contract(
-            id=f"k-{uid}", unit_id=uid, goal=child.goal, acceptance=child.acceptance, budget=child.budget,
+            id=f"k-{uid}", unit_id=uid, goal=child.goal, reader=child.reader, acceptance=child.acceptance, budget=budget,
             provides=list(child.provides), consumes=list(child.consumes), inputs=list(child.inputs))))
     return out, names
 
 
-def split_events(state: ProjectState, proposal: SplitProposal, ts: datetime) -> list[e.EventBase]:
+def split_events(state: ProjectState, proposal: SplitProposal, ts: datetime, by: tuple[str, Role] | None = None, *,
+                 fallback: float, extra: BudgetBundle | None = None) -> list[e.EventBase]:
+    """`by`: whose plan this is, when it isn't the splitting unit's own S3."""
     parent_id = proposal.unit_id
+    by = by or (parent_id, Role.S3)
     taken = set(state.units)
     out: list[e.EventBase] = []
     if state.units[parent_id].kind != UnitKind.VIABLE:
@@ -104,7 +124,13 @@ def split_events(state: ProjectState, proposal: SplitProposal, ts: datetime) -> 
     planned, names = plan_children(list(proposal.children), taken)
     parent_path = state.units[parent_id].path
     interfaces = [_rewrite(spec, names, parent_path) for spec in proposal.interfaces]
-    created, _ = child_events(state, parent_id, list(proposal.children), ts, taken, interfaces, planned)
+    created, _ = child_events(state, parent_id, list(proposal.children), ts, taken, interfaces, planned,
+                              by=by, reason=proposal.reason, fallback=fallback, extra=extra,
+                              own_work=proposal.own_work)
+    if proposal.own_work is not None:
+        out.append(e.EstimateRecorded(ts=ts, project_id=state.project.id, unit_id=parent_id, estimate=proposal.own_work,
+                                      own_work=True, by_unit_id=by[0], by_role=by[1], reason=proposal.reason,
+                                      revises=e.last_estimate(state.history, parent_id)))
     out += created
     for spec in interfaces:
         out.append(e.InterfaceRegistered(ts=ts, project_id=state.project.id, unit_id=parent_id, interface=spec))

@@ -157,6 +157,8 @@ def event_title(state: ProjectState, ev: e.EventBase) -> str:
             return f"Audit of {_unit_title(state, r.unit_id)} · {_audit_line(r)}"
         case e.ReworkRouted(to_unit_id=to):
             return f"Rework routed to {_unit_title(state, to)}"
+        case e.RoleSplit(role=role, split=split):
+            return f"{ROLE_LABEL.get(role, role)} split its {ev.purpose} into {len(split.parts)} parts, by {split.axis}"
         case e.DeliverableSubmitted():
             return f"{t} submitted its deliverable"
     return ev.type.replace("_", " ").capitalize()
@@ -190,7 +192,7 @@ def _worst(a: str | None, b: str | None) -> str | None:
 
 def _is_split_event(ev: e.EventBase) -> bool:
     match ev:
-        case e.SplitProposed() | e.StructureWritten():
+        case e.SplitProposed() | e.StructureWritten() | e.RoleSplit():
             return True
         case e.SplitDecided(verdict=v):
             return v.verdict.value in ("approve", "counter")

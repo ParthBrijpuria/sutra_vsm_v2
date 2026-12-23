@@ -54,7 +54,7 @@ sutra_vsm_2/
 6. **Tests come with the code.** `uv run pytest tests/<area>` (or `npm test` in `ui/`) must pass before every commit.
 7. **Use the glossary words** in code names, UI text and logs (unit, leaf unit, contract, budget bundle, change request…).
 8. **Nothing beyond this blueprint.** If something seems necessary, raise it instead.
-9. **Saving Claude usage:** purely mechanical work may go to the Antigravity CLI (`agy`) under the rules in [docs/agy.md](docs/agy.md). **All logical work is done by Opus** (the user's rule), and every line agy writes is reviewed and committed by the thread itself.
+9. **Saving Claude usage:** purely mechanical work may go to the Antigravity CLI (`agy`). **All logical work is done by Opus** (the user's rule), and every line agy writes is reviewed and committed by the thread itself.
 10. **Never `git stash`, `git reset` or `git checkout -- .`** in this shared folder: it would take other threads' uncommitted work with it.
 11. **Check before you Write a new file, and commit new files early.** Untracked files are not in git, so overwriting another thread's new file destroys it.
 
@@ -85,7 +85,7 @@ Run real `claude` commands on this machine and record exactly how each of these 
 Anything that turns out impossible is written down with the fallback chosen, and DESIGN_DECISIONS.md is updated.
 
 ### 0.3 Contracts in `sutra/core/` (pydantic models; the source of truth)
-- **Domain:** `Project`, `Unit` (id, parent_id, depth, state, goal, identity, checks per level), `UnitState` (Working, Delivered, Accepted, Final), project status (Intake, Running, Ready, Failed), `BudgetBundle` (cost_usd, turns, deadline) with carve and reserve helpers.
+- **Domain:** `Project`, `Unit` (id, parent_id, depth, state, goal, identity, checks per level), `UnitState` (Working, Delivered, Accepted, Final), project status (Intake, Running, Ready, Failed), `BudgetBundle` (cost_usd, turns, seconds: an estimate against the project's deadline).
 - **Documents:** `IdentityStatement` + `Tascoi`, `Contract`, `AcceptanceCriterion`, `SplitProposal`, `RubricVerdict` (score per factor, verdict approve/reject/counter, reason, counter-proposal), `InterfaceSpec`, `BoardDecision`, `AuditResult`, `DeliverableManifest`, `FollowUp` (question or change request), `ChangeRequest`, `PolicyLayer` (organisation, goal brief, child identity) with a `narrows(parent)` check.
 - **Event catalog:** one typed event per fact, for example `ProjectCreated`, `IntakeQuestionAsked`, `IdentityProposed`, `IdentityApproved`, `UnitCreated`, `ContractSigned`, `SplitProposed`, `SplitDecided`, `UnitStateChanged`, `InterfacePublished`, `BoardDecisionPosted`, `ConflictRaised`, `ConflictResolved`, `AuditCompleted`, `ReworkRouted`, `BudgetConsumed`, `BudgetReturned`, `AlgedonicSignalRaised`, `ApprovalRequested`, `ApprovalResolved`, `PermissionRequested`, `PermissionResolved`, `AgentCallStarted`, `AgentCallFinished`, `RateLimitPaused`, `RateLimitResumed`, `FollowUpReceived`, `FollowUpClassified`, `ChangeRequestQueued`, `WorkspaceSnapshotted`, `DeliverableManifestWritten`, `ProjectStatusChanged`. Each event carries `project_id`, `unit_id?`, `seq`, `ts`, `payload`.
 - **Protocols:**
@@ -130,7 +130,7 @@ Anything that turns out impossible is written down with the fallback chosen, and
 ### Thread 1: Engine (`sutra/store`, `sutra/orchestrator`, `sutra/api`, `sutra/cli.py`)
 - **Event store:** SQLite in `<workspace>/.sutra/sutra.db`, append-only `events` table, projections (projects, units, contracts, budgets, approvals), subscribe for live streaming, **full replay after a crash** (Q39).
 - **Orchestrator loop:** event-driven, no timers (Q38). It turns events into role invocations through `RoleDriver`s, keeps a job queue with a **global concurrency cap** (default 4, Q18), and handles pause, resume and cancel for the whole project or a single unit (Q29).
-- **Budget ledger:** carve budgets from the parent, keep a 15% reserve, charge each call's reported cost and turns, check deadlines, return leftovers, pay rework from the child's leftovers and then the parent's reserve (Q9, Q24, Q31).
+- **Budget ledger:** carve cost and turns from the parent by estimate, keep the parent's protected amount, charge each call's reported cost and turns, check the project's deadline, return leftovers, pay rework from the child's leftovers and then the parent's shared contingency (Q9, Q24, Q31).
 - **Limits and signals:** depth cap 3; the five algedonic triggers with thresholds from settings (Q21); approval queue for permissions, escalations, intake, change requests and signals, with the scopes once, unit, run (Q33).
 - **Rate limits:** pause the whole queue, publish the resume time, resume automatically; retry failed calls twice with backoff (Q54).
 - **Follow-up queue:** questions are answered immediately; change requests wait as cards until the project is Ready, then run in order (Q62).

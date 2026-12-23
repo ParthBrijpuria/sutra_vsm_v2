@@ -1,6 +1,6 @@
 [project]
 name = "sutra-vsm"
-version = "0.1.0"
+version = "0.2.0.dev0"
 description = "A self-organising multi-agent system built on Stafford Beer's Viable System Model"
 readme = "README.md"
 requires-python = ">=3.12"

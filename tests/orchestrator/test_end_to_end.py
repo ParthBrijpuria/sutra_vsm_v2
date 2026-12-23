@@ -23,7 +23,7 @@ async def test_project_creation_events(make_engine, new_project):
     assert s.project.status == ProjectStatus.INTAKE
     assert s.project.root_unit_id == "u-root" and s.root.depth == 0
     b = s.budgets["u-root"]
-    assert b.allocated == BUDGET and b.reserve == BUDGET.scaled(0.15)
+    assert b.allocated == BUDGET and b.available == BUDGET
     assert s.policies["u-root"].narrows(s.goal_brief) and s.policies["u-root"].narrows(s.organisation_policy)
 
 
@@ -56,11 +56,11 @@ async def test_scripted_project_end_to_end(make_engine, new_project, runner, wor
         spent = s.budgets[uid].spent
         calls = [c for c in runner.calls if c[0].unit_id == uid]
         assert spent.turns == len(calls) and abs(spent.cost_usd - 0.01 * len(calls)) < 1e-9
-    # children carved 2.0 each with a 15% reserve, then returned their leftovers when accepted
+    # children got 2.0 each, then returned their leftovers when accepted
     a = s.budgets["u-a"]
-    assert a.reserve == BudgetBundle(cost_usd=2.0, turns=100, seconds=1200).scaled(0.15)
+    assert a.reserve == BudgetBundle.zero()
     assert abs(a.allocated.cost_usd - a.spent.cost_usd) < 1e-9  # leftover returned
-    assert (a.allocated.turns, a.allocated.seconds) == (a.spent.turns, a.spent.seconds)
+    assert (a.allocated.turns, a.allocated.seconds) == (a.spent.turns, 1200)  # time is not handed back
     assert s.budgets["u-root"].delegated.cost_usd < 4.0
 
     # a question is answered at once; a change request is queued, approved and run

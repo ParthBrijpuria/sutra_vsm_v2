@@ -27,6 +27,8 @@ elif mode == "error":
                       "result": "Rate limit reached", "session_id": sid}))
     sys.exit(1)
 elif mode == "sleep":
+    print(json.dumps({"type": "assistant", "message": {"model": "m", "content": [], "usage": {
+        "input_tokens": 5, "cache_read_input_tokens": 700, "cache_creation_input_tokens": 60}}}), flush=True)
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     if log:
         with open(log, "a", encoding="utf-8") as f:
@@ -46,6 +48,27 @@ elif mode == "spawn":  # a turn that starts a background server and ends without
             f.write(json.dumps({"child_pid": child.pid}) + "\n")
     time.sleep(0.5)
     print(json.dumps({"type": "result", "is_error": False, "result": "server started", "session_id": sid,
+                      "total_cost_usd": 0.001, "num_turns": 1}))
+elif mode == "left_open":  # answers, then never exits: a program the agent started is still open and holds the pipes
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True)
+    print(json.dumps({"type": "result", "is_error": False, "result": "submitted", "session_id": sid,
+                      "total_cost_usd": float(os.environ.get("FAKE_CLAUDE_TOTAL", "0.5")), "num_turns": 12,
+                      "duration_ms": 240000}), flush=True)
+    if log:
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"child_pid": child.pid}) + "\n")
+    time.sleep(120)
+elif mode == "rounds":  # a background command ends after the answer: a second round with its own result line
+    for text, turns, ms, total in (("first", 12, 240000, 0.50), ("second", 2, 3000, 0.51)):
+        print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}), flush=True)
+        time.sleep(1.5)  # longer than the test's grace: a round under way must not be cut off
+        print(json.dumps({"type": "result", "is_error": False, "result": text, "session_id": sid,
+                          "total_cost_usd": total, "num_turns": turns, "duration_ms": ms}), flush=True)
+elif mode == "total":
+    print(json.dumps({"type": "result", "is_error": False, "result": "ok", "session_id": sid,
+                      "total_cost_usd": float(os.environ["FAKE_CLAUDE_TOTAL"]), "num_turns": 1}))
+elif mode == "env":
+    print(json.dumps({"type": "result", "is_error": False, "result": json.dumps(dict(os.environ)), "session_id": sid,
                       "total_cost_usd": 0.001, "num_turns": 1}))
 elif mode == "dup":  # the session already exists (a retried first turn)
     if "--session-id" in args:

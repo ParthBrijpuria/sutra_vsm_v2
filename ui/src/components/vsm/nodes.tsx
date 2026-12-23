@@ -4,7 +4,7 @@ import type { Node, NodeProps } from '@xyflow/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Hand, User } from 'lucide-react'
 import type { Role } from '@/contracts/types'
-import { ROLE_INFO, ROLE_ORDER, ancestry, pendingCount, roleView, type RoleView, type Tone } from '@/model/vsm'
+import { FRESH_EVENTS, ROLE_INFO, ROLE_ORDER, ancestry, pendingCount, roleView, type RoleView, type Tone } from '@/model/vsm'
 import type { ApprovalModel, SutraState } from '@/model/state'
 import { FileChip } from '@/components/common/file-chip'
 import { STATE_LABEL } from '@/model/labels'
@@ -28,9 +28,9 @@ export const TONE_COLOR: Record<Tone, string> = {
 
 type Sized = { w: number; h: number }
 export type YouNodeT = Node<Sized, 'you'>
-export type RoleNodeT = Node<Sized & { role: Role }, 'role'>
-export type BandNodeT = Node<Sized, 'band'>
-export type FrameNodeT = Node<Sized & { count: number; enter?: boolean }, 'frame'>
+export type RoleNodeT = Node<Sized & { role: Role; worker?: boolean; enter?: boolean }, 'role'>
+export type BandNodeT = Node<Sized & { enter?: boolean }, 'band'>
+export type FrameNodeT = Node<Sized & { count: number; viable?: number; enter?: boolean }, 'frame'>
 export type ChildNodeT = Node<Sized & { unitId: string; enter?: { dx: number; dy: number } | null }, 'child'>
 export type EnvNodeT = Node<Sized, 'env'>
 
@@ -169,6 +169,18 @@ export const YouNode = memo(function YouNode({ data }: NodeProps<YouNodeT>) {
 
 // ------------------------------------------------------------------ roles (S5, S4, S3, S3*, and a leaf unit's Workers)
 
+/** The five functions appear one after another when the unit becomes a viable system. */
+function enterProps(on: boolean | undefined, role: Role) {
+  // animate stays set after the entrance, so a quick next change can't freeze a node half-faded.
+  return { initial: on ? { opacity: 0, scale: 0.86 } : false, animate: { opacity: 1, scale: 1 }, transition: { duration: 0.45, delay: 0.08 * ROLE_ORDER.indexOf(role), ease: [0.2, 0.8, 0.2, 1] as const } }
+}
+
+/** "about S1.2": a call this unit's function makes about another unit. */
+function About({ state, at, unitId }: { state: SutraState; at: string; unitId: string | undefined }) {
+  if (!unitId || unitId === at) return null
+  return <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px text-[10.5px] font-medium text-muted-foreground" data-testid="role-about">about {unitCode(state, unitId) ?? state.units[unitId]?.title ?? unitId}</span>
+}
+
 export const RoleNode = memo(function RoleNode({ data }: NodeProps<RoleNodeT>) {
   const { state, at, onRole, selectedRole, live, now, lastStep, preview } = useVsm()
   const v = useFreshOutcome(planned(roleView(state, at, data.role), preview), live)
@@ -176,8 +188,9 @@ export const RoleNode = memo(function RoleNode({ data }: NodeProps<RoleNodeT>) {
   const step = v.call ? lastStep(v.call.callId) : null
   const glow = v.status === 'working'
   const selected = selectedRole === data.role
+  if (data.worker) return <WorkerNode data={data} v={v} />
   return (
-    <div className="relative" style={{ width: data.w, height: data.h }} data-testid={`role-${data.role}`} data-status={v.status}>
+    <motion.div className="relative" style={{ width: data.w, height: data.h }} data-testid={`role-${data.role}`} data-status={v.status} {...enterProps(data.enter, data.role)}>
       <Glow on={glow} color="var(--state-working)" radius="rounded-[16px]" />
       <Flash id={data.role} radius="rounded-[14px]" />
       <Clickable label={`${info.name} (${info.code}): ${v.status}`} onClick={() => onRole(data.role)} disabled={preview} pressed={selected} className="rounded-xl">
@@ -194,6 +207,7 @@ export const RoleNode = memo(function RoleNode({ data }: NodeProps<RoleNodeT>) {
             <StatusDot v={v} />
             <span className="text-[13.5px] font-semibold tracking-[-0.01em]">{info.name}</span>
             <span className="font-mono text-[10.5px] text-faint">{info.code}</span>
+            {v.status === 'working' && <About state={state} at={at} unitId={v.call?.aboutUnitId} />}
             {v.status === 'working' && v.call && (
               <span className="tabular ml-auto text-[11px] text-muted-foreground">
                 {elapsed(now - Date.parse(v.call.startedTs))}
@@ -218,9 +232,69 @@ export const RoleNode = memo(function RoleNode({ data }: NodeProps<RoleNodeT>) {
           )}
         </div>
       </Clickable>
-    </div>
+    </motion.div>
   )
 })
+
+/**
+ * A worker's own node: its work, its contract, the brief from its parent,
+ * and no functions of its own until its split is approved.
+ */
+function WorkerNode({ data, v }: { data: RoleNodeT['data']; v: RoleView }) {
+  const { state, at, onRole, selectedRole, now, lastStep, preview } = useVsm()
+  const u = state.units[at]
+  const step = v.call ? lastStep(v.call.callId) : null
+  const brief = u?.policy?.scope?.trim()
+  const byOther = v.call && v.call.role !== 'leaf' ? ROLE_INFO[v.call.role] : null
+  return (
+    <div className="relative" style={{ width: data.w, height: data.h }} data-testid="role-leaf" data-worker data-status={v.status}>
+      <Glow on={v.status === 'working'} color="var(--state-working)" radius="rounded-[16px]" />
+      <Flash id="leaf" radius="rounded-[14px]" />
+      <Clickable label={`Worker: ${v.status}`} onClick={() => onRole('leaf')} disabled={preview} pressed={selectedRole === 'leaf'} className="rounded-xl">
+        <div
+          className={cn(
+            'flex h-full flex-col justify-center gap-1 rounded-xl border bg-card px-4 shadow-xs transition-[border-color,box-shadow] duration-300',
+            v.status === 'waiting' && 'border-blocked/70',
+            selectedRole === 'leaf' && 'ring-2 ring-foreground/70 ring-offset-2 ring-offset-background',
+            !preview && 'hover:border-foreground/25',
+          )}
+        >
+          <div className="flex items-center gap-2">
+            <StatusDot v={v} />
+            <span className="text-[13.5px] font-semibold tracking-[-0.01em]">Worker</span>
+            <span className="font-mono text-[10.5px] text-faint">S1</span>
+            {byOther && v.status === 'working' && <span className="font-mono text-[10.5px] text-muted-foreground">{byOther.code} {byOther.name}</span>}
+            {v.status === 'working' && v.call && (
+              <span className="tabular ml-auto text-[11px] text-muted-foreground">
+                {elapsed(now - Date.parse(v.call.startedTs))}
+                <span className="ml-1.5 text-faint">{v.call.model}</span>
+              </span>
+            )}
+          </div>
+          <div className="flex min-w-0 pl-4">
+            <RoleLine v={v} purpose="A worker. It gets its own S2–S5 only if it splits." />
+          </div>
+          {step && v.status === 'working' && (
+            <div className="flex min-w-0 items-baseline gap-1.5 pl-4 font-mono text-[10.5px] text-muted-foreground" data-testid="role-step" title={step.summary}>
+              <span className="text-faint" aria-hidden>›</span>
+              <span className="min-w-0 truncate">{step.summary}</span>
+            </div>
+          )}
+          {u?.contract?.goal && (
+            <div className="truncate pl-4 text-[11.5px] text-muted-foreground" title={u.contract.goal}>
+              <span className="font-medium text-foreground/80">Contract</span> · {u.contract.goal}
+            </div>
+          )}
+          {brief && (
+            <div className="truncate pl-4 text-[11.5px] text-muted-foreground" title={brief}>
+              <span className="font-medium text-foreground/80">Brief from the parent (S5)</span> · {brief}
+            </div>
+          )}
+        </div>
+      </Clickable>
+    </div>
+  )
+}
 
 // ------------------------------------------------------------------ the Coordinator band
 
@@ -232,7 +306,7 @@ export const BandNode = memo(function BandNode({ data }: NodeProps<BandNodeT>) {
   const conflicts = Object.values(state.conflicts).filter((c) => c.at === at)
   const open = conflicts.filter((c) => !c.resolution).length
   return (
-    <div className="relative" style={{ width: data.w, height: data.h }} data-testid="role-s2" data-status={v.dormant ? 'dormant' : v.status}>
+    <motion.div className="relative" style={{ width: data.w, height: data.h }} data-testid="role-s2" data-status={v.dormant ? 'dormant' : v.status} {...enterProps(data.enter, 's2')}>
       <Glow on={v.status === 'working'} color="var(--state-working)" radius="rounded-[16px]" />
       <Flash id="s2" radius="rounded-[14px]" />
       <Clickable label={`${info.name} (${info.code}): ${v.dormant ? 'nothing to coordinate' : v.status}`} onClick={() => onRole('s2')} disabled={preview} pressed={selectedRole === 's2'} className="rounded-xl">
@@ -259,11 +333,18 @@ export const BandNode = memo(function BandNode({ data }: NodeProps<BandNodeT>) {
           )}
         </div>
       </Clickable>
-    </div>
+    </motion.div>
   )
 })
 
 // ------------------------------------------------------------------ the Workers frame and the Environment strip
+
+/** "2 workers", or "3 units, 1 viable" once some have split. */
+export function workersLabel(count: number, viable: number): string {
+  if (!count) return 'this unit does the work itself'
+  if (!viable) return `${count} ${count === 1 ? 'worker' : 'workers'}`
+  return `${count} ${count === 1 ? 'unit' : 'units'}, ${viable} viable`
+}
 
 export const FrameNode = memo(function FrameNode({ data }: NodeProps<FrameNodeT>) {
   return (
@@ -271,7 +352,7 @@ export const FrameNode = memo(function FrameNode({ data }: NodeProps<FrameNodeT>
       <div className="flex items-baseline gap-2 px-4 pb-3">
         <span className="text-[12px] font-semibold">Workers</span>
         <span className="font-mono text-[10.5px] text-faint">S1</span>
-        <span className="text-[11.5px] text-muted-foreground">{data.count ? `${data.count} ${data.count === 1 ? 'unit, a whole system' : 'units, each a whole system'} of its own` : 'this unit does the work itself'}</span>
+        <span className="text-[11.5px] text-muted-foreground">{workersLabel(data.count, data.viable ?? 0)}</span>
       </div>
     </div>
   )
@@ -356,14 +437,17 @@ export const ChildNode = memo(function ChildNode({ data }: NodeProps<ChildNodeT>
   const { state, onChild, highlight, preview } = useVsm()
   const u = state.units[data.unitId]
   if (!u) return null
-  const views = ROLE_ORDER.map((r) => planned(roleView(state, u.id, r), preview))
+  // A viable unit shows a light per function; a worker has only its work, so one light.
+  const viable = u.kind === 'viable'
+  const views = (viable ? ROLE_ORDER : (['leaf'] as Role[])).map((r) => planned(roleView(state, u.id, r), preview))
+  const freshlyViable = viable && !preview && u.viableSeq !== null && state.lastSeq - u.viableSeq <= FRESH_EVENTS
   const working = views.some((v) => v.status === 'working')
   const waiting = views.some((v) => v.status === 'waiting')
   const failed = u.failed || highlight.has(u.id)
   const color = failed ? 'var(--state-failed)' : waiting ? 'var(--state-blocked)' : STATE_COLOR[u.state]
   const below = u.children.length
   const code = unitCode(state, u.id)
-  const stateText = preview ? 'Planned' : failed ? 'Failed' : u.cancelled ? 'Cancelled' : u.held ? 'Needs your note' : waiting ? 'Waiting on you' : u.blockedOn ? 'Waiting for an interface' : STATE_LABEL[u.state]
+  const stateText = preview ? 'Planned' : failed ? 'Failed' : u.cancelled ? 'Cancelled' : u.held ? 'Needs your note' : waiting ? 'Waiting on you' : u.blockedOn ? 'Waiting for another unit' : STATE_LABEL[u.state]
   return (
     <motion.div
       className="relative flex flex-col items-center"
@@ -390,16 +474,19 @@ export const ChildNode = memo(function ChildNode({ data }: NodeProps<ChildNodeT>
             <span className="text-[10.5px] font-medium" style={{ color }}>
               {stateText}
             </span>
-            <RoleLights views={views} />
+            {viable ? (
+              <motion.span key="lights" initial={freshlyViable ? { opacity: 0, scale: 0.4 } : false} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.4 }}>
+                <RoleLights views={views} />
+              </motion.span>
+            ) : (
+              <RoleLights views={views} />
+            )}
           </motion.div>
           {waiting && <span className="absolute -top-0.5 -right-0.5 flex size-5 items-center justify-center rounded-full bg-blocked text-white dark:text-black"><Hand className="size-3" /></span>}
         </div>
       </Clickable>
-      {u.splits.length > 0 && below > 0 && !preview ? (
-        <SplitBadge state={state} unitId={u.id} onOpen={() => setObserverUi(state.project.id, { splitCard: u.id })} className="mt-1" />
-      ) : (
-        <div className="mt-1.5 h-4 text-[11px] text-muted-foreground">{below > 0 ? `${below} ${below === 1 ? 'unit' : 'units'} inside` : u.kind === 'viable' ? 'splitting' : ''}</div>
-      )}
+      {!preview && <SplitBadge state={state} unitId={u.id} onOpen={() => setObserverUi(state.project.id, { splitCard: u.id })} className="mt-1" />}
+      <div className="mt-1 h-4 text-[11px] leading-4 text-muted-foreground">{below > 0 ? `${below} ${below === 1 ? 'unit' : 'units'} inside` : viable ? 'splitting' : ''}</div>
     </motion.div>
   )
 })

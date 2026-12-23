@@ -10,6 +10,7 @@ owes a deliverable and is waiting on nothing:
 
 - it submitted a deliverable since its latest assignment (start, rework, change, rejected split,
   or a human's answer to an escalation): fine;
+- it only had to look at an input that changed after it delivered: Sutra submits its files again for it;
 - a split proposal is pending, S2 blocks it on an input, an approval it asked for is pending, or its
   parent is reviewing its contract: fine, something will wake it;
 - otherwise it gets a `continue` turn that says plainly what's missing, up to LEAF_CONTINUES in a
@@ -30,8 +31,9 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from sutra.core import events as ev
+from sutra.core.changes import Changes
 from sutra.core.documents import Verdict
-from sutra.core.domain import ProjectStatus, Role, UnitKind
+from sutra.core.domain import ProjectStatus, Role, UnitKind, UnitState
 from sutra.core.protocols import AgentResult
 from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm.decisions import LeafOutcome, LeafStatus
@@ -39,6 +41,7 @@ from sutra.vsm import attachments
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.drivers.escalation import OPTIONS, STUCK_PREFIX, WORDS_PREFIX, escalate, is_marker, marker_words
 from sutra.vsm.drivers.review import request_review, review_pending
+from sutra.vsm.history import Tree
 from sutra.vsm.manifest import manifest_help
 from sutra.vsm.render import OUTBOUND_RULE
 from sutra.vsm.situation import situation
@@ -140,6 +143,7 @@ def _changes(e, me: str) -> bool:
     """Events that give a blocked unit something new: its work, contract, inputs, instructions or children."""
     match e:
         case ev.DeliverableSubmitted() | ev.ContractSigned() | ev.UnitUnblocked() | ev.SplitDecided() \
+                | ev.BudgetRequestDecided() \
                 | ev.ChildIdentityWritten() | ev.UnitCreated() if e.unit_id == me:
             return True
         case ev.UnitReleased() if e.unit_id == me and e.by == "note":
@@ -233,6 +237,11 @@ def _assignment(history, me: str, is_root: bool):
     return latest, what
 
 
+def unit_reopened(history, me: str) -> ev.UnitStateChanged:
+    return next(e for e in reversed(history) if isinstance(e, ev.UnitStateChanged) and e.unit_id == me
+                and e.state == UnitState.WORKING)
+
+
 def waiting_on(history, me: str, since: int) -> str | None:
     """Why this leaf needn't act now, or None when it owes a deliverable and nothing will wake it."""
     if any(isinstance(e, ev.DeliverableSubmitted) and e.unit_id == me and e.seq > since for e in history):
@@ -241,11 +250,23 @@ def waiting_on(history, me: str, since: int) -> str | None:
     decided = max((e.seq for e in history if isinstance(e, ev.SplitDecided) and e.unit_id == me), default=0)
     if proposed > decided:
         return "split proposal pending"
+    asked_for = max((e.seq for e in history if isinstance(e, ev.BudgetRequested) and e.unit_id == me), default=0)
+    answered = max((e.seq for e in history if isinstance(e, ev.BudgetRequestDecided) and e.unit_id == me), default=0)
+    if asked_for > answered:
+        return "budget request pending"
     blocked = max((e.seq for e in history if isinstance(e, ev.UnitBlocked) and e.unit_id == me), default=0)
     unblocked = max((e.seq for e in history if isinstance(e, ev.UnitUnblocked) and e.unit_id == me), default=0)
     if blocked > unblocked:
         return "waiting for inputs"
-    asked = {e.approval_id for e in history if isinstance(e, ev.ApprovalRequested) and e.unit_id == me}
+    began = max((e.seq for e in history if isinstance(e, ev.AgentCallStarted) and e.unit_id == me and e.role == Role.LEAF),
+                default=0)
+    human = max((e.seq for e in history if isinstance(e, ev.ApprovalResolved) and e.approved
+                 and e.approval_id.startswith(f"{STUCK_PREFIX}{me}-")), default=0)
+    if began < max(proposed and decided, asked_for and answered, blocked and unblocked, human):
+        return "its next turn is due"  # the answer came before this turn's end was looked at, and starts one itself
+    # a signal has already held this unit at the engine's gate, or lets it go on; its answer wakes nobody
+    asked = {e.approval_id for e in history if isinstance(e, ev.ApprovalRequested) and e.unit_id == me
+             and e.kind != ev.ApprovalKind.SIGNAL}
     resolved = {e.approval_id for e in history if isinstance(e, ev.ApprovalResolved)}
     if asked - resolved:
         return "approval pending"
@@ -311,11 +332,29 @@ class LeafWatchDriver(BaseDriver):
             return after_turn(self, view, result)
         if not (is_marker(event) and event.unit_id == me):
             return []
+        if any(is_marker(e) and e.unit_id == me and e.seq > event.seq for e in view.history):
+            return []  # it had another turn since: that one is judged
 
         assignment, what = _assignment(view.history, me, view.parent_id is None)
         if assignment is None:
             return []  # never given work (should not happen for a leaf that ran)
-        if waiting_on(view.history, me, assignment.seq) is not None:
+        changes = Changes(view.history)
+        if changes.waiting(me):
+            return []  # a change came in during that turn and has its own
+        since = max(assignment.seq, changes.last_taken(me))
+        why = waiting_on(view.history, me, since)
+        unit = Tree.from_history(view.history).units[me]
+        if why == "submitted" and unit.state == UnitState.WORKING and unit.last_working_seq > unit.last_submitted_seq:
+            # an input changed after it had delivered (`lifecycle.change_notices`) and it has looked: its files as they
+            # are go to its S3*, which checks them again if that input's content is new
+            if not event.text.startswith((f"{WORDS_PREFIX}[{LeafStatus.NEEDS_MORE_TURNS}]",
+                                          f"{WORDS_PREFIX}[{LeafStatus.BLOCKED}]")):
+                last = next(e for e in reversed(view.history) if isinstance(e, ev.DeliverableSubmitted)
+                            and e.unit_id == me)
+                return [ev.DeliverableSubmitted(**self.base(view, me), summary=last.summary, paths=list(last.paths))]
+            assignment, what = unit_reopened(view.history, me), "an input of yours changed"
+            why = waiting_on(view.history, me, assignment.seq)
+        if why is not None:
             return []
         last_words = marker_words(event.text)
         if awaiting_approval(last_words) and approval_corrections(view.history, me) == 0:

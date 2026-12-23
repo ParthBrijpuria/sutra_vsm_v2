@@ -48,3 +48,17 @@ async def test_problems_come_from_vsm(env):
     assert "does not provide" in wrong_unit["problems"][0]
     e = store.all("p-split")[-1]
     assert e.type == "interface_published" and not e.valid and e.problems == wrong_unit["problems"]
+
+
+async def test_a_folder_can_be_published(env):
+    """Real X2: contracts asked for a folder of briefs and every publish of it said "nothing found"."""
+    store, h, ws = env
+    (ws / API).mkdir(parents=True)  # the contracted path is a folder
+    call = ctx("u-be"), "publish_interface", {"interface_id": "i-api", "path": API}
+    assert not (await h.call(*call))["ok"]  # empty
+    (ws / API / "a.md").write_text("one")
+    assert await h.call(*call) == {"ok": True, "problems": []}
+    first = store.all("p-split")[-1].digest
+    (ws / API / "a.md").write_text("two")
+    await h.call(*call)
+    assert first and store.all("p-split")[-1].digest not in ("", first)  # a change is seen as one

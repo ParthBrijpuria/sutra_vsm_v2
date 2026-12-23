@@ -5,6 +5,8 @@ import type {
   AuditResult,
   BoardDecision,
   BudgetBundle,
+  BudgetRequested,
+  ResourceEstimate,
   ChangeRoute,
   CheckLevel,
   Conflict,
@@ -12,6 +14,7 @@ import type {
   Decision as ContractReviewDecision,
   Trigger as ContractReviewTrigger,
   DeliverableManifest,
+  DesignPlan,
   FailureAnalysis,
   FollowUpClassification,
   IdentityStatement,
@@ -33,24 +36,36 @@ export type Bundle = BudgetBundle
 export const ZERO: Bundle = { cost_usd: 0, turns: 0, seconds: 0 }
 
 export interface UnitBudgetModel {
+  /** What it holds now: allocated, topped up and drawn, less what it returned. */
   allocated: Bundle
-  reserve: Bundle
-  /** Carved out to child units. */
+  /** Kept for its own remaining work since its units were planned; its spending uses it up. Null: never planned. */
+  own: Bundle | null
+  /** Set by the first allocation (null before it), lowered by draws. Once planned: the pot for whichever unit runs over. */
+  reserve: Bundle | null
+  /** What its child units hold of it. */
   delegated: Bundle
   /** Spent by this unit's own agent calls. */
   spent: Bundle
-  /** Spent by this unit and everything below it. */
+  /** Spent by this unit and everything below it. Its seconds count calls side by side once. */
   treeSpent: Bundle
-  /** Drawn into this unit from a parent's reserve (rework, approved signals). */
-  drawnIn: Bundle
-  /** Drawn by children out of this unit's reserve. */
-  reserveUsed: Bundle
-  returned: Bundle
+  /** Taken from it for what others overspent, until a top-up covers it. */
+  absorbed: Bundle
+  /** When calls ran in this unit or below it: [start, end] in epoch seconds, merged. */
+  busy: [number, number][]
+}
+
+/** A unit asking for more budget. `spent`: by the unit itself when it asked. */
+export interface BudgetRequestModel {
+  event: BudgetRequested
+  spent: Bundle
+  decision: { granted: boolean; reason: string } | null
 }
 
 export interface ActiveCall {
   callId: string
   role: Role
+  /** The unit the call is about; it sits on the acting unit (whose function ran), which may be another unit. */
+  aboutUnitId: string
   model: string
   purpose: string
   startedSeq: number
@@ -63,6 +78,8 @@ export interface AuditRecord {
   /** The unit whose S3* ran the audit. */
   auditor: string
   result: AuditResult
+  /** No new audit: the last failure, repeated for identical work. */
+  repeated: boolean
 }
 
 /** One signed version of a unit's contract. A later contract_signed for the same unit is a revision. */
@@ -90,6 +107,8 @@ export interface UnitModel {
   title: string
   path: string
   kind: UnitKind
+  /** When the unit became a viable system (its split approved); null while it is a worker. */
+  viableSeq: number | null
   state: UnitState
   checks: Partial<Record<CheckLevel, boolean>>
   policy: Policy
@@ -104,6 +123,10 @@ export interface UnitModel {
   /** Children in creation order. */
   children: string[]
   budget: UnitBudgetModel
+  /** What its work needs; the last one counts. `ownWork`: it has split, so only what it still does itself. */
+  estimates: { seq: number; estimate: ResourceEstimate; ownWork: boolean; spentBefore: Bundle }[]
+  /** Its latest request for more budget. */
+  request: BudgetRequestModel | null
   activeCalls: Record<string, ActiveCall>
   /** The unit's most recent failed call, until a later call of the same role succeeds. */
   lastFailure: { role: Role; purpose: string; error: string; seq: number; ts: string } | null
@@ -264,6 +287,8 @@ export interface IntakeModel {
   contract: Contract | null
   /** Root S3's first structure; null when the root does the work itself. */
   structure: SplitProposal | null
+  /** Who gets what if it is approved unchanged; null in old logs and without an estimate. */
+  plan: DesignPlan | null
   designSeq: number | null
   /** Feasibility warnings on the proposal, raw (read with `readWarnings`). */
   warnings: unknown
@@ -302,6 +327,8 @@ export interface SutraState {
   deliverableRunOrder: string[]
   failure: FailureAnalysis | null
   runReportPath: string | null
+  /** A run that ended early: the folder with what exists so far ("" when there is none). */
+  unfinished: string
   totals: { spent: Bundle; calls: number; failedCalls: number }
 }
 
@@ -336,6 +363,7 @@ export function emptyState(projectId = ''): SutraState {
       analysis: null,
       contract: null,
       structure: null,
+      plan: null,
       designSeq: null,
       warnings: null,
       decision: null,
@@ -363,6 +391,7 @@ export function emptyState(projectId = ''): SutraState {
     deliverableRunOrder: [],
     failure: null,
     runReportPath: null,
+    unfinished: '',
     totals: { spent: { ...ZERO }, calls: 0, failedCalls: 0 },
   }
 }

@@ -81,7 +81,7 @@ export function IntakeView({ state, projectId }: { state: SutraState; projectId:
         {ready && <DesignSummary state={state} draft={draft} disabled={replaying} />}
       </div>
     </div>
-    {ready && <DecisionFooter projectId={projectId} draft={draft} disabled={replaying} />}
+    {ready && <DecisionFooter state={state} projectId={projectId} draft={draft} disabled={replaying} />}
     </div>
   )
 }

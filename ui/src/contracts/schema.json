@@ -7,6 +7,12 @@
           "title": "Id",
           "type": "string"
         },
+        "title": {
+          "default": "",
+          "description": "What a person reads first: at most 12 words",
+          "title": "Title",
+          "type": "string"
+        },
         "description": {
           "title": "Description",
           "type": "string"
@@ -16,6 +22,14 @@
           "description": "How S3* can check it with tools (a command, a file to inspect, a source to fetch). Empty means an LLM judgement.",
           "title": "Check",
           "type": "string"
+        },
+        "serves": {
+          "description": "Ids of the criteria of the unit above that this one helps to meet. Empty for a project's own criteria",
+          "items": {
+            "type": "string"
+          },
+          "title": "Serves",
+          "type": "array"
         }
       },
       "required": [
@@ -107,6 +121,45 @@
           "default": "",
           "title": "Error",
           "type": "string"
+        },
+        "session_total_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The CLI session's running total after this call (None: not known, or before v0.2)",
+          "title": "Session Total Usd"
+        },
+        "context_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The most this call held in its context at once",
+          "title": "Context Tokens"
+        },
+        "context_window": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How much its model can hold",
+          "title": "Context Window"
         }
       },
       "required": [
@@ -176,6 +229,52 @@
         "purpose": {
           "title": "Purpose",
           "type": "string"
+        },
+        "parent_call_id": {
+          "default": "",
+          "description": "The call whose job this call does a part of, or joins",
+          "title": "Parent Call Id",
+          "type": "string"
+        },
+        "part": {
+          "default": "",
+          "description": "The part's title; empty on the call that joins the parts",
+          "title": "Part",
+          "type": "string"
+        },
+        "handles": {
+          "description": "The routed changes (seq of each change_routed) this turn takes up",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Handles",
+          "type": "array"
+        },
+        "acting_unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The unit whose function ran the call: a worker has no S2-S5 of its own, so an S2, S3, S3*, S4 or S5 call on a worker is its parent's. None (logs from before the field): the same as unit_id",
+          "title": "Acting Unit Id"
+        },
+        "about_unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The unit the call is about when that isn't unit_id: a parent's call about one of its units (a child identity, a contract review, a split judgement). None: unit_id",
+          "title": "About Unit Id"
         }
       },
       "required": [
@@ -188,6 +287,88 @@
         "purpose"
       ],
       "title": "AgentCallStarted",
+      "type": "object"
+    },
+    "AgentStep": {
+      "additionalProperties": false,
+      "description": "One step of a running agent call, streamed live and kept in the project's step store, never the event\nlog (docs/vsm-view.md, decisions 10 and 22-24). `kind`: `tool` = a tool call (`summary` is the command, the\npath with its action, the query or the URL); `result` = that call's result (`ok` from its is_error,\n`summary` its first line); `text` = the first line of a narration block. Summaries are at most 200\ncharacters, secrets masked; the full output stays in the transcript.",
+      "properties": {
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "title": "Unit Id",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        },
+        "call_id": {
+          "description": "AgentCallStarted.call_id of the call this step belongs to",
+          "title": "Call Id",
+          "type": "string"
+        },
+        "index": {
+          "description": "Position in the call, from 0; orders steps with equal ts",
+          "title": "Index",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "tool",
+            "text",
+            "result"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "tool": {
+          "default": "",
+          "description": "Tool name as the CLI gives it, e.g. Bash, mcp__sutra__submit_deliverable",
+          "title": "Tool",
+          "type": "string"
+        },
+        "tool_use_id": {
+          "default": "",
+          "description": "Pairs a `result` with its `tool` step",
+          "title": "Tool Use Id",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "ok": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`result` steps only: false when the tool call failed",
+          "title": "Ok"
+        }
+      },
+      "required": [
+        "project_id",
+        "unit_id",
+        "role",
+        "call_id",
+        "index",
+        "ts",
+        "kind",
+        "summary"
+      ],
+      "title": "AgentStep",
       "type": "object"
     },
     "AlgedonicSignalRaised": {
@@ -317,6 +498,18 @@
         },
         "analysis": {
           "$ref": "#/$defs/S4Analysis"
+        },
+        "draft": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContractDraft"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "At intake, when one worker fits: S4's draft of the root contract. Root S3 signs it without a call if it passes the checks"
         }
       },
       "required": [
@@ -354,6 +547,15 @@
           "default": "",
           "title": "Note",
           "type": "string"
+        },
+        "attachments": {
+          "description": "upload_ids from POST /api/uploads",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Attachments",
+          "type": "array"
         }
       },
       "required": [
@@ -579,6 +781,127 @@
       "title": "ApprovalScope",
       "type": "string"
     },
+    "AttachedFile": {
+      "additionalProperties": false,
+      "description": "A file the user attached to a message, copied into the workspace's inputs/ (read-only to units).",
+      "properties": {
+        "path": {
+          "description": "Relative to the workspace, e.g. inputs/2026-12-18-101500/mockup.png",
+          "title": "Path",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AttachmentKind"
+        },
+        "converted": {
+          "description": "Office files: the readable conversions' paths",
+          "items": {
+            "type": "string"
+          },
+          "title": "Converted",
+          "type": "array"
+        },
+        "annotated_of": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An annotated image: the original's path",
+          "title": "Annotated Of"
+        },
+        "note": {
+          "default": "",
+          "description": "A conversion problem; the original is still attached",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "name",
+        "kind"
+      ],
+      "title": "AttachedFile",
+      "type": "object"
+    },
+    "AttachmentKind": {
+      "enum": [
+        "image",
+        "pdf",
+        "text",
+        "office"
+      ],
+      "title": "AttachmentKind",
+      "type": "string"
+    },
+    "AttachmentsAdded": {
+      "additionalProperties": false,
+      "description": "Files the user attached to one message, appended just before the message's own event.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "attachments_added",
+          "default": "attachments_added",
+          "title": "Type",
+          "type": "string"
+        },
+        "message_ref": {
+          "description": "goal | intake | follow-up:<follow_up_id> | approval:<approval_id>",
+          "title": "Message Ref",
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/AttachedFile"
+          },
+          "title": "Files",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "message_ref",
+        "files"
+      ],
+      "title": "AttachmentsAdded",
+      "type": "object"
+    },
     "AuditCompleted": {
       "additionalProperties": false,
       "properties": {
@@ -617,6 +940,18 @@
         },
         "result": {
           "$ref": "#/$defs/AuditResult"
+        },
+        "fingerprint": {
+          "default": "",
+          "description": "Hash of what was audited: files, criteria and the units below",
+          "title": "Fingerprint",
+          "type": "string"
+        },
+        "repeated": {
+          "default": false,
+          "description": "No new audit: the last failure, repeated for identical work",
+          "title": "Repeated",
+          "type": "boolean"
         }
       },
       "required": [
@@ -656,6 +991,12 @@
           "title": "Summary",
           "type": "string"
         },
+        "headline": {
+          "default": "",
+          "description": "Set by Sutra: '\u2713 6/6' or '\u2717 failed: <criterion title>'",
+          "title": "Headline",
+          "type": "string"
+        },
         "rework_for": {
           "description": "On failure at a parent level: which direct children own the problem",
           "items": {
@@ -664,6 +1005,14 @@
             "type": "string"
           },
           "title": "Rework For",
+          "type": "array"
+        },
+        "could_be_better": {
+          "description": "Up to three changes that would most improve the result for its reader, the most valuable first, even when it passes. Each is one line the user could send as a request",
+          "items": {
+            "type": "string"
+          },
+          "title": "Could Be Better",
           "type": "array"
         }
       },
@@ -675,6 +1024,28 @@
         "summary"
       ],
       "title": "AuditResult",
+      "type": "object"
+    },
+    "Axis": {
+      "additionalProperties": false,
+      "description": "Something that changes who should do the work, or how, as you move along it.",
+      "properties": {
+        "name": {
+          "description": "One or two plain words, e.g. skill, audience, country",
+          "title": "Name",
+          "type": "string"
+        },
+        "evidence": {
+          "default": "",
+          "description": "One short line: what in this work differs along it",
+          "title": "Evidence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Axis",
       "type": "object"
     },
     "BoardDecision": {
@@ -909,6 +1280,266 @@
       "title": "BudgetConsumed",
       "type": "object"
     },
+    "BudgetPlanned": {
+      "additionalProperties": false,
+      "description": "Who gets what when a unit splits or gets another unit (unit_id = the unit that splits). Its `BudgetAllocated`\nevents follow. Amounts are money and turns.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "own": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "Kept for the unit's own remaining work"
+        },
+        "pot": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "Kept once for whichever of its units runs over"
+        },
+        "unallocated": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "Free to hand on"
+        },
+        "cases": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Case"
+          },
+          "description": "By dimension: cost_usd, turns",
+          "title": "Cases",
+          "type": "object"
+        },
+        "short": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "Missing for everyone's expected amount and a full pot"
+        },
+        "short_minimum": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "Missing for everyone's minimum: more than 0 only when not feasible"
+        },
+        "type": {
+          "const": "budget_planned",
+          "default": "budget_planned",
+          "title": "Type",
+          "type": "string"
+        },
+        "units": {
+          "description": "The new units",
+          "items": {
+            "$ref": "#/$defs/PlannedUnit"
+          },
+          "title": "Units",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "own",
+        "pot",
+        "unallocated",
+        "cases",
+        "short",
+        "short_minimum",
+        "units"
+      ],
+      "title": "BudgetPlanned",
+      "type": "object"
+    },
+    "BudgetRequestDecided": {
+      "additionalProperties": false,
+      "description": "The parent's S3 on a budget request (unit_id: the worker that asked). `granted` is moved to the worker from its\nparent, and on up the parent links for what the parent lacks; None: refused.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "budget_request_decided",
+          "default": "budget_request_decided",
+          "title": "Type",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "granted": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BudgetBundle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "decided_by": {
+          "description": "The unit whose S3 decided; \"user\" when nobody above could pay and the user answered",
+          "title": "Decided By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "request_id",
+        "reason",
+        "decided_by"
+      ],
+      "title": "BudgetRequestDecided",
+      "type": "object"
+    },
+    "BudgetRequested": {
+      "additionalProperties": false,
+      "description": "A worker asks its parent for more budget without splitting: the job is fine for one agent, the budget too small.\nThe worker waits until it is decided.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "budget_requested",
+          "default": "budget_requested",
+          "title": "Type",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "amount": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "What it takes to finish beyond what the unit has: worked out by Sutra"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "done": {
+          "default": "",
+          "title": "Done",
+          "type": "string"
+        },
+        "left": {
+          "default": "",
+          "title": "Left",
+          "type": "string"
+        },
+        "if_refused": {
+          "default": "",
+          "description": "What happens to the work without it",
+          "title": "If Refused",
+          "type": "string"
+        },
+        "estimate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceEstimate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The whole job as the unit sees it now"
+        },
+        "least": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BudgetBundle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Less than this doesn't help"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "request_id",
+        "amount",
+        "reason"
+      ],
+      "title": "BudgetRequested",
+      "type": "object"
+    },
     "BudgetReturned": {
       "additionalProperties": false,
       "properties": {
@@ -1028,6 +1659,16 @@
       ],
       "title": "BudgetToppedUp",
       "type": "object"
+    },
+    "Case": {
+      "description": "How a plan fits what there is, for money and for turns.",
+      "enum": [
+        "expected",
+        "minimum",
+        "not_feasible"
+      ],
+      "title": "Case",
+      "type": "string"
     },
     "ChangeRequestCompleted": {
       "additionalProperties": false,
@@ -1512,16 +2153,6 @@
       "title": "ChildIdentityWritten",
       "type": "object"
     },
-    "ComplexityDriver": {
-      "enum": [
-        "technology",
-        "geography",
-        "market",
-        "time"
-      ],
-      "title": "ComplexityDriver",
-      "type": "string"
-    },
     "Conflict": {
       "additionalProperties": false,
       "properties": {
@@ -1703,6 +2334,12 @@
           "title": "Goal",
           "type": "string"
         },
+        "reader": {
+          "default": "",
+          "description": "Who reads or uses the result, and what they need from it",
+          "title": "Reader",
+          "type": "string"
+        },
         "acceptance": {
           "items": {
             "$ref": "#/$defs/AcceptanceCriterion"
@@ -1729,6 +2366,14 @@
           "title": "Consumes",
           "type": "array"
         },
+        "inputs": {
+          "description": "Files the user attached that this unit works from (workspace paths under inputs/), as its parent's S3 assigned them",
+          "items": {
+            "type": "string"
+          },
+          "title": "Inputs",
+          "type": "array"
+        },
         "notes": {
           "default": "",
           "title": "Notes",
@@ -1743,6 +2388,50 @@
         "budget"
       ],
       "title": "Contract",
+      "type": "object"
+    },
+    "ContractDraft": {
+      "additionalProperties": false,
+      "description": "S4's contract for work one unit does alone; root S3 signs it without a call of its own.",
+      "properties": {
+        "goal": {
+          "description": "One sentence",
+          "title": "Goal",
+          "type": "string"
+        },
+        "reader": {
+          "default": "",
+          "description": "Who reads or uses the result, and what they need from it",
+          "title": "Reader",
+          "type": "string"
+        },
+        "acceptance": {
+          "items": {
+            "$ref": "#/$defs/AcceptanceCriterion"
+          },
+          "minItems": 1,
+          "title": "Acceptance",
+          "type": "array"
+        },
+        "estimate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceEstimate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "asked": true,
+          "default": null,
+          "description": "The whole job"
+        }
+      },
+      "required": [
+        "goal",
+        "acceptance"
+      ],
+      "title": "ContractDraft",
       "type": "object"
     },
     "ContractReviewRequested": {
@@ -1965,6 +2654,40 @@
       "title": "ControlRequest",
       "type": "object"
     },
+    "CopyStep": {
+      "additionalProperties": false,
+      "description": "One line of an integration's copy list: Sutra's own code copies the files, byte for byte.",
+      "properties": {
+        "source": {
+          "description": "A file, a folder (its contents) or a glob, relative to your folder, e.g. \"u-brief/output/\" or \"u-model/output/*.csv\"",
+          "title": "Source",
+          "type": "string"
+        },
+        "to": {
+          "default": "output/",
+          "description": "Where it goes, inside output/. End it with / for a folder; a path without / at the end renames a single file",
+          "title": "To",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "CopyStep",
+      "type": "object"
+    },
+    "CostDriver": {
+      "enum": [
+        "volume",
+        "reasoning",
+        "research",
+        "execution",
+        "verification",
+        "coordination"
+      ],
+      "title": "CostDriver",
+      "type": "string"
+    },
     "CriterionResult": {
       "additionalProperties": false,
       "properties": {
@@ -1979,6 +2702,32 @@
         "evidence": {
           "title": "Evidence",
           "type": "string"
+        },
+        "how": {
+          "anyOf": [
+            {
+              "enum": [
+                "ran",
+                "read",
+                "not_possible"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "asked": true,
+          "default": null,
+          "description": "How you checked it: ran = you ran or opened the thing itself and saw it work; read = you judged it from the files; not_possible = the check needs something you don't have (evidence says what), so it isn't passed",
+          "title": "How"
+        },
+        "accepted": {
+          "default": false,
+          "description": "The user accepted it without a check",
+          "not_asked": true,
+          "title": "Accepted",
+          "type": "boolean"
         }
       },
       "required": [
@@ -2348,6 +3097,36 @@
           "description": "When the user chose 'edit and redesign'",
           "title": "Edit Notes",
           "type": "string"
+        },
+        "structure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StructureEdit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set on approval when the user changed the structure. split=False: the root does the work and starts at once. split=True: root S3 writes the contracts (StructureWritten), then the split is applied."
+        },
+        "budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BudgetBundle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The new project total after 'raise the budget'"
+        },
+        "sutra_decides": {
+          "default": false,
+          "description": "A redesign where S3 is not bound by the user's structure",
+          "title": "Sutra Decides",
+          "type": "boolean"
         }
       },
       "required": [
@@ -2369,12 +3148,109 @@
           "default": "",
           "title": "Edit Notes",
           "type": "string"
+        },
+        "structure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StructureEdit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Approve with the user's edited structure: root S3 writes its contracts, then work starts (no second approval). split=False: the root does the work itself."
+        },
+        "budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BudgetBundle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Approve with this new project total (a quick fix)"
+        },
+        "go_on": {
+          "default": false,
+          "description": "With approved=true, when a warning says the plan isn't feasible: the user knows and goes on anyway. Without it the user is asked before the work starts",
+          "title": "Go On",
+          "type": "boolean"
+        },
+        "sutra_decides": {
+          "default": false,
+          "description": "With approved=false: redesign, not bound by the user's structure (the 'let Sutra decide' quick fix)",
+          "title": "Sutra Decides",
+          "type": "boolean"
+        },
+        "attachments": {
+          "description": "upload_ids from POST /api/uploads",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Attachments",
+          "type": "array"
         }
       },
       "required": [
         "approved"
       ],
       "title": "DesignDecisionRequest",
+      "type": "object"
+    },
+    "DesignPlan": {
+      "additionalProperties": false,
+      "description": "What the design comes to with the budget as it is: what budget_planned will say when it is approved unchanged.",
+      "properties": {
+        "own": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "Kept for the unit's own remaining work"
+        },
+        "pot": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "Kept once for whichever of its units runs over"
+        },
+        "unallocated": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "Free to hand on"
+        },
+        "cases": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Case"
+          },
+          "description": "By dimension: cost_usd, turns",
+          "title": "Cases",
+          "type": "object"
+        },
+        "short": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "Missing for everyone's expected amount and a full pot"
+        },
+        "short_minimum": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "Missing for everyone's minimum: more than 0 only when not feasible"
+        },
+        "units": {
+          "description": "Empty when one unit does it all",
+          "items": {
+            "$ref": "#/$defs/DesignUnit"
+          },
+          "title": "Units",
+          "type": "array"
+        }
+      },
+      "required": [
+        "own",
+        "pot",
+        "unallocated",
+        "cases",
+        "short",
+        "short_minimum"
+      ],
+      "title": "DesignPlan",
       "type": "object"
     },
     "DesignProposed": {
@@ -2432,6 +3308,26 @@
           ],
           "default": null,
           "description": "Root S3's first structure. None = the root stays a leaf unit and does the work itself. On approval the engine applies the split only when this is set."
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DesignPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None in old logs, and when nothing was estimated for a job one unit does alone"
+        },
+        "warnings": {
+          "description": "Feasibility warnings on the user's structure, with quick fixes",
+          "items": {
+            "$ref": "#/$defs/DesignWarning"
+          },
+          "title": "Warnings",
+          "type": "array"
         }
       },
       "required": [
@@ -2441,6 +3337,59 @@
         "contract"
       ],
       "title": "DesignProposed",
+      "type": "object"
+    },
+    "DesignUnit": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "description": "The child's key in the structure",
+          "title": "Key",
+          "type": "string"
+        },
+        "grant": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "reason": {
+          "default": "",
+          "description": "Why the grant isn't the expected amount; empty when it is",
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "grant"
+      ],
+      "title": "DesignUnit",
+      "type": "object"
+    },
+    "DesignWarning": {
+      "additionalProperties": false,
+      "description": "A user structure that can't be done as stated (decision 11), with its quick fixes.",
+      "properties": {
+        "code": {
+          "description": "too_few_units | too_deep | low_fit | differs | not_feasible | underfunded | time (old: scaled, budget_per_unit)",
+          "title": "Code",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "fixes": {
+          "items": {
+            "$ref": "#/$defs/QuickFix"
+          },
+          "title": "Fixes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "text"
+      ],
+      "title": "DesignWarning",
       "type": "object"
     },
     "DriverFailed": {
@@ -2576,6 +3525,118 @@
       "title": "EditChangeRequest",
       "type": "object"
     },
+    "EstimateBasis": {
+      "description": "What an estimate rests on, best first.",
+      "enum": [
+        "past_outcomes",
+        "observed_rates",
+        "breakdown",
+        "fallback"
+      ],
+      "title": "EstimateBasis",
+      "type": "string"
+    },
+    "EstimateRecorded": {
+      "additionalProperties": false,
+      "description": "What a unit's work needs, by whoever plans it (unit_id = the estimated unit). The latest one counts.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "estimate_recorded",
+          "default": "estimate_recorded",
+          "title": "Type",
+          "type": "string"
+        },
+        "estimate": {
+          "$ref": "#/$defs/ResourceEstimate"
+        },
+        "own_work": {
+          "default": false,
+          "description": "The unit has split: this is what it still has to do itself from then on",
+          "title": "Own Work",
+          "type": "boolean"
+        },
+        "by_unit_id": {
+          "title": "By Unit Id",
+          "type": "string"
+        },
+        "by_role": {
+          "$ref": "#/$defs/Role"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "revises": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "seq of the unit's estimate this one replaces",
+          "title": "Revises"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "estimate",
+        "by_unit_id",
+        "by_role",
+        "reason"
+      ],
+      "title": "EstimateRecorded",
+      "type": "object"
+    },
+    "EstimatedActivity": {
+      "additionalProperties": false,
+      "properties": {
+        "driver": {
+          "$ref": "#/$defs/CostDriver"
+        },
+        "work": {
+          "description": "At most 10 words",
+          "title": "Work",
+          "type": "string"
+        }
+      },
+      "required": [
+        "driver",
+        "work"
+      ],
+      "title": "EstimatedActivity",
+      "type": "object"
+    },
     "FactorScore": {
       "additionalProperties": false,
       "properties": {
@@ -2663,7 +3724,14 @@
           "type": "array"
         },
         "cause": {
+          "description": "One short sentence (about 20 words at most) a person reads first",
           "title": "Cause",
+          "type": "string"
+        },
+        "details": {
+          "default": "",
+          "description": "Optional: a few Markdown bullets with what the log shows",
+          "title": "Details",
           "type": "string"
         },
         "completed_unit_ids": {
@@ -2690,6 +3758,29 @@
         "suggestions"
       ],
       "title": "FailureAnalysis",
+      "type": "object"
+    },
+    "Fit": {
+      "additionalProperties": false,
+      "properties": {
+        "chance": {
+          "description": "Percent (0 to 100): how likely one worker does the whole job well, alone",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Chance",
+          "type": "integer"
+        },
+        "reason": {
+          "description": "One plain line a person reads: which skill, context size, tool or variety decides it",
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chance",
+        "reason"
+      ],
+      "title": "Fit",
       "type": "object"
     },
     "FollowUpClassification": {
@@ -2825,6 +3916,17 @@
         "text": {
           "title": "Text",
           "type": "string"
+        },
+        "budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BudgetBundle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2854,6 +3956,15 @@
           ],
           "default": null,
           "description": "Change requests: the top-up (Q59)"
+        },
+        "attachments": {
+          "description": "upload_ids from POST /api/uploads",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Attachments",
+          "type": "array"
         }
       },
       "required": [
@@ -2949,6 +4060,24 @@
           "description": "One paragraph: transforms X into Y for Z within limits W",
           "title": "Statement",
           "type": "string"
+        },
+        "summary": {
+          "default": "",
+          "description": "One short sentence (at most 20 words) a person reads first",
+          "title": "Summary",
+          "type": "string"
+        },
+        "user_structure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UserStructure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the user said to divide the work, if they did (binding on S3)"
         }
       },
       "required": [
@@ -2995,11 +4124,18 @@
           "type": "string"
         },
         "answers": {
+          "description": "One per question; the engine fills a skipped one with its default",
           "items": {
             "type": "string"
           },
           "title": "Answers",
           "type": "array"
+        },
+        "notes": {
+          "default": "",
+          "description": "The user's free notes ('Anything else?')",
+          "title": "Notes",
+          "type": "string"
         }
       },
       "required": [
@@ -3014,16 +4150,29 @@
       "additionalProperties": false,
       "properties": {
         "answers": {
+          "description": "One per question; \"\" (or a missing one) means use its default",
           "items": {
             "type": "string"
           },
           "title": "Answers",
           "type": "array"
+        },
+        "notes": {
+          "default": "",
+          "description": "'Anything else?': free notes for the design",
+          "title": "Notes",
+          "type": "string"
+        },
+        "attachments": {
+          "description": "upload_ids from POST /api/uploads",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Attachments",
+          "type": "array"
         }
       },
-      "required": [
-        "answers"
-      ],
       "title": "IntakeAnswersRequest",
       "type": "object"
     },
@@ -3031,13 +4180,29 @@
       "additionalProperties": false,
       "properties": {
         "question": {
+          "description": "One short sentence, at most 25 words",
           "title": "Question",
           "type": "string"
         },
         "why": {
-          "description": "Why the answer changes the design",
+          "description": "One sentence: why the answer changes the design",
           "title": "Why",
           "type": "string"
+        },
+        "options": {
+          "description": "0-4 short choices, at most 8 words each",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4,
+          "title": "Options",
+          "type": "array"
+        },
+        "default": {
+          "type": "string",
+          "default": "",
+          "description": "What Sutra assumes if the user skips: one of the options, or a short assumption",
+          "title": "Default"
         }
       },
       "required": [
@@ -3153,6 +4318,22 @@
         "summary": {
           "title": "Summary",
           "type": "string"
+        },
+        "copies": {
+          "description": "The copy list Sutra carried out",
+          "items": {
+            "$ref": "#/$defs/CopyStep"
+          },
+          "title": "Copies",
+          "type": "array"
+        },
+        "copied": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Each file Sutra put in output/, and its hash",
+          "title": "Copied",
+          "type": "object"
         }
       },
       "required": [
@@ -3217,6 +4398,12 @@
           },
           "title": "Problems",
           "type": "array"
+        },
+        "digest": {
+          "default": "",
+          "description": "Hash of the published file, so an unchanged re-publish is seen as one",
+          "title": "Digest",
+          "type": "string"
         }
       },
       "required": [
@@ -3328,6 +4515,65 @@
       "title": "InterfaceSpec",
       "type": "object"
     },
+    "JobPart": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "description": "At most 5 words; a person reads it",
+          "title": "Title",
+          "type": "string"
+        },
+        "brief": {
+          "description": "What this part does, and what it must know that the inputs it covers don't say",
+          "title": "Brief",
+          "type": "string"
+        },
+        "covers": {
+          "description": "Ids from the list of what parts can cover",
+          "items": {
+            "type": "string"
+          },
+          "title": "Covers",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "brief"
+      ],
+      "title": "JobPart",
+      "type": "object"
+    },
+    "JobSplit": {
+      "additionalProperties": false,
+      "description": "A role's answer when one decision is too much to do well in one go: its own job in parts.",
+      "properties": {
+        "axis": {
+          "description": "One or two plain words: what the job differs along, e.g. area, kind of check",
+          "title": "Axis",
+          "type": "string"
+        },
+        "reason": {
+          "description": "One plain line a person reads: why one go isn't good enough",
+          "title": "Reason",
+          "type": "string"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/JobPart"
+          },
+          "title": "Parts",
+          "type": "array"
+        }
+      },
+      "required": [
+        "axis",
+        "reason",
+        "parts"
+      ],
+      "title": "JobSplit",
+      "type": "object"
+    },
     "NewProjectRequest": {
       "additionalProperties": false,
       "properties": {
@@ -3349,6 +4595,15 @@
         },
         "goal_brief": {
           "$ref": "#/$defs/Policy"
+        },
+        "attachments": {
+          "description": "upload_ids from POST /api/uploads",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Attachments",
+          "type": "array"
         }
       },
       "required": [
@@ -3359,6 +4614,42 @@
         "goal_brief"
       ],
       "title": "NewProjectRequest",
+      "type": "object"
+    },
+    "PlannedUnit": {
+      "additionalProperties": false,
+      "properties": {
+        "unit_id": {
+          "title": "Unit Id",
+          "type": "string"
+        },
+        "estimate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceEstimate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None: it had none, so it got an even share"
+        },
+        "grant": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "reason": {
+          "default": "",
+          "description": "Why the grant isn't the expected amount; empty when it is",
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit_id",
+        "grant"
+      ],
+      "title": "PlannedUnit",
       "type": "object"
     },
     "Policy": {
@@ -3855,6 +5146,12 @@
           "title": "Goal",
           "type": "string"
         },
+        "reader": {
+          "default": "",
+          "description": "Who reads or uses the result, and what they need from it. Never another unit's name",
+          "title": "Reader",
+          "type": "string"
+        },
         "acceptance": {
           "items": {
             "$ref": "#/$defs/AcceptanceCriterion"
@@ -3862,8 +5159,29 @@
           "title": "Acceptance",
           "type": "array"
         },
+        "estimate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceEstimate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "asked": true,
+          "default": null,
+          "description": "What this unit's work needs"
+        },
+        "no_estimate": {
+          "default": "",
+          "description": "Why Sutra dropped its estimate",
+          "not_asked": true,
+          "title": "No Estimate",
+          "type": "string"
+        },
         "budget": {
-          "$ref": "#/$defs/BudgetBundle"
+          "$ref": "#/$defs/BudgetBundle",
+          "not_asked": true
         },
         "provides": {
           "items": {
@@ -3877,6 +5195,14 @@
             "type": "string"
           },
           "title": "Consumes",
+          "type": "array"
+        },
+        "inputs": {
+          "description": "Workspace paths (under inputs/) of the attached files this child needs; copied into its contract",
+          "items": {
+            "type": "string"
+          },
+          "title": "Inputs",
           "type": "array"
         }
       },
@@ -3942,6 +5268,59 @@
       ],
       "title": "QuestionAnswered",
       "type": "object"
+    },
+    "QuickFix": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/QuickFixKind"
+        },
+        "label": {
+          "description": "Short, e.g. 'Raise the budget to $8'",
+          "title": "Label",
+          "type": "string"
+        },
+        "budget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BudgetBundle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "raise_budget: the new project total"
+        },
+        "units": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "use_units: how many units",
+          "title": "Units"
+        }
+      },
+      "required": [
+        "kind",
+        "label"
+      ],
+      "title": "QuickFix",
+      "type": "object"
+    },
+    "QuickFixKind": {
+      "enum": [
+        "raise_budget",
+        "use_units",
+        "sutra_decides"
+      ],
+      "title": "QuickFixKind",
+      "type": "string"
     },
     "RateLimitPaused": {
       "additionalProperties": false,
@@ -4120,6 +5499,131 @@
       "title": "ReserveDrawn",
       "type": "object"
     },
+    "ResourceEstimate": {
+      "additionalProperties": false,
+      "description": "What a unit's whole job needs, what is already spent included (own_work: what the unit still has to do itself),\nwhatever there is to spend. Code works out what remains. It is never changed to match a budget.",
+      "properties": {
+        "minimum": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "expected": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "high": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "activities": {
+          "description": "The few that drive the cost",
+          "items": {
+            "$ref": "#/$defs/EstimatedActivity"
+          },
+          "title": "Activities",
+          "type": "array"
+        },
+        "assumptions": {
+          "default": "",
+          "description": "One line",
+          "title": "Assumptions",
+          "type": "string"
+        },
+        "uncertainty": {
+          "default": "",
+          "description": "One line: what could move it from expected to high",
+          "title": "Uncertainty",
+          "type": "string"
+        },
+        "basis": {
+          "$ref": "#/$defs/EstimateBasis",
+          "description": "Comparable past work, rates seen in this run, your breakdown of the activities, or only a fallback guess"
+        },
+        "evidence": {
+          "default": "",
+          "description": "One line",
+          "title": "Evidence",
+          "type": "string"
+        },
+        "shared_risks": {
+          "description": "Short names of risks other units share; the same name in each of them",
+          "items": {
+            "type": "string"
+          },
+          "title": "Shared Risks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "minimum",
+        "expected",
+        "high",
+        "activities",
+        "basis"
+      ],
+      "title": "ResourceEstimate",
+      "type": "object"
+    },
+    "ReuseChoice": {
+      "additionalProperties": false,
+      "description": "S4's decision on one library item it was shown (sutra/library). The rest is filled in by Sutra.",
+      "properties": {
+        "item_id": {
+          "description": "The item's id, as listed under 'What we already have'",
+          "title": "Item Id",
+          "type": "string"
+        },
+        "use": {
+          "description": "use it as it is, adapt it, or ignore it",
+          "enum": [
+            "use",
+            "adapt",
+            "ignore"
+          ],
+          "title": "Use",
+          "type": "string"
+        },
+        "why": {
+          "description": "One sentence",
+          "title": "Why",
+          "type": "string"
+        },
+        "kind": {
+          "default": "",
+          "description": "Set by Sutra; leave empty",
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "description": "Set by Sutra; leave empty",
+          "title": "Title",
+          "type": "string"
+        },
+        "from_project": {
+          "default": "",
+          "description": "Set by Sutra; leave empty",
+          "title": "From Project",
+          "type": "string"
+        },
+        "path": {
+          "default": "",
+          "description": "Set by Sutra; leave empty",
+          "title": "Path",
+          "type": "string"
+        },
+        "facts": {
+          "default": "",
+          "description": "Set by Sutra; leave empty",
+          "title": "Facts",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item_id",
+        "use",
+        "why"
+      ],
+      "title": "ReuseChoice",
+      "type": "object"
+    },
     "ReworkRouted": {
       "additionalProperties": false,
       "description": "A rejection travelling one level down (Q32).",
@@ -4168,6 +5672,12 @@
         "reason": {
           "title": "Reason",
           "type": "string"
+        },
+        "fix_here": {
+          "default": "",
+          "description": "What the sending unit must fix itself when it assembles again",
+          "title": "Fix Here",
+          "type": "string"
         }
       },
       "required": [
@@ -4193,7 +5703,72 @@
       "title": "Role",
       "type": "string"
     },
+    "RoleSplit": {
+      "additionalProperties": false,
+      "description": "A role found one decision too much for one go and split it. Its parts are the calls with this parent_call_id.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "role_split",
+          "default": "role_split",
+          "title": "Type",
+          "type": "string"
+        },
+        "call_id": {
+          "description": "The call that answered with the split",
+          "title": "Call Id",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        },
+        "purpose": {
+          "title": "Purpose",
+          "type": "string"
+        },
+        "split": {
+          "$ref": "#/$defs/JobSplit"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "call_id",
+        "role",
+        "purpose",
+        "split"
+      ],
+      "title": "RoleSplit",
+      "type": "object"
+    },
     "RubricFactor": {
+      "description": "v0.1's split rubric. Old projects still show their scores; new verdicts follow the fit.",
       "enum": [
         "complexity",
         "independence",
@@ -4211,13 +5786,6 @@
       "additionalProperties": false,
       "description": "S3's judgement of a split proposal (Q25). Logged in full for future learning.",
       "properties": {
-        "scores": {
-          "items": {
-            "$ref": "#/$defs/FactorScore"
-          },
-          "title": "Scores",
-          "type": "array"
-        },
         "verdict": {
           "$ref": "#/$defs/Verdict"
         },
@@ -4236,10 +5804,47 @@
           ],
           "default": null,
           "description": "Required when verdict is counter"
+        },
+        "top_up": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BudgetBundle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "not_asked": true
+        },
+        "fit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Fit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "not_asked": true
+        },
+        "axis": {
+          "default": "",
+          "not_asked": true,
+          "title": "Axis",
+          "type": "string"
+        },
+        "scores": {
+          "items": {
+            "$ref": "#/$defs/FactorScore"
+          },
+          "not_asked": true,
+          "title": "Scores",
+          "type": "array"
         }
       },
       "required": [
-        "scores",
         "verdict",
         "reason"
       ],
@@ -4314,6 +5919,12 @@
         "path": {
           "title": "Path",
           "type": "string"
+        },
+        "unfinished": {
+          "default": "",
+          "description": "A run that ended early: the folder with what exists so far",
+          "title": "Unfinished",
+          "type": "string"
         }
       },
       "required": [
@@ -4387,7 +5998,7 @@
     },
     "S4Analysis": {
       "additionalProperties": false,
-      "description": "Activities and complexity drivers (VIPLAN step 2) or impact of a change request.",
+      "description": "Activities, the axes the work differs along and how well one worker fits it, or the impact of a change.",
       "properties": {
         "activities": {
           "items": {
@@ -4396,12 +6007,24 @@
           "title": "Activities",
           "type": "array"
         },
-        "drivers": {
+        "axes": {
+          "description": "The one that matters most here first",
           "items": {
-            "$ref": "#/$defs/ComplexityDriver"
+            "$ref": "#/$defs/Axis"
           },
-          "title": "Drivers",
+          "title": "Axes",
           "type": "array"
+        },
+        "fit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Fit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "notes": {
           "default": "",
@@ -4417,11 +6040,18 @@
           },
           "title": "Affected Unit Ids",
           "type": "array"
+        },
+        "reuse": {
+          "description": "Only when the turn lists 'What we already have': one entry per item. Otherwise empty",
+          "items": {
+            "$ref": "#/$defs/ReuseChoice"
+          },
+          "title": "Reuse",
+          "type": "array"
         }
       },
       "required": [
-        "activities",
-        "drivers"
+        "activities"
       ],
       "title": "S4Analysis",
       "type": "object"
@@ -4453,9 +6083,18 @@
         },
         "reserve_fraction": {
           "default": 0.15,
+          "description": "Kept by a unit that splits when an estimate is missing",
           "exclusiveMaximum": 1,
           "minimum": 0,
           "title": "Reserve Fraction",
+          "type": "number"
+        },
+        "replan_share": {
+          "default": 0.05,
+          "description": "Of the project's budget: once replanning for lack of budget has cost this much, the user is asked instead",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Replan Share",
           "type": "number"
         },
         "thresholds": {
@@ -4474,9 +6113,112 @@
           "minimum": 0,
           "title": "Call Retries",
           "type": "integer"
+        },
+        "library_enabled": {
+          "default": true,
+          "description": "Keep finished work and offer it to new projects (sutra/library)",
+          "title": "Library Enabled",
+          "type": "boolean"
+        },
+        "improve_rounds": {
+          "default": 2,
+          "description": "Most turns a worker gets to check and improve its first version before the audit (0: none)",
+          "maximum": 5,
+          "minimum": 0,
+          "title": "Improve Rounds",
+          "type": "integer"
+        },
+        "observer_cap_usd": {
+          "default": 1.0,
+          "description": "The observer's own spend cap per project (docs/observer.md); never the run's budget",
+          "minimum": 0,
+          "title": "Observer Cap Usd",
+          "type": "number"
+        },
+        "observer_models": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Observer Models",
+          "type": "object"
         }
       },
       "title": "Settings",
+      "type": "object"
+    },
+    "ShortageAccepted": {
+      "additionalProperties": false,
+      "description": "Somebody chose to go on with a plan that isn't feasible (unit_id = the unit that splits, or does the job alone).\nIts own decision, not an approval of the plan; the budget's hard limit still holds.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "shortage_accepted",
+          "default": "shortage_accepted",
+          "title": "Type",
+          "type": "string"
+        },
+        "by": {
+          "const": "user",
+          "default": "user",
+          "title": "By",
+          "type": "string"
+        },
+        "plan_seq": {
+          "description": "seq of the event with the plan: design_proposed, structure_written, split_decided or change_routed",
+          "title": "Plan Seq",
+          "type": "integer"
+        },
+        "cases": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Case"
+          },
+          "title": "Cases",
+          "type": "object"
+        },
+        "short": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "As in budget_planned"
+        },
+        "short_minimum": {
+          "$ref": "#/$defs/BudgetBundle",
+          "description": "As in budget_planned"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "plan_seq",
+        "cases",
+        "short",
+        "short_minimum"
+      ],
+      "title": "ShortageAccepted",
       "type": "object"
     },
     "SplitDecided": {
@@ -4548,7 +6290,15 @@
           "type": "string"
         },
         "driver": {
-          "$ref": "#/$defs/ComplexityDriver"
+          "description": "The axis the work is split along, one or two plain words, e.g. skill, country",
+          "title": "Driver",
+          "type": "string"
+        },
+        "order": {
+          "default": "",
+          "description": "One line: which units start at once, and which wait for what",
+          "title": "Order",
+          "type": "string"
         },
         "children": {
           "items": {
@@ -4569,6 +6319,40 @@
           "default": "",
           "description": "For mid-work splits: what is already done",
           "title": "Keep Completed Work",
+          "type": "string"
+        },
+        "kept": {
+          "description": "Ids of the splitting unit's own criteria that no child serves: it meets them itself, with finished work or when it joins the parts",
+          "items": {
+            "type": "string"
+          },
+          "title": "Kept",
+          "type": "array"
+        },
+        "join": {
+          "default": "",
+          "description": "One line: how the parts become the whole, and how the whole is tested",
+          "title": "Join",
+          "type": "string"
+        },
+        "own_work": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceEstimate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "asked": true,
+          "default": null,
+          "description": "What the splitting unit still has to do itself from now on"
+        },
+        "no_own_work": {
+          "default": "",
+          "description": "Why Sutra dropped own_work",
+          "not_asked": true,
+          "title": "No Own Work",
           "type": "string"
         }
       },
@@ -4642,7 +6426,8 @@
             "event",
             "backlog_done",
             "ping",
-            "run_output"
+            "run_output",
+            "agent_step"
           ],
           "title": "Kind",
           "type": "string"
@@ -4658,10 +6443,14 @@
                   "analysis_recorded": "#/$defs/AnalysisRecorded",
                   "approval_requested": "#/$defs/ApprovalRequested",
                   "approval_resolved": "#/$defs/ApprovalResolved",
+                  "attachments_added": "#/$defs/AttachmentsAdded",
                   "audit_completed": "#/$defs/AuditCompleted",
                   "board_decision_posted": "#/$defs/BoardDecisionPosted",
                   "budget_allocated": "#/$defs/BudgetAllocated",
                   "budget_consumed": "#/$defs/BudgetConsumed",
+                  "budget_planned": "#/$defs/BudgetPlanned",
+                  "budget_request_decided": "#/$defs/BudgetRequestDecided",
+                  "budget_requested": "#/$defs/BudgetRequested",
                   "budget_returned": "#/$defs/BudgetReturned",
                   "budget_topped_up": "#/$defs/BudgetToppedUp",
                   "change_request_completed": "#/$defs/ChangeRequestCompleted",
@@ -4685,6 +6474,7 @@
                   "design_proposed": "#/$defs/DesignProposed",
                   "driver_failed": "#/$defs/DriverFailed",
                   "driver_retried": "#/$defs/DriverRetried",
+                  "estimate_recorded": "#/$defs/EstimateRecorded",
                   "failure_analysed": "#/$defs/FailureAnalysed",
                   "follow_up_classified": "#/$defs/FollowUpClassified",
                   "follow_up_received": "#/$defs/FollowUpReceived",
@@ -4706,10 +6496,13 @@
                   "rate_limit_resumed": "#/$defs/RateLimitResumed",
                   "reserve_drawn": "#/$defs/ReserveDrawn",
                   "rework_routed": "#/$defs/ReworkRouted",
+                  "role_split": "#/$defs/RoleSplit",
                   "run_report_written": "#/$defs/RunReportWritten",
                   "s2_message_posted": "#/$defs/S2MessagePosted",
+                  "shortage_accepted": "#/$defs/ShortageAccepted",
                   "split_decided": "#/$defs/SplitDecided",
                   "split_proposed": "#/$defs/SplitProposed",
+                  "structure_written": "#/$defs/StructureWritten",
                   "unit_blocked": "#/$defs/UnitBlocked",
                   "unit_created": "#/$defs/UnitCreated",
                   "unit_held": "#/$defs/UnitHeld",
@@ -4745,6 +6538,9 @@
                   "$ref": "#/$defs/IntakeAnswered"
                 },
                 {
+                  "$ref": "#/$defs/AttachmentsAdded"
+                },
+                {
                   "$ref": "#/$defs/IdentityProposed"
                 },
                 {
@@ -4752,6 +6548,9 @@
                 },
                 {
                   "$ref": "#/$defs/DesignDecided"
+                },
+                {
+                  "$ref": "#/$defs/StructureWritten"
                 },
                 {
                   "$ref": "#/$defs/UnitCreated"
@@ -4785,6 +6584,12 @@
                 },
                 {
                   "$ref": "#/$defs/SplitDecided"
+                },
+                {
+                  "$ref": "#/$defs/BudgetRequested"
+                },
+                {
+                  "$ref": "#/$defs/BudgetRequestDecided"
                 },
                 {
                   "$ref": "#/$defs/UnitStateChanged"
@@ -4832,6 +6637,15 @@
                   "$ref": "#/$defs/IntegrationCompleted"
                 },
                 {
+                  "$ref": "#/$defs/EstimateRecorded"
+                },
+                {
+                  "$ref": "#/$defs/BudgetPlanned"
+                },
+                {
+                  "$ref": "#/$defs/ShortageAccepted"
+                },
+                {
                   "$ref": "#/$defs/BudgetAllocated"
                 },
                 {
@@ -4860,6 +6674,9 @@
                 },
                 {
                   "$ref": "#/$defs/AgentCallStarted"
+                },
+                {
+                  "$ref": "#/$defs/RoleSplit"
                 },
                 {
                   "$ref": "#/$defs/AgentCallFinished"
@@ -4943,12 +6760,108 @@
             }
           ],
           "default": null
+        },
+        "agent_step": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentStep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "kind agent_step: live only, never an event"
         }
       },
       "required": [
         "kind"
       ],
       "title": "StreamMessage",
+      "type": "object"
+    },
+    "StructureEdit": {
+      "additionalProperties": false,
+      "description": "The user's edited structure at the design approval (decision 8).",
+      "properties": {
+        "split": {
+          "description": "False: the root does the work itself",
+          "title": "Split",
+          "type": "boolean"
+        },
+        "units": {
+          "description": "The child units when split is true",
+          "items": {
+            "$ref": "#/$defs/UnitEdit"
+          },
+          "title": "Units",
+          "type": "array"
+        }
+      },
+      "required": [
+        "split"
+      ],
+      "title": "StructureEdit",
+      "type": "object"
+    },
+    "StructureWritten": {
+      "additionalProperties": false,
+      "description": "Root S3's contracts for the user's edited structure (decision 10). The engine signs the root contract\n(this one, or the design's when None) and applies the split. No second approval.",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "structure_written",
+          "default": "structure_written",
+          "title": "Type",
+          "type": "string"
+        },
+        "structure": {
+          "$ref": "#/$defs/SplitProposal"
+        },
+        "contract": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Contract"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "structure"
+      ],
+      "title": "StructureWritten",
       "type": "object"
     },
     "SuggestedFix": {
@@ -5152,6 +7065,26 @@
         "policy"
       ],
       "title": "UnitCreated",
+      "type": "object"
+    },
+    "UnitEdit": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "goal": {
+          "default": "",
+          "description": "The unit's one-line goal",
+          "title": "Goal",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "UnitEdit",
       "type": "object"
     },
     "UnitHeld": {
@@ -5437,6 +7370,79 @@
       "title": "UnitUnblocked",
       "type": "object"
     },
+    "UserStructure": {
+      "additionalProperties": false,
+      "description": "How the user said the work must be divided, extracted from the goal, the intake answers, the notes and the\nedit notes. Binding on S3 (decision 7). Empty (stated=false) when the user said nothing about it.",
+      "properties": {
+        "stated": {
+          "default": false,
+          "description": "True only if the user said how to divide the work",
+          "title": "Stated",
+          "type": "boolean"
+        },
+        "split": {
+          "default": true,
+          "description": "False when the user wants one unit to do it all itself",
+          "title": "Split",
+          "type": "boolean"
+        },
+        "count": {
+          "default": 0,
+          "description": "How many units the user asked for at the top level, 0 if not said",
+          "title": "Count",
+          "type": "integer"
+        },
+        "units": {
+          "description": "The top-level units the user named, in order",
+          "items": {
+            "$ref": "#/$defs/UserUnit"
+          },
+          "title": "Units",
+          "type": "array"
+        },
+        "sub_splits": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/UserUnit"
+            },
+            "type": "array"
+          },
+          "description": "Deeper levels: a top-level unit's title -> the units it must split into",
+          "title": "Sub Splits",
+          "type": "object"
+        },
+        "quote": {
+          "default": "",
+          "description": "The user's own words about the structure",
+          "title": "Quote",
+          "type": "string"
+        }
+      },
+      "title": "UserStructure",
+      "type": "object"
+    },
+    "UserUnit": {
+      "additionalProperties": false,
+      "description": "One unit as the user named it (intake redesign, decisions 7 and 9).",
+      "properties": {
+        "title": {
+          "description": "The unit's name as the user gave it (or a short name for the part they described)",
+          "title": "Title",
+          "type": "string"
+        },
+        "goal": {
+          "default": "",
+          "description": "One line: what this unit does, if the user said",
+          "title": "Goal",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "UserUnit",
+      "type": "object"
+    },
     "Verdict": {
       "enum": [
         "approve",
@@ -5561,10 +7567,14 @@
           "analysis_recorded": "#/$defs/AnalysisRecorded",
           "approval_requested": "#/$defs/ApprovalRequested",
           "approval_resolved": "#/$defs/ApprovalResolved",
+          "attachments_added": "#/$defs/AttachmentsAdded",
           "audit_completed": "#/$defs/AuditCompleted",
           "board_decision_posted": "#/$defs/BoardDecisionPosted",
           "budget_allocated": "#/$defs/BudgetAllocated",
           "budget_consumed": "#/$defs/BudgetConsumed",
+          "budget_planned": "#/$defs/BudgetPlanned",
+          "budget_request_decided": "#/$defs/BudgetRequestDecided",
+          "budget_requested": "#/$defs/BudgetRequested",
           "budget_returned": "#/$defs/BudgetReturned",
           "budget_topped_up": "#/$defs/BudgetToppedUp",
           "change_request_completed": "#/$defs/ChangeRequestCompleted",
@@ -5588,6 +7598,7 @@
           "design_proposed": "#/$defs/DesignProposed",
           "driver_failed": "#/$defs/DriverFailed",
           "driver_retried": "#/$defs/DriverRetried",
+          "estimate_recorded": "#/$defs/EstimateRecorded",
           "failure_analysed": "#/$defs/FailureAnalysed",
           "follow_up_classified": "#/$defs/FollowUpClassified",
           "follow_up_received": "#/$defs/FollowUpReceived",
@@ -5609,10 +7620,13 @@
           "rate_limit_resumed": "#/$defs/RateLimitResumed",
           "reserve_drawn": "#/$defs/ReserveDrawn",
           "rework_routed": "#/$defs/ReworkRouted",
+          "role_split": "#/$defs/RoleSplit",
           "run_report_written": "#/$defs/RunReportWritten",
           "s2_message_posted": "#/$defs/S2MessagePosted",
+          "shortage_accepted": "#/$defs/ShortageAccepted",
           "split_decided": "#/$defs/SplitDecided",
           "split_proposed": "#/$defs/SplitProposed",
+          "structure_written": "#/$defs/StructureWritten",
           "unit_blocked": "#/$defs/UnitBlocked",
           "unit_created": "#/$defs/UnitCreated",
           "unit_held": "#/$defs/UnitHeld",
@@ -5648,6 +7662,9 @@
           "$ref": "#/$defs/IntakeAnswered"
         },
         {
+          "$ref": "#/$defs/AttachmentsAdded"
+        },
+        {
           "$ref": "#/$defs/IdentityProposed"
         },
         {
@@ -5655,6 +7672,9 @@
         },
         {
           "$ref": "#/$defs/DesignDecided"
+        },
+        {
+          "$ref": "#/$defs/StructureWritten"
         },
         {
           "$ref": "#/$defs/UnitCreated"
@@ -5688,6 +7708,12 @@
         },
         {
           "$ref": "#/$defs/SplitDecided"
+        },
+        {
+          "$ref": "#/$defs/BudgetRequested"
+        },
+        {
+          "$ref": "#/$defs/BudgetRequestDecided"
         },
         {
           "$ref": "#/$defs/UnitStateChanged"
@@ -5735,6 +7761,15 @@
           "$ref": "#/$defs/IntegrationCompleted"
         },
         {
+          "$ref": "#/$defs/EstimateRecorded"
+        },
+        {
+          "$ref": "#/$defs/BudgetPlanned"
+        },
+        {
+          "$ref": "#/$defs/ShortageAccepted"
+        },
+        {
           "$ref": "#/$defs/BudgetAllocated"
         },
         {
@@ -5763,6 +7798,9 @@
         },
         {
           "$ref": "#/$defs/AgentCallStarted"
+        },
+        {
+          "$ref": "#/$defs/RoleSplit"
         },
         {
           "$ref": "#/$defs/AgentCallFinished"

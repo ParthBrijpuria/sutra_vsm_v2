@@ -24,10 +24,10 @@ async function panel(unitId: string, role: 'leaf' | 's3*' | 's3', count = EVENTS
   return { store, source, view, state }
 }
 
-async function openCall(i: number, tab?: string) {
+async function openCall(i: number, tab = 'Steps') {
   const call = screen.getAllByTestId('role-call')[i]
   await userEvent.click(within(call).getAllByRole('button')[0])
-  if (tab) await userEvent.click(within(call).getByRole('tab', { name: tab }))
+  await userEvent.click(within(call).getByRole('tab', { name: tab }))
   await flush()
   return call
 }

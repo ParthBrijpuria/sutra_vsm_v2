@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
-import { AlertTriangle, Check, ChevronDown, Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Paperclip, Pencil, Plus, Recycle, Trash2, X } from 'lucide-react'
 import type { AcceptanceCriterion, BudgetBundle, SplitProposal } from '@/contracts/types'
 import type { SutraState } from '@/model/state'
 import { getStore } from '@/store/store'
@@ -12,8 +12,10 @@ import { Disclosure } from '@/components/ui/disclosure'
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { VsmView } from '@/components/vsm/lazy'
 import { AttachButton, AttachChips, AttachDropZone, useAttachments } from '@/components/attachments/attachments'
+import { FitLine, whyOf } from '@/components/project/fit-line'
 import { previewState } from './intake-view'
-import { criterionTitle, identitySummary, readWarnings, type DesignFix, type DesignWarning, type StructureEdit } from './shapes'
+import { PlanBudget } from './plan-budget'
+import { criterionTitle, identitySummary, notFeasible, readReuse, readWarnings, type DesignFix, type DesignWarning, type Reuse, type StructureEdit } from './shapes'
 
 const appear = { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.3, ease: [0.2, 0.8, 0.2, 1] as const } }
 
@@ -46,6 +48,14 @@ export function useApprovalDraft(state: SutraState) {
 }
 
 type Draft = ReturnType<typeof useApprovalDraft>
+
+function approveDesign(projectId: string, { structure, edited, budget }: ApprovalDraft, goOn: boolean) {
+  void getStore().source.decideDesign(projectId, true, '', {
+    structure: edited ? { split: structure.split, units: structure.units.map((u) => ({ title: u.title.trim(), goal: u.goal.trim() })) } : null,
+    budget,
+    ...(goOn ? { go_on: true } : {}),
+  })
+}
 
 /** Problems the editor can see by itself, before the engine's feasibility check. */
 function localWarnings(s: StructureEdit): DesignWarning[] {
@@ -89,6 +99,10 @@ export function DesignSummary({ state, draft, disabled }: { state: SutraState; d
   const warnings = [...readWarnings(intake.warnings), ...localWarnings(draft.draft.structure)]
   const budget = draft.draft.budget ?? contract?.budget ?? null
   const criteria = contract?.acceptance ?? []
+  const why = whyOf(state, state.project.rootUnitId ?? '')
+  // With the plan's amounts at hand, the shortage and its fixes show there.
+  const isShortage = (w: DesignWarning) => !!intake.plan && (w.code === 'not_feasible' || w.code === 'underfunded')
+  const shown = warnings.filter((w) => !isShortage(w))
 
   return (
     <motion.section {...appear} className="overflow-hidden rounded-2xl border bg-card shadow-xs" data-testid="design-summary">
@@ -102,9 +116,10 @@ export function DesignSummary({ state, draft, disabled }: { state: SutraState; d
           <div className="text-[11px] font-medium text-muted-foreground">How it's organised</div>
           <ModeSwitch draft={draft} disabled={disabled} />
         </div>
-        <div className={cn('grid gap-4', warnings.length > 0 && 'lg:grid-cols-[minmax(0,1fr)_240px]')}>
+        {why && <FitLine why={why} className="mb-3.5" />}
+        <div className={cn('grid gap-4', shown.length > 0 && 'lg:grid-cols-[minmax(0,1fr)_240px]')}>
           <StructureEditor draft={draft} proposal={intake.structure} disabled={disabled} />
-          {warnings.length > 0 && <Warnings warnings={warnings} draft={draft} projectId={projectId} disabled={disabled} />}
+          {shown.length > 0 && <Warnings warnings={shown} draft={draft} projectId={projectId} disabled={disabled} />}
         </div>
         {draft.draft.edited && (
           <div className="mt-3 flex items-center gap-2 text-[12px] text-muted-foreground">
@@ -115,6 +130,16 @@ export function DesignSummary({ state, draft, disabled }: { state: SutraState; d
           </div>
         )}
       </div>
+
+      <PlanBudget
+        state={state}
+        fixes={warnings.filter(isShortage).flatMap((w) => w.fixes)}
+        changed={draft.draft.edited || !!draft.draft.budget}
+        disabled={disabled}
+        onFix={(f) => applyFix(draft, f, projectId)}
+      />
+
+      <ReuseSection reuse={readReuse(intake.analysis)} />
 
       {budget && (
         <div className="flex items-center gap-3 border-t px-5 py-3">
@@ -140,6 +165,35 @@ export function DesignSummary({ state, draft, disabled }: { state: SutraState; d
 
       <FullContract state={state} />
     </motion.section>
+  )
+}
+
+/** What the design takes from earlier projects (sutra/library), and why. */
+function ReuseSection({ reuse }: { reuse: Reuse[] }) {
+  if (!reuse.length) return null
+  return (
+    <div className="border-t p-5" data-testid="design-reuse">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <div className="text-[11px] font-medium text-muted-foreground">Reuses from your library</div>
+        <a href="#/library" className="text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+          Open library
+        </a>
+      </div>
+      <ul className="space-y-2">
+        {reuse.map((r) => (
+          <li key={r.item_id} className="flex gap-2 text-[13px]">
+            <Recycle className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <div className="min-w-0">
+              <span className="font-medium">{r.title}</span>{' '}
+              <span className="text-muted-foreground">
+                · {r.use === 'use' ? 'used as it is' : 'adapted'} · from {r.from_project}
+              </span>
+              <p className="text-[12.5px] text-muted-foreground">{r.why}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 
@@ -363,6 +417,18 @@ function FullContract({ state }: { state: SutraState }) {
               <p>{intake.structure.reason}</p>
             </section>
           )}
+          {intake.analysis?.axes?.some((a) => a.evidence) && (
+            <section className="space-y-1.5">
+              <h4 className="text-[11px] font-medium text-muted-foreground">What makes the work differ (what matters most first)</h4>
+              <ul className="space-y-1">
+                {intake.analysis.axes.map((a) => (
+                  <li key={a.name}>
+                    <span className="font-medium">{a.name}</span> <span className="text-muted-foreground">· {a.evidence}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {intake.analysis && (
             <section className="space-y-1.5">
               <h4 className="text-[11px] font-medium text-muted-foreground">Activities</h4>
@@ -391,19 +457,15 @@ function FullContract({ state }: { state: SutraState }) {
 // ------------------------------------------------------------------ the decision footer (6)
 
 /** Approve / Edit / Cancel, fixed below the scrolling content so it never covers it. */
-export function DecisionFooter({ projectId, draft, disabled }: { projectId: string; draft: Draft; disabled?: boolean }) {
+export function DecisionFooter({ state, projectId, draft, disabled }: { state: SutraState; projectId: string; draft: Draft; disabled?: boolean }) {
   const [mode, setMode] = useState<'idle' | 'edit'>('idle')
   const [notes, setNotes] = useState('')
   const [confirm, setConfirm] = useState(false)
   const att = useAttachments()
   const src = getStore().source
   const { structure, edited, budget } = draft.draft
+  const short = !edited && !budget && notFeasible(state.intake.warnings)
   const invalid = structure.split && (structure.units.length < 2 || structure.units.some((u) => !u.title.trim()))
-  const approve = () =>
-    void src.decideDesign(projectId, true, '', {
-      structure: edited ? { split: structure.split, units: structure.units.map((u) => ({ title: u.title.trim(), goal: u.goal.trim() })) } : null,
-      budget,
-    })
   return (
     <div className="shrink-0 border-t bg-panel/95 backdrop-blur" data-testid="design-decision">
       <div className="mx-auto max-w-[760px] space-y-2.5 px-6 py-3">
@@ -431,7 +493,9 @@ export function DecisionFooter({ projectId, draft, disabled }: { projectId: stri
                 ? 'Fix the structure to approve.'
                 : edited
                   ? 'Approve to start with your structure.'
-                  : 'Approve to start the organisation.'}
+                  : short
+                    ? "There isn't enough for the least this plan needs."
+                    : 'Approve to start the organisation.'}
           </span>
           <div className="flex gap-1.5">
             {mode === 'edit' ? (
@@ -454,8 +518,8 @@ export function DecisionFooter({ projectId, draft, disabled }: { projectId: stri
                 <Button variant="outline" size="sm" disabled={disabled} onClick={() => setMode('edit')}>
                   <Pencil /> Edit
                 </Button>
-                <Button size="sm" disabled={disabled || invalid} onClick={approve}>
-                  <Check /> Approve
+                <Button size="sm" disabled={disabled || invalid} onClick={() => approveDesign(projectId, draft.draft, short)}>
+                  <Check /> {short ? 'Go on anyway' : 'Approve'}
                 </Button>
               </>
             )}

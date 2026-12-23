@@ -84,6 +84,8 @@ class DesignDecisionRequest(Model):
         default=None, description="Approve with the user's edited structure: root S3 writes its contracts, then work "
         "starts (no second approval). split=False: the root does the work itself.")
     budget: BudgetBundle | None = Field(default=None, description="Approve with this new project total (a quick fix)")
+    go_on: bool = Field(default=False, description="With approved=true, when a warning says the plan isn't feasible: the "
+                        "user knows and goes on anyway. Without it the user is asked before the work starts")
     sutra_decides: bool = Field(default=False, description="With approved=false: redesign, not bound by the user's "
                                 "structure (the 'let Sutra decide' quick fix)")
     attachments: list[str] = Field(default_factory=list, max_length=10, description="upload_ids from POST /api/uploads")

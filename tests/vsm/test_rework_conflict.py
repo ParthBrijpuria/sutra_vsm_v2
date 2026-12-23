@@ -17,7 +17,7 @@ from pathlib import Path
 
 from sutra.core import events as ev
 from sutra.core.documents import AcceptanceCriterion, AuditResult, CriterionResult, ProposedChild, SplitProposal
-from sutra.core.domain import UnitKind
+from sutra.core.domain import UnitKind, UnitState
 from sutra.core.events import parse_event
 from sutra.vsm.decisions import CriterionReview, IntegrationReport, ReviewDecision
 from sutra.vsm.drivers.audit import CODE_FAILED, AuditDriver
@@ -185,7 +185,9 @@ async def test_the_audit_summary_leads_with_the_criteria_not_the_missing_manifes
     h = real()
     (tmp_path / "units" / "root").mkdir(parents=True)
     sub = ev.DeliverableSubmitted(ts=FIXED_TS, project_id=P, unit_id="u-root", seq=200, summary="Assembled", paths=[])
-    h = [*h, sub]
+    done = [ev.UnitStateChanged(ts=FIXED_TS, project_id=P, unit_id=u.id, seq=198 + i, state=UnitState.DELIVERED)
+            for i, u in enumerate((MENU, ABOUT))]
+    h = [*h, *done, sub]
     ids = [c.id for c in contract_of(h, "u-root").acceptance]
     answer = AuditResult(unit_id="u-root", level="root", passed=False, summary="r2 fails: menu.html has no link.",
                          results=[CriterionResult(criterion_id=i, passed=i != "r2", evidence="seen") for i in ids])

@@ -7,6 +7,7 @@ import { getStore } from '@/store/store'
 import { ProjectView } from '@/components/project/project-view'
 import { HomeView } from '@/components/shell/home'
 import { NewProjectView } from '@/components/intake/new-project'
+import { LibraryView } from '@/components/library/library-view'
 import { SettingsView } from '@/components/settings/settings-view'
 import { ConnectionStrip } from '@/components/shell/connection-strip'
 import { Toaster } from '@/components/common/toaster'
@@ -53,6 +54,7 @@ export default function App() {
           {route.name === 'home' && <HomeView />}
           {route.name === 'new' && <NewProjectView />}
           {route.name === 'settings' && <SettingsView />}
+          {route.name === 'library' && <LibraryView />}
         </main>
       </div>
       <Toaster />

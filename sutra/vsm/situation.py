@@ -1,8 +1,8 @@
 """A leaf unit's situation: the only description of the world a leaf prompt contains (Q41, ADR 0002).
 
-Built from the unit's own contract, policy chain and budget, and from its parent's S2
-`ChildView` (inputs and outputs without provider or consumers, authorless decisions).
-Nothing about any other unit goes in.
+Built from the unit's own contract, policy chain and budget, from its parent's S2 `ChildView` (inputs and
+outputs without provider or consumers, authorless decisions), and from the user's own words, which every
+unit and auditor gets as background. Nothing Sutra knows about any other unit goes in.
 """
 
 from __future__ import annotations
@@ -10,7 +10,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from sutra.core.views import UnitView
+from sutra.core import events as ev
 from sutra.vsm import render
+from sutra.vsm.feasibility import money
+from sutra.vsm.history import intake_questions
+from sutra.vsm.report import write_atomic
+from sutra.vsm.requirements import above_text
 from sutra.vsm.s2 import ChildView, Coordinator
 
 
@@ -22,6 +27,41 @@ def child_view(view: UnitView) -> ChildView | None:
     if view.unit.id not in s2.children:
         return None
     return s2.view_for(view.unit.id)
+
+
+REQUEST_PATH = "inputs/request.md"  # the user's words in full, when they are too long for every prompt
+REQUEST_MAX, REQUEST_START = 8000, 3000  # characters
+
+
+def user_words(view: UnitView, *, whole: bool = False) -> str:
+    """What the user said, in their words: the request, their intake answers and notes, and every change since.
+    A very long text goes to a file in the workspace; the prompt then has its start and the path (`whole`: never)."""
+    qs, notes = intake_questions(view.history), view.intake_notes
+    changes, asked = [], {}
+    for e in view.history:
+        match e:
+            case ev.IntakeAnswered() if not notes:
+                notes = e.notes
+            case ev.DesignDecided(approved=False) if e.edit_notes.strip():
+                changes.append(e.edit_notes)
+            case ev.ChangeRequestQueued() | ev.ChangeRequestEdited():
+                asked[e.change_request_id] = e.text
+            case ev.ChangeRequestStarted() if e.change_request_id in asked:
+                changes.append(asked[e.change_request_id])
+    parts = [view.project.goal.strip()]
+    if view.intake_answers:
+        parts.append("Sutra's questions and the user's answers:\n" + render.qa(qs, list(view.intake_answers)))
+    if notes.strip():
+        parts.append("The user's other notes:\n" + notes.strip())
+    if changes:
+        parts.append("What the user changed later (the last one wins):\n" + "\n".join(f"- {c.strip()}" for c in changes))
+    text = "\n\n".join(parts)
+    if whole or len(text) <= REQUEST_MAX:
+        return text
+    path = Path(view.project.workspace) / REQUEST_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(path, text + "\n")
+    return f"(The start only. Read all of it first: {path})\n\n{text[:REQUEST_START].rstrip()}…"
 
 
 def _interfaces(items, empty: str) -> str:
@@ -44,7 +84,6 @@ def _folder(view: UnitView) -> str:
 
 def proposed_inputs(view: UnitView) -> list[str]:
     """The inputs S3 gave this unit in the proposal that created it, for a contract signed without them."""
-    from sutra.core import events as ev
     kids = []
     for e in view.history:
         if isinstance(e, ev.DesignProposed | ev.StructureWritten) and e.structure is not None:
@@ -71,10 +110,11 @@ def situation(view: UnitView, cv: ChildView | None = None) -> str:
     cv = cv if cv is not None else child_view(view)
     parts = [
         _folder(view),
-        "Your contract:\n" + render.contract(view.contract),
+        "The user's request, in their own words (background; your part is the contract below):\n" + user_words(view),
+        "Your contract:\n" + render.contract(view.contract) + above_text(view.history, view.unit.id),
         *_files(view),
         "Your policy (every layer applies):\n" + render.policy_chain(view.policy_chain),
-        "Your budget: " + render.unit_budget(view.budget),
+        f"Your budget: {render.unit_budget(view.budget)}. Used before this turn: {money(view.budget.spent)}",
     ]
     if cv is not None:
         parts.append("Inputs provided to you:\n" + _interfaces(cv.inputs, "(none)"))

@@ -87,16 +87,18 @@ class Tok:
     lead_quoted: bool = False  # starts with a quote (so `"X=1"` is not an assignment)
 
 
-def _strip_heredocs(cmd: str) -> str:
-    """Drop heredoc bodies (bash `<<EOF`) and PowerShell here-strings (`@'...'@`): they are data."""
-    lines = cmd.split("\n")
+def split_heredocs(cmd: str) -> tuple[str, list[tuple[str, str]]]:
+    """The command without its heredoc bodies (bash `<<EOF`) and PowerShell here-strings (`@'...'@`), which are
+    data, and the bodies: (the line that opened it, the body)."""
+    lines = cmd.replace("\r\n", "\n").split("\n")
+    bodies: list[tuple[str, str]] = []
     out: list[str] = []
     i = 0
     while i < len(lines):
         line = lines[i]
         out.append(line)
         i += 1
-        ends = [m.group(2) for m in re.finditer(r"<<-?\s*(['\"]?)([A-Za-z_][\w-]*)\1", line)]
+        ends = [m.group(2) for m in re.finditer(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][\w-]*)\1", line)]
         stripped = line.rstrip()
         if stripped.endswith(("@'", '@"')):
             q = stripped[-1]
@@ -104,18 +106,24 @@ def _strip_heredocs(cmd: str) -> str:
             ends.append(q + "@")
         for end in ends:
             here = end in ("'@", '"@')
+            start = i
             while i < len(lines) and not (lines[i].lstrip().startswith(end) if here else lines[i].strip() == end):
                 i += 1
+            bodies.append((line, "\n".join(lines[start:i])))
             if i < len(lines):
                 out.append(lines[i].lstrip()[2:] if here else "")
                 i += 1
-    return "\n".join(out)
+    return "\n".join(out), bodies
 
 
 def tokenize(command: str) -> list[Tok]:
     """Quote-aware tokens and separators for bash or PowerShell. Backslashes are literal
     (Windows paths); `\\"` inside double quotes is an escaped quote."""
-    s = _strip_heredocs(command.replace("\r\n", "\n"))
+    return tokenize_stripped(split_heredocs(command)[0])
+
+
+def tokenize_stripped(s: str) -> list[Tok]:
+    """`tokenize` for text whose heredoc bodies are already gone."""
     s = re.sub(r"[\\`]\n", " ", s)  # line continuations
     toks: list[Tok] = []
     cur: list[str] = []
@@ -206,7 +214,7 @@ def tokenize(command: str) -> list[Tok]:
             toks.append(Tok(c, "open" if c == "(" else "close"))
             i += 1
             continue
-        if c == ")" and has_text and not quoted and "(" not in "".join(cur):
+        if c == ")" and has_text and "(" not in "".join(cur):
             flush()
             toks.append(Tok(c, "close"))
             i += 1
@@ -258,7 +266,10 @@ POSIX_VALUE_FLAGS: dict[str, set[str]] = {
     "sed": {"-e", "-f", "--expression", "--file"},
     "perl": {"-e", "-E"},
     "curl": {"-o", "--output", "-d", "--data", "--data-binary", "-H", "--header", "-X", "--request", "-u", "-w",
-             "--write-out", "-A", "-e", "-F", "--form", "-m", "--max-time", "-T", "--upload-file"},
+             "--write-out", "-A", "-e", "-F", "--form", "-m", "--max-time", "-T", "--upload-file", "-b", "--cookie",
+             "-c", "--cookie-jar", "--data-raw", "--data-ascii", "--data-urlencode", "--json", "--form-string", "--user",
+             "--user-agent", "--referer", "--retry", "--retry-delay", "--connect-timeout", "-K", "--config", "-x",
+             "--proxy", "--cacert", "--cert", "--key", "--resolve"},
     "wget": {"-O", "--output-document", "-P", "--directory-prefix", "-o", "-a", "--header"},
     "tar": {"-f", "--file", "-C", "--directory", "--exclude"},
     "unzip": {"-d", "-x"},
@@ -274,9 +285,45 @@ PREFIX_WORDS = {"if", "then", "do", "else", "elif", "while", "until", "time", "n
                 "env", "try", "foreach", "for", "function", "xargs"}
 
 
+STOP_RIGHT = "Stop a program you started by its PID"  # marks a refusal that only says how to stop a process
+KILL_HINT = (f"{STOP_RIGHT} (`kill $!`, `Stop-Process -Id 1234`), or all whose command line "
+              "has your folder's full path (`Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "
+              "'*<your folder>*' } | ForEach-Object { Stop-Process -Id $_.ProcessId }`, or `pkill -f <your folder>`). "
+              "Everything you start is stopped at the end of your turn anyway")
 BROAD_KILL = ("stopping processes found by name, port or pattern is not allowed (it can stop Sutra or the user's "
-              "programs); stop only a process you started, by its PID. Everything you start is stopped at the end "
-              "of your turn anyway")
+              f"programs). {KILL_HINT}")
+
+
+def _not_yours(pid: str) -> str:
+    return (f"process {pid} was not started by you in this turn, so it may be the user's or another unit's and must "
+            f"stay open. {KILL_HINT}")
+
+
+def _unknown_pid(target: str) -> str:
+    return (f"Sutra can't tell which process `{target}` is. Look the PID up in one command, then stop it by that "
+            f"number in the next. {KILL_HINT}")
+
+
+POSIX_SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+POWERSHELLS = {"powershell", "pwsh"}
+
+
+def nested_script(cmd: str, args: list[str]) -> str | None:
+    """The script in `bash -c "..."`, `powershell -Command ...`, `cmd /c ...` or `eval ...`, or None."""
+    if cmd == "eval":
+        return " ".join(args)
+    if cmd in POSIX_SHELLS:
+        i = next((i for i, a in enumerate(args) if re.fullmatch(r"-[a-z]*c[a-z]*", a)), None)
+        return args[i + 1] if i is not None and i + 1 < len(args) else None
+    if cmd in POWERSHELLS:
+        i = next((i for i, a in enumerate(args) if len(a) > 1 and "-command".startswith(a.lower())), None)
+        if i is None and args and not args[0].startswith("-"):
+            i = -1  # the command is the first argument
+        return " ".join(args[i + 1:]) if i is not None else None
+    if cmd == "cmd":
+        i = next((i for i, a in enumerate(args) if re.fullmatch(r"//?[ck]", a, re.I)), None)
+        return " ".join(args[i + 1:]) if i is not None else None
+    return None
 
 
 def broad_kill(cmd: str, raw_args: list[str], piped: bool) -> bool:  # raw_args: the whole simple command
@@ -286,7 +333,7 @@ def broad_kill(cmd: str, raw_args: list[str], piped: bool) -> bool:  # raw_args:
     `wmic process ... delete`. `kill $!`, `kill 1234`, `Stop-Process -Id $p.Id`, `taskkill /PID n` stay allowed."""
     low = [a.lower() for a in raw_args]
     found = any("$_" in a or "owningprocess" in a or ".processid" in a for a in low)
-    if any(".kill()" in a for a in low) and (piped or "$_" in " ".join(low)):
+    if cmd.endswith(".kill()") and (piped or "$_" in low[0]):
         return True
     if cmd in ("pkill", "killall"):
         return True
@@ -295,8 +342,10 @@ def broad_kill(cmd: str, raw_args: list[str], piped: bool) -> bool:  # raw_args:
     if cmd in ("stop-process", "spps"):
         return piped or found or any(re.fullmatch(r"-(?:processname|name|nam|na|n):?", a) for a in low)
     if cmd == "kill":  # `kill -1` / `kill 0` signal every process / the whole group
-        targets = [a for a in low if not a.startswith("-") or a == "-1"]
-        return piped or found or any(t in ("-1", "0") for t in targets)
+        if any(re.fullmatch(r"-(?:processname|name):?", a) for a in low):  # PowerShell's kill is Stop-Process
+            return True
+        # `kill -1` / `kill -9 -1`, but not the signal in `kill -1 4242`
+        return piped or found or "0" in low[1:] or low[1:] == ["-1"] or "-1" in low[2:]
     if cmd == "xargs":
         return any(a in ("kill", "taskkill", "stop-process", "pkill") for a in low)
     if cmd == "fuser":
@@ -306,7 +355,36 @@ def broad_kill(cmd: str, raw_args: list[str], piped: bool) -> bool:  # raw_args:
     return False
 
 
-def _cmd_name(word: str) -> str:
+def kill_targets(cmd: str, args: list[str]) -> list[str] | None:
+    """The processes a kill names (a PID, or a variable that holds one), or None if the command isn't a kill.
+    Kills of processes found by name or pattern are `broad_kill`'s."""
+    low = [a.lower() for a in args]
+    if m := re.fullmatch(r"(.*)\.kill\((?:\$true)?\)", cmd):
+        return [m.group(1) or "(...)"]
+    if cmd == "taskkill":
+        return [args[i + 1] for i, a in enumerate(low[:-1]) if a.lstrip("/-") == "pid"]
+    if cmd not in ("kill", "stop-process", "spps"):
+        return None
+    if cmd == "kill" and any(a in ("-l", "-L", "-0") for a in args):  # lists signals, or only asks if it's alive
+        return []
+    out: list[str] = []
+    i = 0
+    while i < len(args):
+        a, param = args[i], _ps_param(args[i])
+        if param in ("id", "inputobject"):
+            out += args[i + 1:i + 2]
+            i += 2
+        elif param is not None or a in ("-s", "-n"):
+            i += 2
+        elif a.startswith("-") and not (cmd == "kill" and i and re.fullmatch(r"-(?:\d+|\$.+)", a)):
+            i += 1
+        else:
+            out.append(a.lstrip("-"))  # `kill -9 -1234`: a process group
+            i += 1
+    return [t for a in out for t in a.split(",") if t] or ["(none given)"]
+
+
+def command_name(word: str) -> str:
     base = re.split(r"[\\/]", word)[-1].lower()
     for ext in (".exe", ".cmd", ".bat", ".com", ".ps1"):
         if base.endswith(ext):
@@ -429,8 +507,10 @@ class Sandbox:
     write_roots: tuple[str, ...] = ()
     home: str = field(default_factory=lambda: os.path.expanduser("~"))
     env: Mapping[str, str] = field(default_factory=lambda: dict(os.environ))
+    processes: Any = None  # what belongs to this call (`runner.procs.CallProcesses`); None: PIDs aren't checked
 
     def __post_init__(self) -> None:
+        self.msys = False  # whether the command runs in Git Bash, which counts processes its own way
         self._root = _norm(self.root)
         self._state = _norm(os.path.join(self.root, STATE_DIR))
         self._inputs = _norm(os.path.join(self.root, INPUTS_DIR))
@@ -489,6 +569,9 @@ class Sandbox:
             return None
         if _inside(full, self._root):
             return f"{raw} is outside your folder, so you may read it but not write to it"
+        if re.match(r"/(?:var/)?tmp(?:/|$)", raw):
+            scratch = os.path.join(self.write_roots[0] if self.write_roots else self.root, SCRATCH_DIR)
+            return f"{raw} is shared by every program on this computer. Use your scratch folder: {scratch.replace(os.sep, '/')}"
         return f"{raw} is outside the workspace, so you may read it but not write to it"
 
     # -------------------------------------------------- shell
@@ -537,10 +620,12 @@ class Sandbox:
 
     def check_command(self, command: str, cwd: str | None) -> str | None:
         """Best-effort check of a shell command string (Q22). See the module docstring."""
-        if not command:
-            return None
+        return self._check_script(command, cwd, {}, set()) if command else None
+
+    def _check_script(self, command: str, cwd: str | None, vars_: dict[str, str], started: set[str]) -> str | None:
+        """`vars_`: variables whose value is known. `started`: variables that hold a process the command started."""
         toks = tokenize(command)
-        vars_: dict[str, str] = {}
+        pipeline: list[Tok] = []  # the current pipeline so far, its `Where-Object { }` blocks included
         cwd_stack: list[str | None] = []
         dir_stack: list[str | None] = []
         seg: list[Tok] = []
@@ -548,21 +633,90 @@ class Sandbox:
         for tok in [*toks, Tok("", "sep")]:
             if tok.kind in ("sep", "open", "close"):
                 if seg:
-                    reason, cwd = self._check_segment(seg, vars_, cwd, dir_stack, piped=piped)
+                    reason, cwd = self._check_segment(seg, vars_, cwd, dir_stack, started, piped=piped,
+                                                      pipeline=pipeline, cut=tok.kind == "open")
                     if reason:
                         return reason
                     seg = []
                 piped = tok.kind == "sep" and tok.text == "|"
+                if tok.kind == "sep" and (tok.text in "\n;&" or tok.text == "{" and not (
+                        pipeline and pipeline[-1].text.lower() in ("where-object", "where", "?", "foreach-object",
+                                                                   "foreach", "%"))):
+                    pipeline = []
+                else:
+                    pipeline.append(tok)
                 if tok.kind == "open":
                     cwd_stack.append(cwd)
                 elif tok.kind == "close" and cwd_stack:
                     cwd = cwd_stack.pop()
                 continue
             seg.append(tok)
+            pipeline.append(tok)
         return None
 
-    def _check_segment(self, seg: list[Tok], vars_: dict[str, str], cwd: str | None,
-                       dir_stack: list[str | None], *, piped: bool = False) -> tuple[str | None, str | None]:
+    # -------------------------------------------------- stopping programs
+    def _check_kill(self, cmd: str, words: list[tuple[Tok, str | None]], started: set[str], *, piped: bool,
+                    pipeline: list[Tok], cut: bool, vars_: dict[str, str], cwd: str | None) -> str | None:
+        """An agent may stop what belongs to its own call, named by PID or found by its own folder's path."""
+        texts = [t.text for t, _ in words]
+        if broad_kill(cmd, texts, piped):
+            if piped and len(pipeline) > 2 and pipeline[2] is words[0][0] and self._started(pipeline[0].text, started):
+                return None  # `$p | Stop-Process`
+            return None if self._finds_only_own(cmd, pipeline, vars_, cwd) else BROAD_KILL
+        targets = kill_targets(cmd, texts[1:])
+        if targets is None or self.processes is None:
+            return None
+        if cut:  # `Stop-Process -Id (Get-Process ...).Id`
+            return _unknown_pid("(...)")
+        values = {t.text: v for t, v in words if v is not None}
+        for target in targets:
+            if target == "$!" or re.fullmatch(r"%[\d+%-]*", target) or self._started(target, started):
+                continue
+            pid = values.get(target, target)
+            if not pid.isdigit():
+                return _unknown_pid(target)
+            # Git Bash's own `kill` counts processes its own way; taskkill and `kill -W` take Windows PIDs.
+            msys = cmd == "kill" and self.msys and not {"-W", "-f"} & set(texts)
+            try:
+                owned = self.processes.owns(int(pid), msys=msys)
+                if owned is False and not msys:
+                    owned = self.processes.left_open(int(pid), list(self.write_roots))
+            except Exception:  # noqa: BLE001 - not known to be the agent's: leave it alone
+                owned = False
+            if owned is False:
+                return _not_yours(pid)
+        return None
+
+    @staticmethod
+    def _started(target: str, started: set[str]) -> bool:
+        m = re.match(r"\$\{?(\w+)\}?(?:\.id)?$", target, re.I)
+        return bool(m and m.group(1).lower() in started)
+
+    def _finds_only_own(self, cmd: str, pipeline: list[Tok], vars_: dict[str, str], cwd: str | None) -> bool:
+        """True for a kill of processes whose command line has the unit's own folder in it, if all of those belong
+        to this call: the user may have a file from the folder open in their editor."""
+        if self.processes is None:
+            return False
+        text = " ".join(self._expand(t, vars_, cwd) or t.text for t in pipeline if t.kind == "word")
+        plain = re.sub(r"[\\/]+", "/", text).lower()
+        roots = {re.sub(r"[\\/]+", "/", r).lower() for r in (*self.write_roots, *self._writable)}
+        folder = next((r for r in roots if r in plain), None)
+        if folder is None or any("|" in t.text for t in pipeline if t.kind == "word"):
+            return False
+        if cmd == "pkill":
+            if not any(re.fullmatch(r"-\w*f|--full", t.text) for t in pipeline):
+                return False
+        elif not re.search(r"commandline\W+(?:-c?i?(?:like|match)\b|contains\()", plain) or re.search(
+                r"-(?:or|not\w*|c?ne|xor)\b|!|parent", plain.replace(folder, "")):
+            return False
+        try:
+            return not self.processes.strangers(folder)
+        except Exception:  # noqa: BLE001 - not known to be the agent's: leave them alone
+            return False
+
+    def _check_segment(self, seg: list[Tok], vars_: dict[str, str], cwd: str | None, dir_stack: list[str | None],
+                       started: set[str], *, piped: bool = False, pipeline: list[Tok],
+                       cut: bool = False) -> tuple[str | None, str | None]:
         words: list[tuple[Tok, str | None]] = []
         writes: list[str | None] = []
         reads: list[str | None] = []
@@ -583,6 +737,7 @@ class Sandbox:
         # assignments: bash `NAME=value ...`, PowerShell `$name = value` / `$name = <command>`
         while words and not words[0][0].lead_quoted and re.fullmatch(r"[A-Za-z_]\w*=.*", words[0][0].text, re.S):
             name, _, value = words[0][0].text.partition("=")
+            (started.add if value == "$!" or self._started(value, started) else started.discard)(name.lower())
             expanded = self._expand(Tok(value), vars_, cwd)
             if expanded is not None:
                 vars_[name] = expanded
@@ -591,6 +746,12 @@ class Sandbox:
             words = words[1:]
         if len(words) >= 3 and re.fullmatch(r"\$[A-Za-z_][\w:]*", words[0][0].text) and words[1][0].text in ("=", "+="):
             name = words[0][0].text[1:]
+            if words[2][0].text.lower() in ("start-process", "saps", "start") or self._started(
+                    words[2][0].text, started) or re.match(r"\[(?:system\.)?diagnostics\.process\]::start\b",
+                                                           words[2][0].text, re.I):
+                started.add(name.lower())
+            else:
+                started.discard(name.lower())
             if words[1][0].text == "=" and len(words) == 3 and words[2][1] is not None:
                 vars_[name] = words[2][1]
             else:
@@ -612,10 +773,13 @@ class Sandbox:
         if not words:
             return None, cwd
 
-        cmd = _cmd_name(words[0][1] or words[0][0].text)
+        cmd = command_name(words[0][1] or words[0][0].text)
         args = [w for _, w in words[1:]]
-        if broad_kill(cmd, [t.text for t, _ in words], piped):
-            return BROAD_KILL, cwd
+        if reason := self._check_kill(cmd, words, started, piped=piped, pipeline=pipeline, cut=cut, vars_=vars_, cwd=cwd):
+            return reason, cwd
+        script = nested_script(cmd, [v if v is not None else t.text for t, v in words[1:]])
+        if script and (reason := self._check_script(script, cwd, dict(vars_), set(started))):
+            return reason, cwd
         if cmd in CD_COMMANDS:
             dests = [a for a in args if a is None or not (a.startswith("-") or a.lower() == "/d")]
             if cmd in ("pushd", "push-location"):
@@ -662,6 +826,7 @@ class Sandbox:
                         return reason
                 return None
         if tool_name in SHELL_TOOLS:
+            self.msys = os.name == "nt" and tool_name == "Bash"
             return self.check_command(str(tool_input.get("command") or ""), cwd)
         return None
 
@@ -715,7 +880,7 @@ def is_inside(path: str, root: str, *, cwd: str | None = None) -> bool:
 
 
 __all__ = ["HOOK_MATCHER", "SCRATCH_DIR", "Sandbox", "check_tool_call", "check_command", "check_path", "is_inside",
-           "tokenize", "write_targets"]
+           "nested_script", "split_heredocs", "tokenize", "tokenize_stripped", "write_targets"]
 
 
 # Options whose next word is a pattern (find's tests, grep/rg globs), not a path the command reads.

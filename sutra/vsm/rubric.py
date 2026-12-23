@@ -1,9 +1,9 @@
-"""Split proposals and the fixed rubric (Q8, Q25): normalising and checking what S3 and leaves return.
+"""Split proposals and verdicts (Q8, Q25): normalising and checking what S3 and leaves return.
 
-The LLM judges; this module makes sure what it returns is usable: every rubric factor scored
-exactly once, a counter-proposal present exactly when the verdict is counter, child keys and
+The LLM judges; this module makes sure what it returns is usable: the verdict follows the fit (one
+worker at GOOD_FIT or more does the job alone), a counter-proposal present exactly when the verdict is counter, child keys and
 interfaces consistent, no dependency cycle, interface paths outside every child's folder
-(ADR 0002) and budgets that fit what the splitting unit can carve.
+(ADR 0002). Budgets are `core/allocation.py`'s.
 """
 
 from __future__ import annotations
@@ -12,16 +12,16 @@ import posixpath
 import re
 
 from sutra.core.documents import (
+    GOOD_FIT,
+    Fit,
     InterfaceSpec,
     Policy,
     PolicyLayerKind,
     ProposedChild,
-    RubricFactor,
     RubricVerdict,
     SplitProposal,
     Verdict,
 )
-from sutra.core.domain import BudgetBundle
 from sutra.vsm.manifest import MANIFEST_FIELDS
 from sutra.vsm.s2.coordinator import neutral_interface_path
 from sutra.vsm.s2.graph import CycleError, DependencyGraph
@@ -32,7 +32,7 @@ def slug(text: str) -> str:
 
 
 def normalise_proposal(proposal: SplitProposal, unit_id: str, unit_path: str, *,
-                       available: BudgetBundle | None = None, fixes: list[str] | None = None) -> SplitProposal:
+                       fixes: list[str] | None = None) -> SplitProposal:
     """Deterministic clean-up, applied before checking:
     - `unit_id` is the splitting unit's (never trust the model with it);
     - every child gets a unique key (from its title when missing);
@@ -44,11 +44,13 @@ def normalise_proposal(proposal: SplitProposal, unit_id: str, unit_path: str, *,
     - consumers that are the provider itself, repeated or unknown are dropped;
     - an interface left with no consumers is dropped: an output for the parent is the child's deliverable;
     - a repeated interface id gets a suffix;
-    - with `available`, children's budgets that exceed it are scaled down to fit.
+    - an estimate that can't be used is dropped (`SplitProposal.usable`).
     Real contradictions (an unknown provider, a cycle, a child without criteria, fewer than two children) stay
     problems for `check_proposal`.
     """
     notes = fixes if fixes is not None else []
+    proposal = proposal.usable()
+    notes += proposal.not_estimated()
     children: list[ProposedChild] = []
     used: set[str] = set()
     for c in proposal.children:
@@ -101,34 +103,11 @@ def normalise_proposal(proposal: SplitProposal, unit_id: str, unit_path: str, *,
     provides = {c.key: sorted({s.id for s in interfaces if s.provider == c.key}) for c in children}
     consumes = {c.key: sorted({s.id for s in interfaces if c.key in s.consumers}) for c in children}
     children = [c.model_copy(update={"provides": provides[c.key], "consumes": consumes[c.key]}) for c in children]
-    if available is not None:
-        children = _fit_budgets(children, available, notes)
     return proposal.model_copy(update={"unit_id": unit_id, "children": children, "interfaces": interfaces})
 
 
-def _fit_budgets(children: list[ProposedChild], available: BudgetBundle, notes: list[str]) -> list[ProposedChild]:
-    """Children asking for more than the unit can carve are scaled down so that, together, they leave the unit its
-    own share (see `own_share_problems`)."""
-    total = BudgetBundle.zero()
-    for c in children:
-        total = total + c.budget
-    if total.fits_within(available):
-        return children
-    target = (available.cost_usd * (1 - OWN_SHARE),
-              max(0, available.turns - max(OWN_MIN_TURNS, round(available.turns * OWN_SHARE))),
-              available.seconds * (1 - OWN_SHARE))
-    ratios = [a / t for a, t in zip(target, (total.cost_usd, total.turns, total.seconds), strict=True) if t > a]
-    factor = min(ratios) * (1 - 1e-9)  # float sums must still fit
-    out = [c.model_copy(update={"budget": BudgetBundle(cost_usd=c.budget.cost_usd * factor,
-                                                       turns=int(c.budget.turns * factor),
-                                                       seconds=int(c.budget.seconds * factor))}) for c in children]
-    notes.append(f"the children's budgets ({total.cost_usd:.2f} USD, {total.turns} turns, {total.seconds} s) exceeded "
-                 f"what this unit can carve, so each was scaled to {factor:.0%}, leaving this unit its own share")
-    return out
-
-
-def check_proposal(proposal: SplitProposal, available: BudgetBundle | None = None) -> list[str]:
-    """Problems with a (normalised) proposal; empty means usable."""
+def check_proposal(proposal: SplitProposal) -> list[str]:
+    """Problems with a (normalised) proposal; empty means usable. Whether the budget carries it is `allocation.plan`'s."""
     problems: list[str] = []
     keys = [c.key for c in proposal.children]
     if len(proposal.children) < 2:
@@ -156,38 +135,19 @@ def check_proposal(proposal: SplitProposal, available: BudgetBundle | None = Non
             graph.add_interface(s.id, s.provider, list(s.consumers))
         except CycleError as e:
             problems.append(str(e))
-    if available is not None:
-        total = BudgetBundle.zero()
-        for c in proposal.children:
-            total = total + c.budget
-        if not total.fits_within(available):
-            problems.append(f"requested budgets ({total.cost_usd:.2f} USD, {total.turns} turns, {total.seconds} s) "
-                            f"exceed what can be carved ({available.cost_usd:.2f} USD, {available.turns} turns, "
-                            f"{available.seconds} s)")
     return problems
 
 
-OWN_SHARE = 0.15  # of what a splitting unit can carve, kept for its own S3/S4/S5 turns (integration, reviews)
-OWN_MIN_TURNS = 25
+_BUDGET_WORDS = re.compile(r"\$\s?\d|\bUSD\b|\bbudget\b|\bturns?\b(?!\s+(?:out|into|up|on|off)\b)|\bminutes?\b", re.I)
 
 
-def own_share_problems(proposal: SplitProposal, available: BudgetBundle) -> list[str]:
-    """Advice: children's budgets that leave the splitting unit too little for its own work. The real s3 run 2 failed
-    "Out of budget: Root (no turns left)" with $3 unspent: the children took 200 of the root's 221 turns, and the
-    root's own identity, reviews and a 13-turn integration needed more."""
-    total = BudgetBundle.zero()
-    for c in proposal.children:
-        total = total + c.budget
-    want_turns = max(OWN_MIN_TURNS, round(available.turns * OWN_SHARE))
-    left_turns, left_cost = available.turns - total.turns, available.cost_usd - total.cost_usd
-    problems = []
-    if left_turns < want_turns:
-        problems.append(f"the children's budgets leave this unit {left_turns} turns for its own work (integrating, "
-                        f"reviewing, routing rework); keep at least {want_turns}: lower the children's turns")
-    if left_cost < available.cost_usd * OWN_SHARE:
-        problems.append(f"the children's budgets leave this unit {left_cost:.2f} USD for its own work; keep at least "
-                        f"{available.cost_usd * OWN_SHARE:.2f} USD")
-    return problems
+def budget_in_fit(reason: str, who: str = "The fit") -> list[str]:
+    """Advice: a fit judges the job only (skill, what to hold in mind, tools, variety), never the budget. A short
+    budget is asked for (request_budget) or settled by S3; it must not make a job look too big for one agent."""
+    if not _BUDGET_WORDS.search(reason or ""):
+        return []
+    return [f"{who} reason mentions the budget (money, turns or time): judge the job only, its skill, what must be "
+            "held in mind, tools and variety. A short budget is settled by asking for more, never by splitting"]
 
 
 # ---------------------------------------------------------------- criteria a unit can check itself
@@ -235,6 +195,31 @@ def joint_criteria(key: str, title: str, criteria, others: list[tuple[str, str]]
                 "unit with its own files and tools. Rewrite it to check this unit's own work (for example against "
                 "the interface contract), and put the joint check in the parent's own acceptance criteria.")
     return problems
+
+
+def queue_problems(proposal: SplitProposal) -> list[str]:
+    """Advice: three or more units that can only run one after another (the six-country board pack)."""
+    needs = {c.key: {s.provider for s in proposal.interfaces if c.key in s.consumers} for c in proposal.children}
+    done: set[str] = set()
+    while ready := [k for k, n in needs.items() if k not in done and n <= done]:
+        if len(ready) > 1:
+            return []
+        done.update(ready)
+    if len(needs) < 3 or len(done) < len(needs):
+        return []
+    return ["every unit waits for the one before it, so nothing runs at the same time. Cut the work so that units can "
+            "run side by side (independent repeats are the usual place), or say in order why that's impossible"]
+
+
+def fit_problems(fit: Fit | None, split: bool, axis: str = "") -> list[str]:
+    """Advice: a decision that goes against the fit."""
+    if fit is None or fit.alone != split:
+        return []
+    if split:
+        return [f"S4 gives one worker a {fit.chance}% chance of doing this well alone; at {GOOD_FIT}% or more one unit "
+                "does it. Don't split, unless you can say in the reason what S4 missed"]
+    return [f"S4 gives one worker only a {fit.chance}% chance of doing this well alone. Split it along the main axis"
+            + (f" ({axis})" if axis else "") + ", unless no split would raise that chance"]
 
 
 def joint_criteria_in(proposal: SplitProposal) -> list[str]:
@@ -369,29 +354,18 @@ def manifest_field_problems(criteria) -> list[str]:
     return problems
 
 
-def check_verdict(verdict: RubricVerdict, available: BudgetBundle | None = None) -> list[str]:
+def check_verdict(verdict: RubricVerdict) -> list[str]:
     problems: list[str] = []
-    scored = [s.factor for s in verdict.scores]
-    missing = [f.value for f in RubricFactor if f not in scored]
-    if missing:
-        problems.append(f"rubric factors not scored: {missing}")
-    dupes = sorted({f.value for f in scored if scored.count(f) > 1})
-    if dupes:
-        problems.append(f"rubric factors scored more than once: {dupes}")
     if not verdict.reason.strip():
         problems.append("the verdict needs a written reason")
     if verdict.verdict == Verdict.COUNTER:
         if verdict.counter is None:
             problems.append("a counter verdict must include the full counter-proposal")
         else:
-            problems += [f"counter-proposal: {p}" for p in check_proposal(verdict.counter, available)]
+            problems += [f"counter-proposal: {p}" for p in check_proposal(verdict.counter)]
     elif verdict.counter is not None:
         problems.append("only a counter verdict may include a counter-proposal")
     return problems
-
-
-def mean_score(verdict: RubricVerdict) -> float:
-    return sum(s.score for s in verdict.scores) / len(verdict.scores) if verdict.scores else 0.0
 
 
 # ---------------------------------------------------------------- child identity (Q11)

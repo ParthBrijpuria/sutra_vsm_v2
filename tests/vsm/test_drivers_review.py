@@ -118,14 +118,14 @@ async def test_identical_files_after_a_judged_failure_reuse_the_audit_until_the_
     r = ScriptedRunner().add("audit", failed())
     (first,) = await d(AuditDriver).handle(sub, make_view(FE, contract=fe_contract(), history=h.events,
                                                           workspace=str(tmp_path)), r)
-    assert not first.result.passed and "Sutra audited files and contract" in first.result.summary
+    assert not first.result.passed and first.fingerprint and not first.repeated
     h.events.append(first.model_copy(update={"seq": len(h.events) + 1}))
 
     again = h.add(ev.DeliverableSubmitted, "u-fe", summary="page, unchanged", paths=["output/index.html"])
     r2 = ScriptedRunner()  # no S3* call
     (second,) = await d(AuditDriver).handle(again, make_view(FE, contract=fe_contract(), history=h.events,
                                                              workspace=str(tmp_path)), r2)
-    assert r2.calls == [] and not second.result.passed
+    assert r2.calls == [] and not second.result.passed and second.repeated
     assert second.result.summary.startswith("Resubmitted unchanged") and "fe-a3 needs a live run" in second.result.summary
     assert [x.criterion_id for x in second.result.results if not x.passed] == ["fe-a3"]
     h.events.append(second.model_copy(update={"seq": len(h.events) + 1}))
@@ -240,6 +240,26 @@ async def test_guide_reworks_the_unit_and_escalate_asks_a_human_about_the_unit()
     assert ask.title == "Frontend is stuck" and "Is a live check needed" in ask.detail
 
 
+async def test_a_unit_the_user_stopped_gets_no_review():
+    h = org()
+    h.state("u-fe", UnitState.DELIVERED)
+    req = asked(h)
+    h.add(ev.ProjectCancelled, "u-fe")
+    assert await d(ContractReviewDriver).handle(req, review_view(h), ScriptedRunner()) == []  # not even a call
+
+
+async def test_a_unit_that_starts_again_after_a_stop_can_ask_for_a_review():
+    from sutra.vsm.drivers.review import review_pending
+
+    h = org()
+    asked(h)
+    assert review_pending(h.events, "u-fe")
+    h.add(ev.ProjectCancelled, "u-be")
+    assert review_pending(h.events, "u-fe")  # another unit's stop is not its own
+    h.add(ev.ProjectCancelled, "u-fe")
+    assert not review_pending(h.events, "u-fe")
+
+
 async def test_a_review_that_names_no_known_criterion_is_repaired():
     h = org()
     req = asked(h)
@@ -272,6 +292,7 @@ async def test_a_viable_unit_is_audited_again_only_after_new_work_below(tmp_path
     h.unit(ROOT, kind=UnitKind.VIABLE)
     h.unit(mid, kind=UnitKind.VIABLE)
     h.unit(kid)
+    h.state("u-kid", UnitState.DELIVERED)
     (tmp_path / "units/root/u-mid/output").mkdir(parents=True)
     (tmp_path / "units/root/u-mid/output/a.md").write_text("a")
     mc = Contract(id="k-u-mid", unit_id="u-mid", goal="g", acceptance=[c("m1", "ok")], budget=budget(2, 100, 1000))

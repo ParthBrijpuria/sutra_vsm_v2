@@ -37,7 +37,7 @@ The function that independently checks deliverables against acceptance criteria 
 _Avoid_: reviewer, tester, judge
 
 **S4 (Intelligence)**:
-The function that looks outward and forward: activities, complexity drivers, impact and alternatives.
+The function that looks outward and forward: activities, axes, fit, impact and alternatives.
 _Avoid_: researcher, strategist
 
 **S5 (Identity)**:
@@ -52,8 +52,16 @@ _Avoid_: mission, goal summary
 A unit unfolding its task into child units, proposed by the unit and judged by its parent's S3.
 _Avoid_: spawn, fork, decomposition
 
+**Axis**:
+Something that changes who should do the work, or how, as you move along it: skill, audience, place. Named by S4, never picked from a fixed list.
+_Avoid_: complexity driver, dimension
+
+**Fit**:
+The chance that one unit does its whole job well, alone. At 80% or more it does; below that, it splits along the main axis.
+_Avoid_: rubric score, complexity
+
 **Split proposal**:
-A request to split, listing the child units, the reason, a budget request per child, commitments and interfaces.
+A request to split, listing the child units, the axis, the reason, an estimate per child and of the unit's own work, commitments and interfaces.
 _Avoid_: spawn request
 
 ## Commitments and resources
@@ -67,12 +75,28 @@ The concrete conditions, fixed in a contract, that S3* checks a deliverable agai
 _Avoid_: definition of done, requirements
 
 **Budget bundle**:
-A unit's allowance of estimated cost, agent turns and wall-clock time, carved from its parent's.
+Estimated cost, agent turns and wall-clock time. Cost and turns are carved from the parent's and are used up. Time is a deadline the whole project shares, not a balance: handing it on takes nothing from the giver, and a unit's own seconds are an estimate, never a cut-off.
 _Avoid_: quota, credits, tokens
 
-**Reserve**:
-The share of a unit's budget bundle it holds back from its children to pay for rework.
-_Avoid_: buffer, slack
+**Estimate**:
+What a unit's whole job needs to be done well, what is already spent included: a minimum, an expected and a high amount. It is never changed to match the budget.
+_Avoid_: request, quote
+
+**Grant**:
+The cost and turns a unit actually gets. It equals the expected amount when the budget allows it, and is never more because there is plenty.
+_Avoid_: estimate, share
+
+**Protected amount**:
+What a unit that splits keeps from its children: its own remaining work plus the shared contingency.
+_Avoid_: own share, holdback
+
+**Shared contingency**:
+One amount a parent keeps for whichever of its units runs over. It is as large as the biggest gap between expected and high among its units, where units that share a risk count together. In code: `pot`, and `reserve` in a unit's budget.
+_Avoid_: buffer, slack, a reserve per unit
+
+**Shortage**:
+What is missing for the expected amounts, said for cost and turns separately. When not even the minimums fit, the plan is not feasible, and says so.
+_Avoid_: scaling, cut
 
 **Interface**:
 A declared artifact one operational unit provides to another through S2, registered when a split is approved.
@@ -147,6 +171,14 @@ _Avoid_: feature request, follow-up task
 **Deliverable manifest**:
 The root's audited list of what a project produced and how each item is opened or run.
 _Avoid_: output list, artifacts file
+
+**Library**:
+What finished projects left behind (deliverables, methods and lessons), shared by every project on this computer.
+_Avoid_: memory, cache, knowledge base
+
+**Reuse**:
+S4's decision to use or adapt a library item in a new project; the project gets its own read-only copy.
+_Avoid_: import, recall
 
 **Run report**:
 The account of how a project's organisation formed and performed: identity, tree, splits, conflicts, rework and budget.

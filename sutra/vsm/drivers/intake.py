@@ -1,61 +1,49 @@
-"""Intake (Q26, Q42, Q55): S5 questions and identity, S4 activities, root S3's first structure,
+"""Intake (Q26, Q42, Q55): S5 questions and identity, S4 activities, axes and fit, root S3's first structure,
 plus S5 writing the child identity of every new operational unit (Q11).
 
+A small clear goal takes two calls: S5 with no questions returns the identity in the same answer, and when S4
+finds that one worker fits, its answer holds a draft contract that S3 signs by code.
+
 The chain is event-driven:
-  root UnitCreated --S5--> IntakeQuestionsAsked (and IdentityProposed when no questions are needed)
+  root UnitCreated --S5--> IntakeQuestionsAsked (and IdentityProposed, from the same call, when there are none)
   IntakeAnswered --S5--> IdentityProposed
   DesignDecided(edit) --S5--> IdentityProposed (redesign with the user's notes)
-  IdentityProposed --S4--> AnalysisRecorded
+  IdentityProposed --S4--> AnalysisRecorded (with a draft contract when one worker fits)
   AnalysisRecorded (intake) --S3--> DesignProposed(analysis, root contract, structure | None)
+      (no call when the draft passes the checks)
   non-root ContractSigned --parent's S5--> ChildIdentityWritten
 The engine requests the user's approval for DesignProposed and applies it.
 """
 
 from __future__ import annotations
 
+from sutra.core import allocation
 from sutra.core import events as ev
+from sutra.core.allocation import REPLAN, Allocation, may_replan, why
 from sutra.core.documents import (
-    AcceptanceCriterion,
     Contract,
+    ContractDraft,
     IdentityStatement,
     IntakeQuestions,
     Policy,
-    S4Analysis,
+    ResourceEstimate,
+    SplitProposal,
 )
 from sutra.core.domain import ProjectStatus, Role
 from sutra.core.views import UnitRunner, UnitView
+from sutra.library.offer import offer, taken_paths
 from sutra.vsm import attachments, feasibility, render
-from sutra.vsm.decisions import FirstStructure
+from sutra.vsm.decisions import FirstStructure, IntakeAnalysis, IntakeStart
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import has_child_identity, intake_questions
 from sutra.vsm.manifest import MANIFEST_RULE
+from sutra.vsm.requirements import ROOT_REQUIREMENTS, coverage_problems
 from sutra.vsm.rubric import (
-    check_proposal, cross_reference_conflicts, enforce_narrowing, joint_criteria_in, manifest_field_problems,
-    known_inputs, normalise_proposal, own_share_problems, process_criteria, process_criteria_in, slug, titled, titled_proposal,
-    user_structure_problems,
+    budget_in_fit, check_proposal, cross_reference_conflicts, enforce_narrowing, fit_problems, joint_criteria_in,
+    manifest_field_problems, known_inputs, normalise_proposal, process_criteria,
+    process_criteria_in, queue_problems, slug, titled, titled_proposal, user_structure_problems,
 )
-
-# ---------------------------------------------------------------- root contract requirements (Q45, Q50)
-MANIFEST_CRITERION = AcceptanceCriterion(
-    id="root-manifest",
-    title="A valid deliverable manifest lists every output",
-    description=(
-        "output/deliverable.json in the root unit's folder (units/root) is a valid deliverable manifest listing every "
-        "deliverable with its type, its entry point (relative to the root unit's folder, inside output/) and how to "
-        "open, serve or run it, with complete setup steps"
-    ),
-    check="Sutra's manifest checks (the same as check_manifest) are authoritative on the schema and the path form; "
-    "don't re-judge them. Check that every entry point exists under units/root/output/ and that every run or serve "
-    "command works when run from the root unit's folder (the folder that contains output/)",
-)
-USAGE_CRITERION = AcceptanceCriterion(
-    id="root-usage",
-    title="Each deliverable opens or runs in one step",
-    description="Each deliverable can be opened or run by the user in one step from the manifest, run from the folder "
-    "that contains output/ (the root unit's folder; Sutra copies output/ to the workspace once the root passes), "
-    "with no unstated prerequisites",
-)
-ROOT_REQUIREMENTS: tuple[AcceptanceCriterion, ...] = (MANIFEST_CRITERION, USAGE_CRITERION)
+from sutra.vsm.situation import user_words
 
 
 def root_requirements_text() -> str:
@@ -71,6 +59,7 @@ def root_contract(view: UnitView, structure: FirstStructure) -> Contract:
         id=f"k-{view.unit.id}",
         unit_id=view.unit.id,
         goal=structure.root_goal,
+        reader=structure.root_reader,
         acceptance=[*own, *ROOT_REQUIREMENTS],
         budget=view.budget.allocated,
     )
@@ -110,19 +99,14 @@ def user_sub_split(history, title: str) -> list | None:
 
 
 def intake_inputs(view: UnitView) -> dict:
-    """The raw intake for root S3 (the goal, the brief, the Q&A, the notes, the redesign notes, the user's
-    structure), plus "us": the UserStructure S3 is bound by (None when there is none, or Sutra decides)."""
+    """The raw intake for root S3 (the user's words, the brief, the user's structure), plus "us": the
+    UserStructure S3 is bound by (None when there is none, or Sutra decides)."""
     brief = next((p for p in view.policy_chain if p.kind.value == "goal_brief"), None)
-    redesign = next((e.edit_notes for e in reversed(view.history) if isinstance(e, ev.DesignDecided)
-                     and not e.approved and e.edit_notes.strip()), "")
     us = view.identity.user_structure if view.identity else None
     bound = not sutra_decides(view.history)
     return {
-        "goal": view.project.goal,
+        "request": user_words(view, whole=True),
         "goal_brief": render.policy(brief) if brief else "(none)",
-        "answers": render.qa(intake_questions(view.history), list(view.intake_answers)),
-        "notes": intake_notes(view).strip() or "(none)",
-        "edit_notes": f"\nThe user asked for a redesign with these notes; follow them:\n{redesign}" if redesign else "",
         "user_structure": render.user_structure(us, bound),
         "attachments": attachments.assignable(view),
         "us": us if bound else None,
@@ -172,12 +156,19 @@ class S5Driver(BaseDriver):
         }
 
     async def ask_questions(self, view: UnitView, runner: UnitRunner) -> list:
-        questions = await self.decide(runner, view, "intake_questions", IntakeQuestions, purpose="intake questions",
-                                      attached=attachments.from_view(view), **self._policy_values(view))
+        start = await self.decide(runner, view, "intake_questions", IntakeStart, purpose="intake questions",
+                                  attached=attachments.from_view(view), **self._policy_values(view))
+        questions = IntakeQuestions(questions=start.questions)
         out: list = [ev.IntakeQuestionsAsked(**self.base(view, view.unit.id), questions=questions)]
-        if not questions.questions:
-            out += await self.form_identity(view, runner, answers=[], questions=questions)
+        if not questions.questions:  # the identity normally comes in the same answer
+            out += ([self._identity(view, start.identity)] if start.identity is not None
+                    else await self.form_identity(view, runner, answers=[], questions=questions))
         return out
+
+    def _identity(self, view: UnitView, identity: IdentityStatement):
+        if not identity.summary.strip():
+            identity = identity.model_copy(update={"summary": render.first_sentence(identity.statement)})
+        return ev.IdentityProposed(**self.base(view, view.unit.id), identity=identity)
 
     async def form_identity(self, view: UnitView, runner: UnitRunner, *, answers: list[str],
                             edit_notes: str = "", questions: IntakeQuestions | None = None, notes: str = "") -> list:
@@ -187,9 +178,7 @@ class S5Driver(BaseDriver):
                                      attached=attachments.from_view(view),
                                      answers=render.qa(qs, answers), notes=notes.strip() or "(none)",
                                      edit_notes=redesign, **self._policy_values(view))
-        if not identity.summary.strip():
-            identity = identity.model_copy(update={"summary": render.first_sentence(identity.statement)})
-        return [ev.IdentityProposed(**self.base(view, view.unit.id), identity=identity)]
+        return [self._identity(view, identity)]
 
     async def write_child_identity(self, view: UnitView, runner: UnitRunner, child_id: str,
                                    contract: Contract) -> list:
@@ -200,6 +189,7 @@ class S5Driver(BaseDriver):
                      f"{', '.join(p.allowed_connectors) or 'none'}; outbound or irreversible actions "
                      + ("need the human's approval" if p.outbound_requires_approval else "allowed"))
         proposed = await self.decide(runner, view, "child_identity", Policy, purpose="child identity", ephemeral=True,
+                                     about_unit=child_id,
                                      identity=view.identity.statement if view.identity else "(not formed yet)",
                                      inherited=inherited, contract=render.contract(contract))
         policy = enforce_narrowing(proposed, view.policy, scope=contract.goal)
@@ -214,21 +204,50 @@ class S5Driver(BaseDriver):
 
 
 # ---------------------------------------------------------------- S4
+def fit_budget(analysis) -> list[str]:
+    """Advice when S4's fit reason leans on the budget."""
+    return budget_in_fit(analysis.fit.reason, "S4's fit") if analysis.fit is not None else []
+
+
+def job_estimate_problems(job: ContractDraft | FirstStructure | None) -> list[str]:
+    """Advice on the estimate of a job one unit does alone."""
+    if job is None:
+        return []
+    return [f"estimate: {p}" for p in job.estimate.problems()] if job.estimate else ["estimate: none was given"]
+
+
 class S4IntakeDriver(BaseDriver):
     role = Role.S4
     trigger_types = ("identity_proposed",)
+    library = None  # sutra.library.Library, set by it; None offers nothing
 
     async def handle(self, event, view: UnitView, runner: UnitRunner) -> list:
         if view.project.status != ProjectStatus.INTAKE or not isinstance(event, ev.IdentityProposed):
             return []
-        analysis = await self.decide(runner, view, "activities", S4Analysis, purpose="activities",
-                                     identity=render.identity(event.identity), goal=view.project.goal,
-                                     budget=render.unit_budget(view.budget))
-        analysis = analysis.model_copy(update={"affected_unit_ids": []})
-        return [ev.AnalysisRecorded(**self.base(view, view.unit.id), analysis=analysis)]
+        have = offer(self.library, view, event.identity.summary)
+        found = await self.decide(runner, view, "activities", IntakeAnalysis, purpose="activities",
+                                  advise=lambda a: have.advise(a) + fit_budget(a) + job_estimate_problems(a.draft),
+                                  already_have=have.text,
+                                  identity=render.identity(event.identity), request=user_words(view, whole=True),
+                                  root_requirements=root_requirements_text(),
+                                  estimating=self.estimating(view))
+        analysis = have.settle(found.plain().model_copy(update={"affected_unit_ids": []}))
+        draft = found.draft if analysis.fit is not None and analysis.fit.alone else None
+        return [*await have.attach(analysis, view, self.base(view, None)),
+                ev.AnalysisRecorded(**self.base(view, view.unit.id), analysis=analysis, draft=draft)]
 
 
 # ---------------------------------------------------------------- S3
+def funding_of(view: UnitView, structure: SplitProposal | None, alone: ResourceEstimate | None) -> Allocation | None:
+    """What the engine will grant for this first structure, or how the job fits one unit that does it `alone`."""
+    if structure is None and alone is None:
+        return None
+    return allocation.plan(view.history, view.unit.id, view.budget.remaining,
+                           {c.key: c for c in structure.children} if structure else {},
+                           structure.own_work if structure else alone,
+                           fallback=view.settings.reserve_fraction if structure else 0)
+
+
 class S3IntakeDriver(BaseDriver):
     role = Role.S3
     trigger_types = ("analysis_recorded",)
@@ -237,9 +256,12 @@ class S3IntakeDriver(BaseDriver):
         if (view.project.status != ProjectStatus.INTAKE or not isinstance(event, ev.AnalysisRecorded)
                 or view.unit.parent_id is not None):
             return []
-        available = view.budget.available
+        available = feasibility.with_time(view.budget.available, view)
         values = intake_inputs(view)
         us = values.pop("us")
+        fit = event.analysis.fit
+        axis = event.analysis.axes[0].name if event.analysis.axes else ""
+        stated = us is not None and us.stated
 
         def check(fs: FirstStructure) -> list[str]:
             problems = manifest_field_problems(fs.root_acceptance) + process_criteria("root", fs.root_acceptance)
@@ -247,40 +269,85 @@ class S3IntakeDriver(BaseDriver):
                 return problems + ["split is true but no structure was given"]
             if not fs.split:
                 return problems
-            proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path, available=available)
-            return problems + check_proposal(proposal, available) + process_criteria_in(proposal)
+            proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path)
+            return problems + check_proposal(proposal) + process_criteria_in(proposal)
 
-        def advise(fs: FirstStructure) -> list[str]:
-            if not (fs.split and fs.structure):
+        have = view.budget.remaining
+        user_split = stated and us.split
+
+        def funded(fs: FirstStructure) -> Allocation | None:
+            """What each unit would get; None when a job one unit does alone has no estimate to compare."""
+            return funding_of(view, normalise_proposal(fs.structure, view.unit.id, view.unit.path)
+                              if fs.split and fs.structure else None, fs.estimate)
+
+        def too_big(fs: FirstStructure) -> list[str]:  # the one replan. The user's own structure goes to the user instead
+            if user_split or (fs.split and not fs.structure) or not may_replan(view.history, view.settings.replan_share):
                 return []
-            proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path, available=available)
+            return feasibility.replan(plan, have) if (plan := funded(fs)) else []
+
+        def advise(fs: FirstStructure) -> list[str]:  # it estimates: nothing here may tell it the budget
+            if not (fs.split and fs.structure):
+                return job_estimate_problems(fs)
+            proposal = normalise_proposal(fs.structure, view.unit.id, view.unit.path)
             return (joint_criteria_in(proposal) + cross_reference_conflicts(fs.root_acceptance, proposal)
-                    + own_share_problems(proposal, available))
+                    + coverage_problems(fs.root_acceptance, proposal)
+                    + queue_problems(proposal) + fs.structure.estimate_problems())
 
         def advise_all(fs: FirstStructure) -> list[str]:
-            proposal = (normalise_proposal(fs.structure, view.unit.id, view.unit.path, available=available)
+            proposal = (normalise_proposal(fs.structure, view.unit.id, view.unit.path)
                         if fs.split and fs.structure else None)
-            return user_structure_problems(us, fs.split, proposal) + advise(fs)
+            return (user_structure_problems(us, fs.split, proposal) + advise(fs)
+                    + ([] if stated else fit_problems(fit, fs.split, axis))
+                    + ([] if replanned else too_big(fs)))
 
-        fs = await self.decide(runner, view, "first_structure", FirstStructure, purpose="first structure",
-                               check=check, advise=advise_all, identity=render.identity(view.identity), analysis=render.doc(event.analysis),
-                               budget=render.budget(available), max_depth=view.settings.max_depth,
-                               root_requirements=root_requirements_text(), unit_id=view.unit.id, **values)
+        fs, by, replanned = None, Role.S4, []
+        if event.draft is not None and not (stated and us.split):  # one worker fits: sign S4's draft if it's sound
+            fs = FirstStructure(root_goal=event.draft.goal, root_reader=event.draft.reader,
+                                root_acceptance=event.draft.acceptance, split=False, estimate=event.draft.estimate)
+            fs = None if check(fs) or (replanned := too_big(fs)) else fs
+        if fs is None:
+            by = Role.S3
+            fs = await self.decide(runner, view, "first_structure", FirstStructure,
+                                   purpose=f"first structure {REPLAN}" if replanned else "first structure",
+                                   check=check, advise=advise_all, identity=render.identity(view.identity),
+                                   analysis="\n\n".join([render.doc(event.analysis), *(
+                                       f"As one unit's job, from S4's draft: {p}." for p in replanned)]), max_depth=view.settings.max_depth,
+                                   root_requirements=root_requirements_text(), unit_id=view.unit.id, **values)
         fixes: list[str] = []
+        estimated = []
+        if not fs.split:
+            if wrong := job_estimate_problems(fs):
+                fixes.append("no usable estimate for the job: " + "; ".join(wrong))
+            else:
+                estimated = [ev.EstimateRecorded(
+                    **self.base(view, view.unit.id), estimate=fs.estimate, by_unit_id=view.unit.id, by_role=by,
+                    reason="One unit does the whole job", revises=ev.last_estimate(view.history, view.unit.id))]
         structure = (known_inputs(titled_proposal(normalise_proposal(fs.structure, view.unit.id, view.unit.path,
-                                                                     available=available, fixes=fixes)),
-                                  attached_paths(view), fixes)
+                                                                     fixes=fixes)), attached_paths(view), fixes)
                      if fs.split and fs.structure else None)
+        plan = funding_of(view, structure, estimated[0].estimate if estimated else None)
+        units = []
+        if structure is not None:  # the design shows what each unit gets; its estimate stays
+            units = [ev.DesignUnit(key=c.key, grant=plan.grants[c.key], reason=why(c.estimate, plan.grants[c.key]))
+                     for c in structure.children]
+            structure.children = [c.model_copy(update={"budget": u.grant.model_copy(update={"seconds": c.budget.seconds})})
+                                  for c, u in zip(structure.children, units, strict=True)]
         analysis = event.analysis
         if fixes:  # what Sutra fixed itself, shown with the design
             analysis = analysis.model_copy(update={"notes": (analysis.notes + "\n\nSutra fixed in the structure: "
                                                              + "; ".join(fixes) + ".").strip()})
+        contract = root_contract(view, fs)
+        if structure is None:  # the root does the work itself: what it reuses is its own input
+            contract.inputs = taken_paths(analysis)
         warnings = feasibility.warnings(
-            us, available=available, total=view.budget.allocated, max_depth=view.settings.max_depth, fixes=fixes,
+            us, seconds_left=available.seconds, total=view.budget.allocated, max_depth=view.settings.max_depth,
             differs=user_structure_problems(us, fs.split, structure),
-            requested=feasibility.requested_budget(fs.structure if fs.split else None))
-        return [ev.DesignProposed(**self.base(view, view.unit.id), analysis=analysis,
-                                  contract=root_contract(view, fs), structure=structure, warnings=warnings)]
+            plan=structure, funded=plan, have=have, places=view.settings.max_concurrent_calls,
+            low_fit=fit if fit is not None and not (fit.alone or fs.split or stated) else None)
+        return [*estimated,
+                ev.DesignProposed(**self.base(view, view.unit.id), analysis=analysis,
+                                  contract=contract, structure=structure, warnings=warnings,
+                                  plan=plan and ev.DesignPlan(**plan.amounts, units=units))]
 
 
 # ---------------------------------------------------------------- the user's edited structure (decision 10)
@@ -316,7 +383,7 @@ class StructureDriver(BaseDriver):
             return []
         edit = event.structure
         design = next((e for e in reversed(view.history) if isinstance(e, ev.DesignProposed)), None)
-        available = view.budget.available
+        available = feasibility.with_time(view.budget.available, view)
         values = intake_inputs(view)
         values.pop("us")
         units = "\n".join(f"- {u.title}" + (f": {u.goal}" if u.goal else "") for u in edit.units)
@@ -327,17 +394,25 @@ class StructureDriver(BaseDriver):
                 return problems + ["the user approved a split: set split to true and give the structure"]
             if len(fs.structure.children) != len(edit.units):
                 problems.append(f"give exactly {len(edit.units)} operational units, one per unit the user set")
-            proposal = _apply_edit(normalise_proposal(fs.structure, view.unit.id, view.unit.path,
-                                                      available=available), edit)
-            return problems + check_proposal(proposal, available) + process_criteria_in(proposal)
+            proposal = _apply_edit(normalise_proposal(fs.structure, view.unit.id, view.unit.path), edit)
+            return problems + check_proposal(proposal) + process_criteria_in(proposal)
+
+        def advise(fs: FirstStructure) -> list[str]:
+            if fs.structure is None:
+                return []
+            proposal = _apply_edit(normalise_proposal(fs.structure, view.unit.id, view.unit.path), edit)
+            return coverage_problems(fs.root_acceptance, proposal) + fs.structure.estimate_problems()
 
         fs = await self.decide(runner, view, "write_structure", FirstStructure, purpose="write structure",
-                               check=check, units=units,
+                               check=check, advise=advise, units=units,
                                design=render.contract(design.contract) if design else "(none)",
-                               identity=render.identity(view.identity), budget=render.budget(available),
+                               identity=render.identity(view.identity),
                                max_depth=view.settings.max_depth, root_requirements=root_requirements_text(),
                                unit_id=view.unit.id, **values)
+        fixes: list[str] = []
         structure = known_inputs(titled_proposal(_apply_edit(normalise_proposal(
-            fs.structure, view.unit.id, view.unit.path, available=available), edit)), attached_paths(view))
-        return [ev.StructureWritten(**self.base(view, view.unit.id), structure=structure,
-                                    contract=root_contract(view, fs))]
+            fs.structure, view.unit.id, view.unit.path, fixes=fixes), edit)), attached_paths(view))
+        late = feasibility.time_problem(structure, available.seconds, view.settings.max_concurrent_calls)
+        contract = root_contract(view, fs)  # no second approval, so the contract says what was fixed or is late
+        contract.notes = "\n".join([*(f"Sutra fixed: {f}." for f in fixes), *filter(None, [late])])
+        return [ev.StructureWritten(**self.base(view, view.unit.id), structure=structure, contract=contract)]

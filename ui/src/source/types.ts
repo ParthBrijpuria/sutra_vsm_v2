@@ -95,6 +95,12 @@ export interface SutraSource extends ObserverApi {
   retryUnit(projectId: string, unitId: string, failureSeq: number): Promise<unknown>
   report(projectId: string): Promise<string>
 
+  /** The library of finished work (sutra/library): items matching every word of `q`, newest first without one. */
+  library(q?: string): Promise<LibraryList>
+  deleteLibraryItem(id: string): Promise<void>
+  /** Show an item's files in their folder. */
+  revealLibraryItem(id: string): Promise<void>
+
   getSettings(): Promise<Settings>
   putSettings(settings: Settings): Promise<Settings>
   connectors(): Promise<string[]>
@@ -103,6 +109,36 @@ export interface SutraSource extends ObserverApi {
   appVersion(): Promise<AppVersion | null>
   setupStatus(): Promise<SetupStatus | null>
   updateStatus(): Promise<UpdateStatus | null>
+}
+
+export type LibraryKind = 'artifact' | 'method' | 'lesson'
+/** `sutra.library.models.Item`; which `data` fields are there depends on the kind. */
+export interface LibraryItem {
+  id: string
+  kind: LibraryKind
+  project_id: string
+  project_name: string
+  title: string
+  what: string
+  goal: string
+  updated_at: string
+  /** How many projects reused it, and their names. */
+  reused: number
+  reused_by: string[]
+  data: {
+    files?: { path: string; size: number }[]
+    skipped?: string[]
+    run_command?: string
+    serve_command?: string
+    scripts?: { path: string; usage: string }[]
+    models?: Record<string, string>
+    criteria?: { criterion: string; times: number; saw: string; fixed_by: string }[]
+    answers?: { question: string; answer: string }[]
+  }
+}
+export interface LibraryList {
+  enabled: boolean
+  items: LibraryItem[]
 }
 
 export interface AppVersion {
@@ -210,6 +246,8 @@ export interface CallPrompt {
 export interface DesignDecisionOptions {
   structure?: { split: boolean; units: { title: string; goal: string }[] } | null
   budget?: BudgetBundle | null
+  /** With approved=true: the plan isn't feasible, and the user goes on anyway. */
+  go_on?: boolean
   /** Upload ids sent with the edit notes. */
   attachments?: string[]
   /** With approved=false: redesign without the user's structure (a "let Sutra decide" quick fix). */

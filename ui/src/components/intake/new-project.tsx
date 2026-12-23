@@ -127,7 +127,7 @@ export function NewProjectView() {
               )
             })}
           </div>
-          <p className="text-[11.5px] text-muted-foreground">Units carve their budgets from this, and each keeps a reserve for rework.</p>
+          <p className="text-[11.5px] text-muted-foreground">Each unit gets what its work is expected to need. One shared margin covers whichever runs over.</p>
         </div>
 
         {!more ? (

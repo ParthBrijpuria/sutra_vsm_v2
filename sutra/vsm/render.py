@@ -11,7 +11,7 @@ from collections.abc import Iterable
 
 from pydantic import BaseModel
 
-from sutra.core.documents import Contract, IdentityStatement, IntakeQuestions, Policy
+from sutra.core.documents import AcceptanceCriterion, Contract, IdentityStatement, IntakeQuestions, Policy
 from sutra.core.domain import BudgetBundle, UnitBudget
 
 
@@ -28,7 +28,8 @@ def budget(b: BudgetBundle) -> str:
 
 
 def unit_budget(b: UnitBudget) -> str:
-    return f"available {budget(b.available)} (reserve {budget(b.reserve)} held back)"
+    return f"{budget(b.remaining)} left" + (f", of which {budget(b.available)} can go to its units"
+                                            if b.reserve + b.own != BudgetBundle.zero() else "")
 
 
 # Real s5 run: "ask the human first" read as "wait until someone approves"; the leaf never ran the command, so the
@@ -66,14 +67,16 @@ def identity(i: IdentityStatement | None) -> str:
     )
 
 
+def criterion(a: AcceptanceCriterion) -> str:
+    return a.description + (f" (check: {a.check})" if a.check else " (judged)")
+
+
 def contract(c: Contract | None) -> str:
+    """No budget here: how a job is judged or split must not depend on it; the turns that need it get their own line."""
     if c is None:
         return "(no contract yet)"
-    lines = [f"Goal: {c.goal}", "Acceptance criteria:"]
-    for a in c.acceptance:
-        check = f" (check: {a.check})" if a.check else " (judged)"
-        lines.append(f"- [{a.id}] {a.description}{check}")
-    lines.append(f"Budget: {budget(c.budget)}")
+    lines = [f"Goal: {c.goal}", *([f"Who uses the result: {c.reader}"] if c.reader else []), "Acceptance criteria:"]
+    lines += [f"- [{a.id}] {criterion(a)}" for a in c.acceptance]
     if c.inputs:
         lines.append("Files the user attached for this work (read them; paths relative to the workspace): "
                      + ", ".join(c.inputs))

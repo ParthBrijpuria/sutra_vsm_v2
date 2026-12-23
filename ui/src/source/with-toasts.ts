@@ -24,6 +24,8 @@ const ACTION: Partial<Record<keyof SutraSource, string>> = {
   retryUnit: "Couldn't retry",
   sendUnitNote: "Couldn't send your note",
   stopUnit: "Couldn't stop the unit",
+  deleteLibraryItem: "Couldn't delete the item",
+  revealLibraryItem: "Couldn't show the folder",
 }
 
 /**

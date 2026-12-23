@@ -186,7 +186,7 @@ describe('Unit detail', () => {
       </TooltipProvider>,
     )
     await flush()
-    expect(screen.getByRole('heading', { name: 'Backend' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'S1.1 Backend' })).toBeInTheDocument()
     expect(screen.getByText('API, storage and settlement logic')).toBeInTheDocument()
     expect(screen.getByText('Backend works as described')).toBeInTheDocument()
     const b1 = screen.getByText(/float rupees/, { selector: 'li' })
@@ -245,6 +245,7 @@ describe('Contract reviews', () => {
     expect(diff).toHaveTextContent('Budget')
 
     await userEvent.click(screen.getByRole('tab', { name: 'Outputs' }))
+    await userEvent.click(within(screen.getAllByTestId('audit-result').find((r) => r.textContent!.includes('✗'))!).getAllByRole('button')[0])
     const checks = screen.getByTestId('code-checks-failed')
     expect(within(checks).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['deliverable manifest: entry point missing', 'tests: 2 failing'])
     expect(screen.getByText('The API returns floats.')).toBeInTheDocument()
@@ -295,9 +296,9 @@ describe('Intake', () => {
     const send = screen.getByRole('button', { name: 'Send answers' })
     expect(send).toBeDisabled()
     const user = userEvent.setup()
-    await user.type(screen.getByRole('textbox', { name: 'Who is the main audience?' }), 'Students')
+    await user.type(screen.getByRole('textbox', { name: /Who is the main audience\?/ }), 'Students')
     await user.click(send)
-    expect(spy).toHaveBeenCalledWith('p-small', ['Students'])
+    expect(spy).toHaveBeenCalledWith('p-small', ['Students'], undefined, undefined)
   })
 
   it('shows the identity card and approves or redesigns', async () => {
@@ -308,15 +309,14 @@ describe('Intake', () => {
     await flush()
     const card = screen.getByTestId('identity-card')
     expect(within(card).getByText(/one-page report/)).toBeInTheDocument()
-    expect(within(card).getByText('Write the report')).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: /Edit/ }))
     await user.type(screen.getByPlaceholderText(/What should change/), 'Split research from writing')
     await user.click(screen.getByRole('button', { name: 'Redesign' }))
-    expect(spy).toHaveBeenLastCalledWith('p-small', false, 'Split research from writing')
+    expect(spy).toHaveBeenLastCalledWith('p-small', false, 'Split research from writing', undefined)
     await user.click(screen.getByRole('button', { name: 'Back' }))
     await user.click(screen.getByRole('button', { name: /Approve/ }))
-    expect(spy).toHaveBeenLastCalledWith('p-small', true)
+    expect(spy).toHaveBeenLastCalledWith('p-small', true, '', { structure: null, budget: null })
   })
 })
 
@@ -330,7 +330,7 @@ describe('Change request card', () => {
     cr.status = 'queued'
     cr.approvalId = null
     render(<ChangeRequestCard cr={cr} state={s} projectId="p-split" />)
-    expect(screen.getByText(/Queued · #1/)).toBeInTheDocument()
+    expect(screen.getByText(/Queued/)).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Edit change request' }))
     const box = screen.getByRole('textbox')
@@ -353,6 +353,21 @@ describe('Failure view', () => {
     const first = s.failure!.suggestions[0]
     await userEvent.setup().click(screen.getByText(first.title))
     expect(spy).toHaveBeenCalledWith('p-failed', first.change_request, expect.objectContaining({ cost_usd: expect.any(Number) }))
+  })
+})
+
+describe('Delivered unfinished', () => {
+  it('says where the files are, without calling it a failure', async () => {
+    const { source } = quietStore()
+    const reveal = vi.spyOn(source, 'revealFile').mockResolvedValue(undefined)
+    const s = foldUntil('failed')
+    Object.assign(s, { failure: null, unfinished: 'output/unfinished' })
+    s.project.statusReason = 'Delivered unfinished at your request'
+    render(<FailureView state={s} projectId="p-failed" />)
+    expect(screen.getByTestId('failure-cause')).toHaveTextContent('Delivered unfinished at your request')
+    expect(screen.queryByText('The project failed')).toBeNull()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Show in folder' }))
+    expect(reveal).toHaveBeenCalledWith('p-failed', 'output/unfinished')
   })
 })
 

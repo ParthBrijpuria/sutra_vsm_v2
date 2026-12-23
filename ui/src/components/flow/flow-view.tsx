@@ -10,6 +10,8 @@ import type { FlowData, FlowLane, FlowStep } from '@/source/types'
 import { unitCode, unitLabel } from '@/model/unit-code'
 import { TONE_DOT } from '@/components/project/timeline'
 import { fixText } from '@/lib/mini-md'
+import { partCalls, splitOf } from '@/model/role-split'
+import { SplitParts } from './split-parts'
 
 /**
  * Flow (docs/observer.md 2–8): swim lanes for You, S5…S2 and each child unit (or Work), time running
@@ -35,13 +37,14 @@ export function FlowLanes({
   const lanes = ui.lane ? flow.lanes.filter((l) => l.lane_id === ui.lane) : flow.lanes
   const laneIds = new Set(lanes.map((l) => l.lane_id))
   const all = ui.showAll || ui.lane !== null
+  const parts = useMemo(() => partCalls(events), [events, events.length])
   const steps = useMemo(
     () =>
       flow.steps
-        .filter((s) => laneIds.has(s.lane_id) && (all || s.importance === 'key' || s.trouble || s.is_split || ui.glow.includes(s.step_id) || ui.selected === s.step_id))
+        .filter((s) => laneIds.has(s.lane_id) && !(s.call_id && parts.has(s.call_id)) && (all || s.importance === 'key' || s.trouble || s.is_split || ui.glow.includes(s.step_id) || ui.selected === s.step_id))
         .sort((a, b) => a.seq_from - b.seq_from),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [flow, ui.lane, all, ui.glow, ui.selected],
+    [flow, ui.lane, all, ui.glow, ui.selected, parts],
   )
   const col = (laneId: string) => lanes.findIndex((l) => l.lane_id === laneId)
   const single = lanes.length === 1
@@ -150,6 +153,10 @@ export function FlowLanes({
                 expanded={open.has(s.step_id)}
                 onToggle={() => toggle(s.step_id)}
                 onClick={() => onStep(s)}
+                onPart={(id) => {
+                  const part = flow.steps.find((x) => x.call_id === id)
+                  if (part) onStep(part)
+                }}
                 state={state}
                 events={events}
               />
@@ -249,6 +256,7 @@ function StepBox({
   expanded,
   onToggle,
   onClick,
+  onPart,
   state,
   events,
 }: {
@@ -259,6 +267,7 @@ function StepBox({
   expanded: boolean
   onToggle: () => void
   onClick: () => void
+  onPart: (callId: string) => void
   state: SutraState
   events: readonly SutraEvent[]
 }) {
@@ -266,6 +275,7 @@ function StepBox({
   const laneCode = lane?.kind === 'unit' ? unitCode(state, lane.unit_id) : null
   const title = laneCode ? `${laneCode} · ${step.title.replace(/^(Work|Workers|Worker|S1) · /, '')}` : step.title
   const text = fixText(step.caption ?? title)
+  const split = useMemo(() => splitOf(events, step.call_id), [events, events.length, step.call_id])
   const sub = step.caption ? title : null
   const inner = useMemo(() => {
     if (!expanded) return []
@@ -279,7 +289,7 @@ function StepBox({
         'group relative overflow-hidden rounded-lg border bg-card text-left shadow-xs transition-[box-shadow,border-color]',
         step.trouble === 'red' && 'border-failed/45',
         step.trouble === 'amber' && 'border-blocked/45',
-        step.is_split && 'border-working/50 bg-[color-mix(in_oklch,var(--card),var(--state-working)_6%)]',
+        step.is_split && 'border-working/50 bg-[color-mix(in_oklab,var(--card),var(--state-working)_6%)]',
         selected && 'ring-2 ring-foreground/35',
         glow && 'flow-glow',
       )}
@@ -322,6 +332,7 @@ function StepBox({
           </button>
         )}
       </div>
+      {split && <SplitParts split={split} onPart={onPart} />}
       {expanded && (
         <ul className="space-y-0.5 border-t px-2.5 py-1.5" data-testid="flow-step-events">
           {inner

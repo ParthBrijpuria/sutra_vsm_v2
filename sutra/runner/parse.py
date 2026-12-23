@@ -41,13 +41,19 @@ def extract_result_json(stdout: str) -> dict[str, Any]:
 
     Handles `--output-format json` (one object, possibly preceded by a warning such as
     "no stdin data received") and `stream-json` NDJSON (the last `type == "result"` line).
+
+    A background command that ends after the agent's answer starts another round in the same process, with its
+    own result line. Cost is a running total, so the last line has it all; turns and duration are per round,
+    so they are added up.
     """
     objects = list(_iter_json_objects(stdout or ""))
     if not objects:
         raise CliOutputError("no JSON object in CLI output")
     results = [o for o in objects if o.get("type") == "result"]
+    if len(results) > 1:
+        return {**results[-1], **{k: sum(int(r.get(k) or 0) for r in results) for k in ("num_turns", "duration_ms")}}
     if results:
-        return results[-1]
+        return results[0]
     # Older/other shapes: a lone object that looks like a result.
     for o in reversed(objects):
         if "is_error" in o or ("session_id" in o and "result" in o):
@@ -142,6 +148,7 @@ def parse_result_object(raw: dict[str, Any], *, session_id: str = "", stderr: st
         structured=structured if isinstance(structured, dict) else None,
         session_id=raw.get("session_id") or session_id,
         cost_usd=float(raw.get("total_cost_usd") or 0.0),
+        session_total_usd=float(raw["total_cost_usd"]) if raw.get("total_cost_usd") else None,
         turns=int(raw.get("num_turns") or 0),
         duration_ms=int(raw.get("duration_ms") or 0),
         permission_denials=list(raw.get("permission_denials") or []),
@@ -191,6 +198,32 @@ def _fallback_text(stdout: str) -> str:
                 if isinstance(content, list) else []
             keep.append(f"{obj.get('error')} {' '.join(texts)}".strip())
     return "\n".join(keep)
+
+
+def context_facts(stdout: str) -> dict[str, int | None]:
+    """How full the call's context got (its largest request) and how much its model holds. For any output, also of a
+    call that was stopped half-way; the size of the window comes with the result line."""
+    tokens = window = None
+    model = ""
+    for line in (stdout or "").split("\n"):
+        if '"usage"' not in line:
+            continue  # most lines; some are megabytes long
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if obj.get("type") == "assistant" and not obj.get("parent_tool_use_id"):  # a subagent has a context of its own
+            message = obj.get("message") or {}
+            usage = message.get("usage") or {}
+            held = sum(int(usage.get(k) or 0) for k in
+                       ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+            if held:  # 0: the CLI's own error message, not a request
+                tokens, model = max(tokens or 0, held), message.get("model")
+        elif obj.get("type") == "result":
+            for name, used in (obj.get("modelUsage") or {}).items():
+                if model and model in (name, used.get("canonicalModel")):
+                    window = used.get("contextWindow")
+    return {"context_tokens": tokens, "context_window": window}
 
 
 def parse_init_line(line: str | dict[str, Any]) -> list[str] | None:

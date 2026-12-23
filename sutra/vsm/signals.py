@@ -6,6 +6,7 @@ the engine's detector, each answered "continue").
 the human, or None when it should. Runtime's raise_signal handler calls it before it appends anything (as
 check_manifest calls `read_manifest`); the engine's own detector may use it too. A signal is redundant when:
 
+- it is low_budget: Sutra handles budget itself (`orchestrator/funding.py`);
 - one for the same (unit, trigger) is still waiting for the human;
 - the human decided one in the last DECIDED_WINDOW, and nothing changed materially since: no new failing
   criterion (for repeated_audit_failure) and the unit's budget is not below LOW_BUDGET;
@@ -44,6 +45,9 @@ def redundant_signal(events: Iterable, unit_id: str | None, trigger: AlgedonicTr
                      now: datetime) -> str | None:
     events = list(events)
     trigger = AlgedonicTrigger(trigger)
+    if trigger == AlgedonicTrigger.LOW_BUDGET:
+        return ("Sutra moves budget to you when you run low, and asks the human itself when the whole project runs out; "
+                "go on with your work")
     left = budget_left(events, unit_id) if unit_id else None
     if left is not None and left < LOW_BUDGET:
         return None  # nearly out of money: always worth the human's attention

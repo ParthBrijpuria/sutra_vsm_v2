@@ -231,3 +231,13 @@ def test_pause_and_cancel_projection():
     assert not s.is_paused("u-settle")
     s.apply(e.ProjectCancelled(seq=n + 5, ts=ts, project_id="p-split", unit_id="u-fe"))
     assert s.is_cancelled("u-fe") and not s.is_cancelled("u-be") and not s.is_cancelled()
+
+
+def test_a_repeated_failure_on_identical_work_is_not_counted_again():
+    events = load("split.jsonl")
+    m = next(i for i, ev in enumerate(events) if ev.type == "audit_completed" and not ev.result.passed)
+    failed = events[m]
+    s = ProjectState.from_events(events[: m + 1])
+    before = s.audit_failures_in_row[failed.result.unit_id]
+    s.apply(failed.model_copy(update={"seq": s.last_seq + 1, "repeated": True}))
+    assert s.audit_failures_in_row[failed.result.unit_id] == before

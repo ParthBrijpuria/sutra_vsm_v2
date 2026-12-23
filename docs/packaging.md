@@ -39,7 +39,7 @@ Mac or Windows with one line (or one prompt to Claude), into its own folder of t
     paste-into-Claude prompt; `INSTALL.md` written for agents (exact commands per OS, common errors and fixes).
 12. **What goes in `sutra-vsm/`:** the product only: `sutra/`, `ui/` source, `prompts/` (or wherever they end
     up inside the package), `tests/`, `pyproject.toml`, `uv.lock`, install scripts, README, INSTALL.md, LICENSE
-    if any. Not: our design and planning docs, `docs/threads`, e2e artifacts, scratch files.
+    if any. Not: e2e artifacts, scratch files.
 13. **v0.1.0 includes the observer.** Packaging work runs in parallel and must not touch observer code; the PR
     goes up once the observer has landed on main.
 

@@ -1,15 +1,16 @@
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { AlertTriangle, Check, GitPullRequestArrow, KeyRound, Layers, ShieldAlert, X } from 'lucide-react'
-import type { AcceptanceCriterion, ApprovalDecisionRequest, ApprovalScope } from '@/contracts/types'
+import { AlertTriangle, Check, GitPullRequestArrow, KeyRound, Layers, Minus, ShieldAlert, X } from 'lucide-react'
+import type { AcceptanceCriterion, ApprovalDecisionRequest, ApprovalScope, BudgetBundle } from '@/contracts/types'
 import type { ApprovalModel, SutraState } from '@/model/state'
 import { APPROVAL_KIND_LABEL, TRIGGER_LABEL } from '@/model/labels'
 import { getStore, useProjectEntry } from '@/store/store'
-import { clock } from '@/lib/format'
+import { clock, money, plural } from '@/lib/format'
 import { onePrefix } from '@/lib/short'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { BudgetRequest, requestBehind } from '@/components/common/budget-request'
 import { Empty, Section } from '@/components/common/bits'
 import { HeldCard } from './held'
 import { AttachButton, AttachChips, AttachDropZone, useAttachments } from '@/components/attachments/attachments'
@@ -27,6 +28,9 @@ export function pendingApprovals(s: SutraState): ApprovalModel[] {
 }
 
 const DENY_WORDS = /^(deny|stop|reject|no|cancel)\b/i
+
+/** Taking work whose requirements nobody could check (sutra/vsm/drivers/hold.py): offered first, but never the main button. */
+const ACCEPT_UNCHECKED = 'accept without a check'
 
 /** For a signal or escalation option: does choosing it mean "yes"? */
 export function optionApproves(option: string) {
@@ -85,7 +89,7 @@ export function ApprovalsPanel({ state, projectId }: { state: SutraState; projec
             {resolved.map((a) => (
               <li key={a.id} className="space-y-1.5 px-3 py-2.5 text-[12.5px]">
                 <div className="flex items-center gap-2.5">
-                  {a.status === 'approved' ? <Check className="size-3.5 shrink-0 text-final" /> : <X className="size-3.5 shrink-0 text-failed" />}
+                  {a.resolution?.choice === 'closed' ? <Minus className="size-3.5 shrink-0 text-muted-foreground" /> : a.status === 'approved' ? <Check className="size-3.5 shrink-0 text-final" /> : <X className="size-3.5 shrink-0 text-failed" />}
                   <span className="min-w-0 flex-1 truncate">{a.title}</span>
                   <span className="shrink-0 text-[11px] text-muted-foreground">{resolutionLabel(a)}</span>
                 </div>
@@ -212,6 +216,15 @@ function cardDetail(detail: string | null | undefined, signalDetail?: string, re
   return d
 }
 
+/** The "- " lines of a text stand out from the explanation around them. */
+function Listed({ text }: { text: string }) {
+  return text.split('\n').map((l, i) => (
+    <span key={i} className={cn(l.startsWith('- ') && 'text-foreground')}>
+      {`${l}\n`}
+    </span>
+  ))
+}
+
 export function ApprovalCard({ approval: a, state, projectId, disabled }: { approval: ApprovalModel; state: SutraState; projectId: string; disabled?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
@@ -222,6 +235,9 @@ export function ApprovalCard({ approval: a, state, projectId, disabled }: { appr
   const Icon = KIND_ICON[a.kind]
   const isSignal = a.kind === 'signal'
   const amendment = criteriaAmendment(a, state)
+  const request = requestBehind(a, state)
+  const topUp = a.toolInput?.top_up as BudgetBundle | undefined
+  const partly = request && topUp && (topUp.cost_usd < request.event.amount.cost_usd - 0.005 || topUp.turns < request.event.amount.turns)
   const detail = cardDetail(a.detail, signal?.detail, cr?.text)
 
   const decide = async (req: ApprovalDecisionRequest) => {
@@ -253,12 +269,12 @@ export function ApprovalCard({ approval: a, state, projectId, disabled }: { appr
             {isSignal && signal ? `Algedonic signal · ${TRIGGER_LABEL[signal.trigger]}` : APPROVAL_KIND_LABEL[a.kind]}
             {unit && <> · {unit.title}</>} · {clock(a.requestedTs)}
           </div>
-          <h4 className="mt-0.5 text-[13.5px] leading-snug font-medium">{a.title}</h4>
+          <h4 className="mt-0.5 text-[13.5px] leading-snug font-medium">{request && unit ? `${unit.title} needs more budget than Sutra has left to give` : a.title}</h4>
         </div>
       </header>
 
       <div className="space-y-2.5 px-3.5 pt-2 pb-3.5">
-        {signal && <p className="text-[12.5px] leading-relaxed break-words text-failed">{onePrefix(signal.detail)}</p>}
+        {signal && !request && <p className="text-[12.5px] leading-relaxed break-words whitespace-pre-line text-failed">{onePrefix(signal.detail)}</p>}
         {amendment ? (
           <>
             {amendment.lead && <p className="text-[12.5px] leading-relaxed text-muted-foreground">{amendment.lead}</p>}
@@ -266,8 +282,9 @@ export function ApprovalCard({ approval: a, state, projectId, disabled }: { appr
             <p className="text-[11.5px] text-muted-foreground">Accepting re-signs the contract and audits the same work once more. Rejecting keeps the criterion, and the unit reworks with your note.</p>
           </>
         ) : (
-          detail && <p className="text-[12.5px] leading-relaxed break-words whitespace-pre-line text-muted-foreground">{onePrefix(detail)}</p>
+          detail && !request && <p className="text-[12.5px] leading-relaxed break-words whitespace-pre-line text-muted-foreground">{a.options.includes(ACCEPT_UNCHECKED) ? <Listed text={detail} /> : onePrefix(detail)}</p>
         )}
+        {request && <BudgetRequest request={request} status={partly ? 'The units above it can give the rest.' : undefined} />}
         {a.kind === 'permission' && (a.toolName || a.toolInput) && (
           <pre className="scrollbar-thin overflow-x-auto rounded-lg bg-subtle px-2.5 py-2 font-mono text-[11.5px] leading-relaxed">
             <span className="text-muted-foreground">{a.toolName}</span>
@@ -321,12 +338,12 @@ export function ApprovalCard({ approval: a, state, projectId, disabled }: { appr
               <Button
                 key={o}
                 size="sm"
-                variant={i === 0 ? (isSignal ? 'default' : 'default') : optionApproves(o) ? 'outline' : 'ghost'}
+                variant={i === 0 && o !== ACCEPT_UNCHECKED ? 'default' : optionApproves(o) ? 'outline' : 'ghost'}
                 className={cn(!optionApproves(o) && 'text-failed')}
                 disabled={busy || disabled}
                 onClick={() => decide({ approved: optionApproves(o), choice: o })}
               >
-                {o.charAt(0).toUpperCase() + o.slice(1)}
+                {o === 'add budget' && topUp ? `Add ${[topUp.cost_usd > 0 && money(topUp.cost_usd), topUp.turns > 0 && plural(topUp.turns, 'turn')].filter(Boolean).join(' · ')}` : o.charAt(0).toUpperCase() + o.slice(1)}
               </Button>
             ))
           ) : (
