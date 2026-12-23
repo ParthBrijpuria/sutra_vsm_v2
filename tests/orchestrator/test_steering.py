@@ -418,11 +418,14 @@ async def test_a_change_whose_turn_a_restart_cut_off_is_told_again(run):
     work = run.runner.hold(ONE, "start work")
     await run.orch.decide_design(True)
     await until(lambda: run.runner.turns(ONE, "start work"))
+    join = run.runner.hold("u-root", "integrate")  # else the project can be Ready first, and the change waits for approval
     await run.orch.control("cancel", ONE)
     await until(lambda: run.s.is_cancelled(ONE))
     work.set()  # the scripted turn doesn't end by itself
     run.runner.hold(ONE, "change request")
     await run.send("Make it blue", ONE)
+    await until(lambda: run.s.change_requests)
+    join.set()
     await until(lambda: run.runner.turns(ONE, "change request"))
     await run.restart()
     await until(lambda: run.passed(ONE))
