@@ -1,6 +1,6 @@
 # The observer: see what happened in a run, and ask about it
 
-Decided with the user on 2026-12-18 (grilling, 27 questions, after the team sync where Sankalp asked for split reasoning, an "ask" per agent that never touches the run, and an S2 start-to-end view). Speed matters, but quality does not drop: no e2e runs and no new test suites beyond focused unit tests for the step builder, the store and the tools; **every UI change is screenshotted and looked at before it is reported.**
+Decided with the user on 2026-12-18 (grilling, 27 questions). Speed matters, but quality does not drop: no e2e runs and no new test suites beyond focused unit tests for the step builder, the store and the tools; **every UI change is screenshotted and looked at before it is reported.**
 
 **The goal.** A user, and a developer debugging a run, can see *visually* what happened: what each system (S5, S4, S3, S3*, S2) and each unit did in **this run**, each unit's contribution, and where something went wrong. And they can ask anything ("what caused the algedonic signal?", "why did S3 route the rework to UI?") and get an answer that cites the log.
 
@@ -30,7 +30,7 @@ Decided with the user on 2026-12-18 (grilling, 27 questions, after the team sync
 10. **Cost.** Flow's header shows "Observer $0.12 / $1.00". The observer never touches the project's budget and never raises a signal. At the cap, Flow keeps working with code titles (no new captions, summaries or answers) and shows **Raise cap +$1**.
 11. **Old projects** fill in on the first open of Flow: code steps at once, captions in the background within the cap.
 
-Out of scope now: agent thinking (the CLI writes thinking blocks with empty text; nothing to show), split "axes" (research track), time/event-triggered S2.
+Out of scope now: agent thinking (the CLI writes thinking blocks with empty text; nothing to show).
 
 ## Hard rules
 

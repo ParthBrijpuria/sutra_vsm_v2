@@ -4,5 +4,5 @@ Every agent in Sutra runs as a Claude Code CLI session (`claude -p`, one persist
 
 ## Consequences
 
-- The CLI runner sits behind an interface so the Codex CLI can be added later without changing the orchestrator.
+- The CLI runner sits behind an interface so another CLI can be used without changing the orchestrator.
 - Budgets use the cost and usage the CLI reports per call, which is an estimate on subscription plans.

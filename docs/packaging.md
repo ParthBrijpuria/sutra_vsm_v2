@@ -2,7 +2,7 @@
 
 Grilled with the user on 2026-12-18. Goal: ship Sutra VSM today as a local web app that teammates install on
 Mac or Windows with one line (or one prompt to Claude), into its own folder of the original repo
-`sankalpasawa/sutra`, without touching anything else there. Merging into the Sutra Pro desktop app comes later.
+`sankalpasawa/sutra`, without touching anything else there.
 
 ## Decisions
 
@@ -10,7 +10,7 @@ Mac or Windows with one line (or one prompt to Claude), into its own folder of t
    tags `sutra-vsm-vX.Y.Z` and its own workflow `.github/workflows/sutra-vsm-release.yml`. Nothing else in that
    repo changes. One channel only (no beta).
 2. **Web form.** The user installs a Python package; `sutra-vsm` starts the local server and opens the browser,
-   as today. No Electron yet.
+   as today. No Electron.
 3. **Names.** Distribution and command: `sutra-vsm`. Version `0.1.0`. The import package stays `sutra`.
 4. **No clash with Sutra Pro** (teammates have it installed): different command, distribution name, data folder
    and port. Sutra Pro uses `sutra-pro`, `~/.sutra-pro`, port 8780.

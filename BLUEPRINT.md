@@ -1,6 +1,6 @@
 # Sutra v1: build blueprint
 
-How Sutra v1 gets built from the decisions in [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md). Vocabulary follows [GLOSSARY.md](GLOSSARY.md); the deliberate design choices are in [docs/adr/](docs/adr). Anything not in v1 is in [FUTURE_FEATURES.md](FUTURE_FEATURES.md) and must not be built.
+How Sutra v1 gets built from the decisions in [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md). Vocabulary follows [GLOSSARY.md](GLOSSARY.md); the deliberate design choices are in [docs/adr/](docs/adr).
 
 ## Roles
 
@@ -24,7 +24,7 @@ Every path has exactly one owner. A thread only writes inside the paths it owns.
 
 ```
 sutra_vsm_2/
-├── BLUEPRINT.md, DESIGN_DECISIONS.md, FUTURE_FEATURES.md, GLOSSARY.md   ← orchestrator
+├── BLUEPRINT.md, DESIGN_DECISIONS.md, GLOSSARY.md   ← orchestrator
 ├── docs/adr/                         ← orchestrator
 ├── docs/threads/<thread>.md          ← each thread's own progress log
 ├── pyproject.toml, uv.lock           ← orchestrator (threads request dependency changes)
@@ -53,7 +53,7 @@ sutra_vsm_2/
 5. **Keep `docs/threads/<thread>.md` current:** done, in progress, blocked on, questions for the orchestrator.
 6. **Tests come with the code.** `uv run pytest tests/<area>` (or `npm test` in `ui/`) must pass before every commit.
 7. **Use the glossary words** in code names, UI text and logs (unit, leaf unit, contract, budget bundle, change request…).
-8. **Nothing from FUTURE_FEATURES.md.** If something seems necessary, raise it instead.
+8. **Nothing beyond this blueprint.** If something seems necessary, raise it instead.
 9. **Saving Claude usage:** purely mechanical work may go to the Antigravity CLI (`agy`) under the rules in [docs/agy.md](docs/agy.md). **All logical work is done by Opus** (the user's rule), and every line agy writes is reviewed and committed by the thread itself.
 10. **Never `git stash`, `git reset` or `git checkout -- .`** in this shared folder: it would take other threads' uncommitted work with it.
 11. **Check before you Write a new file, and commit new files early.** Untracked files are not in git, so overwriting another thread's new file destroys it.
@@ -89,7 +89,7 @@ Anything that turns out impossible is written down with the fallback chosen, and
 - **Documents:** `IdentityStatement` + `Tascoi`, `Contract`, `AcceptanceCriterion`, `SplitProposal`, `RubricVerdict` (score per factor, verdict approve/reject/counter, reason, counter-proposal), `InterfaceSpec`, `BoardDecision`, `AuditResult`, `DeliverableManifest`, `FollowUp` (question or change request), `ChangeRequest`, `PolicyLayer` (organisation, goal brief, child identity) with a `narrows(parent)` check.
 - **Event catalog:** one typed event per fact, for example `ProjectCreated`, `IntakeQuestionAsked`, `IdentityProposed`, `IdentityApproved`, `UnitCreated`, `ContractSigned`, `SplitProposed`, `SplitDecided`, `UnitStateChanged`, `InterfacePublished`, `BoardDecisionPosted`, `ConflictRaised`, `ConflictResolved`, `AuditCompleted`, `ReworkRouted`, `BudgetConsumed`, `BudgetReturned`, `AlgedonicSignalRaised`, `ApprovalRequested`, `ApprovalResolved`, `PermissionRequested`, `PermissionResolved`, `AgentCallStarted`, `AgentCallFinished`, `RateLimitPaused`, `RateLimitResumed`, `FollowUpReceived`, `FollowUpClassified`, `ChangeRequestQueued`, `WorkspaceSnapshotted`, `DeliverableManifestWritten`, `ProjectStatusChanged`. Each event carries `project_id`, `unit_id?`, `seq`, `ts`, `payload`.
 - **Protocols:**
-  - `AgentRunner`: start or resume a role session, send a turn, and get back the text, cost, usage and session ID. Claude now, Codex later (ADR 0001).
+  - `AgentRunner`: start or resume a role session, send a turn, and get back the text, cost, usage and session ID. Swappable (ADR 0001).
   - `EventStore`: append, read, subscribe.
   - `RoleDriver`: given an event and the unit's state, return the decisions or commands to apply.
   - `WorkspaceManager`.

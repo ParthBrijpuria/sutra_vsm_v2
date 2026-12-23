@@ -27,7 +27,6 @@ Living log of the design interview. Each entry has the question, the options off
 - Options: full recursive VSM in every sub-unit, one global meta-system, or functions created only as needed
 - Recommended: recursive, with S4/S5 created only when needed
 - **Decision: for the prototype, every sub-unit gets the full S2–S5, hard-coded.**
-- Future goal: create the meta-system functions only when a sub-unit needs them. Open research question: how to define and parameterise "this sub-unit needs its own S4/S5".
 
 ### Q5: Who approves a split?
 - Options: (a) S1 decides alone, (b) S1 proposes and its parent S3 approves (resource bargain), (c) S1 decides within pre-set authority, with escalation beyond it
@@ -49,7 +48,6 @@ Living log of the design interview. Each entry has the question, the options off
 - Options: (a) LLM judge, (b) acceptance criteria fixed at contract time and checked by tools or a judge, (c) human reviews everything
 - Recommended: (b)
 - **Decision: (b) for now.** When S3 hands a task to an S1, the commitment includes acceptance criteria. S3* checks the evidence against them, using tools where possible and an LLM judge otherwise.
-- Future: study in depth how S3* should choose its verification method.
 
 ### Q8: What goes in a split proposal, and how does S3 judge it?
 - **Decision: accepted as recommended.** A proposal contains:
@@ -82,7 +80,7 @@ Living log of the design interview. Each entry has the question, the options off
 ### Q14: What stack and model provider?
 - **Decision: Python, with the orchestration written from scratch** (VSM channels, contracts, budget ledger).
 - **Every AI call goes through the Claude Code CLI, not the Claude API.**
-- Later: also support the Codex CLI, so the CLI backend must be swappable.
+- The CLI backend must be swappable.
 
 ---
 
@@ -155,7 +153,6 @@ Living log of the design interview. Each entry has the question, the options off
 
 ### Q29: What can the human do mid-run from the UI?
 - **Decision: (a) for v1.** Pause, resume or cancel the whole run or a single unit; approve or deny escalations; read any unit's contract, events and outputs.
-- **Later:** give instructions mid-run, such as adding a task to a running organisation.
 
 ---
 
@@ -297,7 +294,7 @@ An LLM is used only for conflicts in meaning.
 
 ### Q48a–d: Follow-up runs, identity, versioning, retries
 - **Decision: v1 is simpler. One project = one run.** Creating a new run inside a project is not possible. Follow-ups happen **inside that single run**.
-- Several runs per project, retries and reviving old trees all move to [FUTURE_FEATURES.md](FUTURE_FEATURES.md).
+- Several runs per project, retries and reviving old trees are not in v1.
 - How follow-ups work inside the one run is designed in round 10 (Q56–Q61).
 
 ### Q53: What goes on the Settings page, and with what defaults?
@@ -375,7 +372,7 @@ Every branch of the design tree has been visited, and the design interview is co
 
 **Sutra** is a local-first, pip-installed product that turns any goal into a self-organising team of agents built on the Viable System Model.
 
-- **Engine:** a single Python process (FastAPI, SQLite event log, a Sutra MCP server). Every AI call goes through the **Claude Code CLI**, one persistent session per agent role. The CLI layer is swappable so Codex can be added later.
+- **Engine:** a single Python process (FastAPI, SQLite event log, a Sutra MCP server). Every AI call goes through the **Claude Code CLI**, one persistent session per agent role. The CLI layer is swappable.
 - **Organisation:**
   - **Start:** top-down. Intake questions, then the root S5 forms identity (TASCOI), the root S4 analyses activities, the root S3 proposes the first units, and the human approves.
   - **Every unit has the full S2–S5.** S2 is mostly code (dependency graph, interface registry, locks, decision board, publish/subscribe), with a Haiku check for conflicts in meaning.
@@ -392,8 +389,6 @@ Every branch of the design tree has been visited, and the design interview is co
   - change requests are queued as cards, routed level by level to an existing S1 or a new one, given their own budget, and versioned with git (diff and rollback).
   - A failed run shows what failed, where and why, plus suggested fixes, and is resumed with a fixing change request.
 - **Deliverables:** a manifest audited by the root S3* drives the cards: a localhost link for web apps, Show in folder plus run instructions for code, and a Run button the user clicks. The run report covers identity, the tree, splits and why, conflicts, rework and budget.
-
-Deferred items are listed in [FUTURE_FEATURES.md](FUTURE_FEATURES.md).
 
 ---
 
