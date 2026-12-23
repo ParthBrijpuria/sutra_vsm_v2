@@ -15,7 +15,7 @@ from datetime import datetime
 
 from sutra.core import events as ev
 from sutra.core.changes import DONE_STATES
-from sutra.core.domain import CheckLevel, UnitState
+from sutra.core.domain import CheckLevel, Role, UnitState
 from sutra.vsm.history import Tree, UnitRecord
 
 CHANGE_NOTICE_TOPIC = "interface_changed"
@@ -97,6 +97,14 @@ def change_notices(history, tree: Tree, unit_id: str, base: Callable[[str | None
     return out
 
 
+def unread_notice(history, unit_id: str) -> bool:
+    """An input of this unit changed and no turn of it has started since."""
+    last = next((e for e in reversed(history) if (isinstance(e, ev.AgentCallStarted) and e.unit_id == unit_id
+                 and e.role == Role.LEAF) or (isinstance(e, ev.S2MessagePosted) and e.topic == CHANGE_NOTICE_TOPIC
+                                              and unit_id in e.delivered_to)), None)
+    return isinstance(last, ev.S2MessagePosted)
+
+
 def waits_for_stopped(history, tree: Tree, unit_id: str) -> set[str]:
     """The units the user stopped that were to make an input this unit still waits for: it won't come."""
     if not _waits_for_inputs(history, unit_id):
@@ -131,13 +139,13 @@ def ready_to_integrate(tree: Tree, unit_id: str) -> bool:
 
 
 def rework_events(tree: Tree, from_unit: str, to_unit: str, reason: str,
-                  base: Callable[[str | None], dict]) -> list[ev.EventBase]:
+                  base: Callable[[str | None], dict], agreed: str = "") -> list[ev.EventBase]:
     """One level down (Q32): a failed parent check on the child, the rework, and Working."""
     out: list[ev.EventBase] = []
     child = tree.units[to_unit]
     if to_unit != from_unit:
         out.append(ev.CheckRecorded(**base(to_unit), level=CheckLevel.PARENT, passed=False))
-    out.append(ev.ReworkRouted(**base(from_unit), from_unit_id=from_unit, to_unit_id=to_unit, reason=reason))
+    out.append(ev.ReworkRouted(**base(from_unit), from_unit_id=from_unit, to_unit_id=to_unit, reason=reason, agreed=agreed))
     if child.state != UnitState.WORKING:
         out.append(ev.UnitStateChanged(**base(to_unit), state=UnitState.WORKING, reason=f"Rework: {reason[:120]}"))
     return out

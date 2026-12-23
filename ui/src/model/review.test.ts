@@ -35,7 +35,7 @@ describe('contract reviews', () => {
     const all = events()
     const s = foldEvents(all)
     const [request, reviewed, signed] = all.slice(-3)
-    expect(describeEvent(request, s).text).toBe('Root reviewing criterion c1 of Backend (leaf blocked): Needs a payments key')
+    expect(describeEvent(request, s).text).toBe('Root reviewing criterion c1 of Backend (worker blocked): Needs a payments key')
     expect(describeEvent(reviewed, s).text).toBe("Revised Backend's contract: Dropped payments")
     expect(describeEvent(signed, s).text).toBe('Contract revised with Backend: API and storage')
     const firstSigned = all.find((e) => e.type === 'contract_signed' && e.contract.unit_id === 'u-be')!

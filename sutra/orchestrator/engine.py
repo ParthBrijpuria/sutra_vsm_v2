@@ -35,9 +35,10 @@ from sutra.core.accounts import MOVES
 from sutra.core.changes import DONE_STATES, Changes
 from sutra.core.documents import (
     AttachedFile, ChangeRoute, FailureAnalysis, FollowUpClassification, FollowUpKind, Policy, PolicyLayerKind,
-    RubricVerdict, StructureEdit, SuggestedFix, Verdict,
+    Remedy, RubricVerdict, StructureEdit, SuggestedFix, Verdict,
 )
 from sutra.core.domain import BudgetBundle, ProjectStatus, Role, UnitKind, UnitState
+from sutra.core.limits import STOPPED
 from sutra.core.protocols import AgentRunner, RoleDriver, WorkspaceManager
 from sutra.core.settings import BUDGET_PRESETS, Settings
 from sutra.orchestrator import design, funding, guards, ledger, signals, splits
@@ -58,7 +59,7 @@ log = logging.getLogger("sutra.orchestrator")
 ROOT_UNIT_ID = "u-root"
 Attach = Callable[[Path], list[AttachedFile]]  # copies a message's uploads into the workspace (attachments.py)
 ROOT_PATH = "units/root"
-# Runaway guard: this many events within RUNAWAY_SECONDS with no agent call in between means a driver loop
+# Runaway guard: events written this many times within RUNAWAY_SECONDS with no agent call in between means a driver loop
 # (e.g. an escalation answered and re-raised forever); the root gets a signal, which holds all work.
 RUNAWAY_EVENTS = 50
 RUNAWAY_SECONDS = 10.0
@@ -307,12 +308,12 @@ class ProjectOrchestrator:
         # CLI sessions this process has started (or found already in use). With `state.sessions`
         # (from replay) it decides start or resume; it is updated the moment a call returns, before
         # the session lock is released, so the next turn never reads a stale projection.
-        self.started_sessions: set[tuple[str, str]] = set()
+        self.started_sessions: set[str] = set()
         self._processing = False
         self._side_tasks: set[asyncio.Task] = set()
         self._workspace: WorkspaceManager | None = None
         self._paired_signals: set[str] = set()  # signals appended together with their approval
-        self._burst: deque[tuple[float, str, str | None]] = deque()  # events since the last agent call
+        self._burst: deque[tuple[float, Sequence[e.EventBase]]] = deque()  # what was appended since the last agent call
         self._starting: set[str] = set()  # change requests started here, maybe not applied yet
         self._last_signal: dict[tuple, str] = {}  # (unit, trigger, title or None) -> signal id
         self.errors: list[str] = []
@@ -417,7 +418,7 @@ class ProjectOrchestrator:
 
     # ------------------------------------------------------------ appending and waiting
     def has_session(self, unit_id: str, role: str) -> bool:
-        return (unit_id, role) in self.started_sessions or (unit_id, role) in self.state.sessions
+        return self.state.session_of(unit_id, role) in self.started_sessions or (unit_id, role) in self.state.sessions
 
     @contextlib.asynccontextmanager
     async def unit_call_slot(self, unit_id: str, *, any_time: bool = False, job: Job | None = None):
@@ -476,23 +477,23 @@ class ProjectOrchestrator:
         return out
 
     def _runaway(self, events: Sequence[e.EventBase]) -> list[e.EventBase]:
-        """A root signal when more than RUNAWAY_EVENTS events were appended within RUNAWAY_SECONDS with no
-        agent call between them: a driver loop must not fill the log. Counts only what this process
-        appends (never replayed history)."""
+        """A root signal when events were appended more than RUNAWAY_EVENTS times within RUNAWAY_SECONDS with no
+        agent call between them: a driver loop must not fill the log. One append counts once, however many events it
+        has: a split into ten units writes over fifty. Counts only what this process appends (never replayed history)."""
         now = self.engine.clock.monotonic()
-        for ev in events:
-            if isinstance(ev, e.AgentCallStarted):
-                self._burst.clear()
-            else:
-                self._burst.append((now, ev.type, ev.unit_id))
+        if any(isinstance(ev, e.AgentCallStarted) for ev in events):
+            self._burst.clear()
+        else:
+            self._burst.append((now, events))
         while self._burst and now - self._burst[0][0] > RUNAWAY_SECONDS:
             self._burst.popleft()
         if len(self._burst) <= RUNAWAY_EVENTS:
             return []
-        n, burst = len(self._burst), list(self._burst)
+        burst = [ev for _, batch in self._burst for ev in batch]
+        n = len(burst)
         self._burst.clear()
-        top = ", ".join(f"{t} x{c}" for t, c in Counter(t for _, t, _ in burst).most_common(4))
-        units = ", ".join(sorted({u for _, _, u in burst if u}))[:200] or "the project"
+        top = ", ".join(f"{t} x{c}" for t, c in Counter(ev.type for ev in burst).most_common(4))
+        units = ", ".join(sorted({ev.unit_id for ev in burst if ev.unit_id}))[:200] or "the project"
         log.warning("project %s: %d events in %.0fs with no agent call (%s); holding all work", self.project_id, n,
                     RUNAWAY_SECONDS, top)
         root = self.state.project.root_unit_id or None
@@ -603,14 +604,17 @@ class ProjectOrchestrator:
                 if job.taken:
                     return
                 job.started = True
-                if not await self.wait_gate(job.unit_id, any_time=any_time, job=job):
+                handle_all = getattr(job.driver, "handle_all", None)
+                if handle_all is not None:  # first let the unit's running call end (its audit, say): what comes in till then goes in too
+                    async with self.unit_call_slot(job.unit_id, any_time=any_time, job=job):
+                        pass
+                if not await self.wait_gate(job.unit_id, any_time=any_time, job=job, role=job.driver.role):
                     return
                 stored = None
                 while stored is None:
                     seen = self.state.last_seq
                     view = unit_view(self.state, job.unit_id, self.settings, self.now())
                     runner = EngineUnitRunner(self, job.unit_id, any_time=any_time, job=job)
-                    handle_all = getattr(job.driver, "handle_all", None)
                     if handle_all is None:
                         produced = await job.driver.handle(job.event, view, runner)
                     else:  # what came in for this unit meanwhile goes into the same turn (B9)
@@ -680,12 +684,12 @@ class ProjectOrchestrator:
 
     async def submit(self, events: Sequence[e.EventBase], *, seen: int | None = None) -> list[e.EventBase] | None:
         """Guard events proposed by a driver (or tool handler) and append what passes. None, and nothing appended, when
-        they route a change and the user stopped a unit after event `seen`, the last one they were decided on."""
+        they route a change or decide on a reported limit and the user stopped a unit after event `seen`, the last one they were decided on."""
         if not events:
             return []
         now = self.now()  # the engine's clock stamps every event it appends
         async with self._moving:
-            if seen is not None and any(isinstance(ev, e.ChangeRouted) for ev in events) and any(
+            if seen is not None and any(isinstance(ev, (e.ChangeRouted, e.LimitDecided)) for ev in events) and any(
                     isinstance(x, e.ProjectCancelled) and x.unit_id for x in await self.store.read(self.project_id, after_seq=seen)):
                 return None
             if done := next((ev.unit_id for ev in events if isinstance(ev, e.UnitStateChanged)
@@ -705,7 +709,8 @@ class ProjectOrchestrator:
         return stored
 
     # ------------------------------------------------------------ gate
-    def blocked_reason(self, unit_id: str, *, any_time: bool = False) -> str | None:
+    def blocked_reason(self, unit_id: str, *, any_time: bool = False, role: Role = Role.LEAF) -> str | None:
+        """Why this function of the unit can't work now (its worker, by default)."""
         s = self.state
         if self.closed:
             return "closed"
@@ -719,6 +724,8 @@ class ProjectOrchestrator:
             return "paused"
         if unit_id in s.budget_requests:
             return "waiting for a budget decision"
+        if unit_id in s.limit_reports and role == Role.LEAF:  # not its S3: with no unit above, that one decides it
+            return "waiting for a decision on what stops it"
         for ap in s.pending_signal_approvals(unit_id):
             sig = s.signals.get(ap.id.removeprefix("ap-"))
             if (sig is not None and sig.trigger == e.AlgedonicTrigger.LOW_BUDGET and unit_id in s.budgets and (
@@ -771,11 +778,12 @@ class ProjectOrchestrator:
                 job.parked = False
             return True
 
-    async def wait_gate(self, unit_id: str, *, any_time: bool = False, job: Job | None = None) -> bool:
+    async def wait_gate(self, unit_id: str, *, any_time: bool = False, job: Job | None = None,
+                        role: Role = Role.LEAF) -> bool:
         """Wait while the unit can't work. False if it was cancelled (or the project closed)."""
         async with self._cond:
             while True:
-                why = self.blocked_reason(unit_id, any_time=any_time)
+                why = self.blocked_reason(unit_id, any_time=any_time, role=role)
                 if why is None:
                     if job:
                         job.parked = False
@@ -900,6 +908,9 @@ class ProjectOrchestrator:
                 # nobody decides these any more, and a unit that starts again must not wait for them
                 out += [self._answered(u, s.budget_requests[u].request_id, None, "The work was stopped", "sutra")
                         for u in gone if u in s.budget_requests]
+                out += [e.LimitDecided(ts=now, project_id=self.project_id, unit_id=u, report_id=s.limit_reports[u].report_id,
+                                       remedy=Remedy.GO_ON, reason=STOPPED, decided_by="sutra")
+                        for u in gone if u in s.limit_reports]
                 if uid:
                     out += self._close_questions(gone, "The user stopped this unit.", [
                         e.ApprovalKind.SIGNAL, e.ApprovalKind.ESCALATION, e.ApprovalKind.PERMISSION])
@@ -974,8 +985,11 @@ class ProjectOrchestrator:
         proposal, by = None, None
         match ev:
             case e.DesignDecided():
-                out.append(self._root_contract(s.design.contract, s))
-                proposal = s.design.structure if ev.structure is None else None
+                contract, plan = s.design.contract, s.design.structure
+                if ev.structure is not None and not ev.structure.split and plan and plan.handed_on():
+                    contract = contract.model_copy(update={"notes": f"{contract.notes}\n\n{plan.handed_on()}".strip()})
+                out.append(self._root_contract(contract, s))
+                proposal = plan if ev.structure is None else None
             case e.StructureWritten():
                 out.append(self._root_contract(ev.contract or s.design.contract, s))
                 proposal = ev.structure.model_copy(update={"unit_id": root})
@@ -992,7 +1006,9 @@ class ProjectOrchestrator:
                 routes = [*_together(ev, reversed([x for x in s.history if x.seq and x.seq < ev.seq]))][::-1] + [route]
                 out += splits.child_events(s, route.at_unit_id, [r.new_child for r in routes], now, set(s.units),
                                            by=(route.at_unit_id, Role.S3),
-                                           reason="; ".join(dict.fromkeys(r.reason for r in routes)), **how)[0]
+                                           reason="; ".join(dict.fromkeys(r.reason for r in routes)),
+                                           notes=splits.first_notes(s, next(iter(s.children.get(route.at_unit_id, [])), route.at_unit_id)),
+                                           **how)[0]
         if proposal is not None:
             out += splits.split_events(s, proposal, now, by, **how)
         planned = next((x for x in out if isinstance(x, e.BudgetPlanned)), None)
@@ -1441,10 +1457,10 @@ class ProjectOrchestrator:
                     await self.wait_applied(stored[-1].seq)
             return ledger.exhausted(self.state, unit_id, self.now())
 
-    async def ask_for_budget(self, unit_id: str) -> None:
+    async def ask_for_budget(self, unit_id: str, role: Role = Role.LEAF) -> None:
         """The unit can't go on, and the project has nothing to spare or the unit used far more than planned: ask the human, unless that question is open.
         A unit that spent without getting anywhere is looked at by its parent's S3 first."""
-        if self.blocked_reason(unit_id) is not None:
+        if self.blocked_reason(unit_id, role=role) is not None:
             return  # asked already, or the project was just stopped
         s, root = self.state, self.state.project.root_unit_id
         if (request := funding.diagnose(s, unit_id, self.now())) is not None:

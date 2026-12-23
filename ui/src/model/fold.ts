@@ -99,6 +99,7 @@ function newUnit(id: string, seq: number, ts: string): UnitModel {
     },
     estimates: [],
     request: null,
+    limitReports: [],
     activeCalls: {},
     lastFailure: null,
     driverFailures: [],
@@ -131,6 +132,9 @@ function unit(s: SutraState, id: string, e: SutraEvent): UnitModel {
   }
   return u
 }
+
+/** The worker reported a limit and nobody has decided yet. */
+export const awaitsDecision = (u: UnitModel) => u.state === 'working' && u.limitReports.some((r) => !r.decision)
 
 function touch(s: SutraState, id: string | null | undefined, e: SutraEvent) {
   if (!id) return
@@ -244,6 +248,7 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       if (!e.approved && e.edit_notes) {
         // A redesign was requested: the next design_proposed replaces this one.
         s.intake.designSeq = null
+        s.intake.weighing = null
       }
       break
 
@@ -341,6 +346,29 @@ export function applyEvent(s: SutraState, e: SutraEvent): SutraState {
       }
       markActive(s, e.decided_by, 's3', e.seq)
       touch(s, e.decided_by, e)
+      break
+    }
+    case 'split_weighed': {
+      // The first structure is weighed at intake, before any split event.
+      const last = unit(s, e.unit_id!, e).splits.at(-1)
+      if (last) {
+        last.weighing = e.weighing
+        if (e.limit) last.proposal = { ...last.proposal, limit: e.limit } // the plan may name none, or one that a split can't solve
+      } else s.intake.weighing = e.weighing
+      markActive(s, e.decided_by, 's3', e.seq)
+      touch(s, e.decided_by, e)
+      break
+    }
+    case 'limit_reported':
+      unit(s, e.unit_id!, e).limitReports.push({ event: e, decision: null })
+      break
+    case 'limit_decided': {
+      const r = unit(s, e.unit_id!, e).limitReports.find((x) => x.event.report_id === e.report_id)
+      if (r) r.decision = e
+      if (s.units[e.decided_by]) {
+        markActive(s, e.decided_by, 's3', e.seq)
+        touch(s, e.decided_by, e)
+      }
       break
     }
     case 'unit_state_changed': {

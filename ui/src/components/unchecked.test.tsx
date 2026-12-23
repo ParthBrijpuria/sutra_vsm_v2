@@ -26,6 +26,13 @@ describe('what was checked, and what was not', () => {
     for (const t of ['✓ 2/3, 1 accepted unchecked', 'Accepted by you, not checked']) expect(accepted).toContain(t)
     const old = { ...audits[1].result, results: [{ criterion_id: 'c1', passed: true, evidence: '' }] }
     expect(show(old)).not.toMatch(/Checked|Accepted/)
+    // A focused check names the units it rests on.
+    const units = foldUntil('vsm').units
+    const rests = { ...audits[1].result, results: [{ criterion_id: 'c1', passed: true, evidence: '', how: 'ran' as const, rests_on: ['u-notes'] }] }
+    const { container, unmount } = render(<AuditResultView result={rests} contract={null} units={units} />)
+    fireEvent.click(within(container).getAllByRole('button')[0])
+    expect(container).toHaveTextContent(`Rests on the check of ${units['u-notes'].title}`)
+    unmount()
     // A real failure, also one of Sutra's own checks, is never shown as "couldn't be checked".
     expect(auditLine({ ...audits[0].result, summary: "Fine.\nSutra's code checks failed: no manifest" })).toMatch(/^✗ failed/)
   })

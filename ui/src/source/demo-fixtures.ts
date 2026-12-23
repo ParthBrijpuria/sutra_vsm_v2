@@ -116,11 +116,21 @@ function vsmDemo(): SutraEvent[] {
   r.call(root, 's5', 'identity', 5000)
   r.add('identity_proposed', root, { identity: { tascoi: { transformation: 'Syllabus into a study kit', actors: ['Sutra units'], suppliers: ['Syllabus'], customers: ['Student'], owners: ['Student'], interveners: [] }, statement: 'Turns the AQA chemistry syllabus into notes, a quiz and flashcards.' } })
   r.call(root, 's4', 'activities and complexity drivers', 6000)
-  const analysis = { activities: [{ name: 'Notes', description: 'Topic notes' }, { name: 'Practice', description: 'Quiz and flashcards' }, { name: 'Style guide', description: 'One look for everything' }], axes: [{ name: 'craft', evidence: 'Explaining, testing and design are different skills' }, { name: 'topic', evidence: 'Twelve topics, all alike' }], fit: { chance: 55, reason: 'One worker would have to write, test and design for twelve topics at once' }, notes: '', affected_unit_ids: [] }
+  const analysis = { activities: [{ name: 'Notes', description: 'Topic notes' }, { name: 'Practice', description: 'Quiz and flashcards' }, { name: 'Style guide', description: 'One look for everything' }], axes: [{ name: 'craft', evidence: 'Explaining, testing and design are different skills' }, { name: 'topic', evidence: 'Twelve topics, all alike' }], fit: { chance: 55, reason: 'One worker would have to write, test and design for twelve topics at once' }, notes: '', affected_unit_ids: [],
+    limits: [{ kind: 'too_much_work', evidence: 'Twelve topic pages, 120 questions and 240 flashcards, each checked against the syllabus.', threatens: ['Notes cover every topic'] }],
+    remedy: 'split',
+    alone: est([3, 200, 3600], [4.6, 300, 6600], [6.5, 420, 9000], ['Notes, quiz and flashcards one after another']),
+  }
   r.add('analysis_recorded', root, { analysis })
   r.call(root, 's3', 'first structure', 6000)
   const child = (key: string, title: string, goal: string, estimate: Fields | null = null) => ({ key, title, goal, estimate, acceptance: [{ id: 'c1', description: `${title} done`, check: '' }], budget: B.mid, provides: [], consumes: [] })
   const structure = { unit_id: root, reason: 'Notes and practice are separate crafts; both need the same look, so that comes first.', driver: 'craft', order: 'Style guide first; then Notes and Practice at the same time.', children: [child('notes', 'Notes', 'Notes for every topic', E.notes), child('practice', 'Practice', 'A quiz and flashcards', E.practice), child('style', 'Style guide', 'One style for the kit', E.style)], interfaces: [], keep_completed_work: '' }
+  Object.assign(structure, { limit: analysis.limits[0], settled: 'Topics are numbered as in the syllabus; every part uses the same stylesheet.' })
+  r.add('split_weighed', root, { decided_by: root, weighing: {
+    divide: true, left: 'Nearly all of it: only names and the look are settled.', buys: 'The kit is ready in half the time, and each part gets full attention.',
+    reason: 'The parts hardly depend on each other, and each is much more work than planning and joining them.',
+    alone: { cost_usd: 4.6, turns: 300, seconds: 6600 }, divided: { cost_usd: 6.5, turns: 400, seconds: 3300 }, extra_calls: 9,
+  } })
   const plan = {
     own: amount(0.9, 60), pot: amount(1, 60), unallocated: amount(0.5, 40),
     cases: { cost_usd: 'expected', turns: 'expected' }, short: amount(0, 0), short_minimum: amount(0, 0),
@@ -170,8 +180,12 @@ function vsmDemo(): SutraEvent[] {
   r.add('reserve_drawn', 'u-notes', { from_unit_id: root, amount: { cost_usd: 0.1, turns: 8, seconds: 120 }, reason: 'rework' })
   // Practice asks to split; root's Manager approves; Practice gets two children.
   r.call('u-practice', 's4', 'activities', 4000)
-  r.add('split_proposed', 'u-practice', { proposal: { unit_id: 'u-practice', reason: 'Quiz and flashcards are separate crafts', driver: 'craft', order: 'Both at the same time.', children: [child('quiz', 'Quiz', 'A quiz per topic'), child('cards', 'Flashcards', 'Flashcards per topic')], interfaces: [], keep_completed_work: '' }, mid_work: false })
+  r.add('split_proposed', 'u-practice', { proposal: { unit_id: 'u-practice', reason: 'Quiz and flashcards are separate crafts', driver: 'craft', order: 'Both at the same time.', children: [child('quiz', 'Quiz', 'A quiz per topic'), child('cards', 'Flashcards', 'Flashcards per topic')], interfaces: [], keep_completed_work: '', limit: { kind: 'too_slow', evidence: 'You need the kit this week; one after another, quiz and cards take 50 minutes.', threatens: ['c1', 'c2'] }, settled: 'Quiz and cards use the same topic names.' }, mid_work: false })
   r.call(root, 's3', 'judge split', 5000)
+  r.add('split_weighed', 'u-practice', { decided_by: root, weighing: {
+    divide: true, left: 'All questions and all cards.', buys: 'Both are ready 20 minutes sooner.', reason: 'They can be made at the same time and share only the topic names.',
+    alone: { cost_usd: 2.5, turns: 150, seconds: 3000 }, divided: { cost_usd: 2.9, turns: 175, seconds: 1800 }, extra_calls: 7,
+  } })
   r.add('split_decided', 'u-practice', { verdict: { scores: [], fit: { chance: 60, reason: 'A quiz that tests well and cards that stick need different thinking' }, axis: 'craft', verdict: 'approve', reason: 'Independent crafts, little coordination', counter: null }, decided_by: root })
   r.add('unit_kind_changed', 'u-practice', { kind: 'viable' })
   r.add('budget_planned', 'u-practice', {
@@ -199,7 +213,16 @@ function vsmDemo(): SutraEvent[] {
   r.audit(root, 'u-notes', 'parent', [true, true], 'Sources cited throughout')
   r.add('unit_state_changed', 'u-notes', { state: 'accepted', reason: '' })
   // Quiz works; Flashcards runs low on budget: the alarm goes straight to you.
+  // Quiz can't go on: it says what stops it, and Practice's Manager decides.
   r.call('u-quiz', 'leaf', 'work', 8000)
+  r.add('limit_reported', 'u-quiz', {
+    report_id: 'lr-1', limit: { kind: 'missing_information', evidence: "The syllabus doesn't say which equations students must know by heart.", threatens: ['c1'] },
+    done: '84 questions for the topics without equations.', left: '36 questions on energetics and kinetics.', tried: 'Searched the syllabus and two past papers.',
+    facts: { context_used: 61000, context_window: 1000000, turns: 5, spent: amount(0.04, 5), expected: null, failed_checks: 0, same_failure: [], files: 1, refused_before: 0 },
+  })
+  r.call('u-practice', 's3', 'judge limit', 4000)
+  r.add('limit_decided', 'u-quiz', { report_id: 'lr-1', remedy: 'guide', reason: 'The exam board publishes this, so nobody has to be asked.', guidance: 'The data sheet at the back of the exam lists the equations that are given. Test every other one.', decided_by: 'u-practice' })
+  r.call('u-quiz', 'leaf', 'work', 6000)
   r.add('deliverable_submitted', 'u-quiz', { summary: 'Quiz with 120 questions', paths: ['output/quiz.md'] })
   r.call('u-cards', 'leaf', 'work', 9000)
   r.add('algedonic_signal_raised', 'u-cards', { signal_id: 'sig1', trigger: 'low_budget', detail: 'low on turns', }, 600)

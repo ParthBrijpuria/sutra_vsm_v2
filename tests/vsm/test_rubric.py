@@ -3,12 +3,12 @@ import random
 import pytest
 
 from sutra.core.documents import (
-    AcceptanceCriterion, Fit, InterfaceSpec, Policy, PolicyLayerKind, ProposedChild, RubricFactor, RubricVerdict,
+    AcceptanceCriterion, InterfaceSpec, Policy, PolicyLayerKind, ProposedChild, RubricFactor, RubricVerdict,
     S4Analysis, SplitProposal, Verdict,
 )
 from sutra.core.domain import BudgetBundle
 from sutra.vsm.rubric import (
-    check_proposal, check_verdict, enforce_narrowing, fit_problems, normalise_proposal, queue_problems,
+    check_proposal, check_verdict, enforce_narrowing, normalise_proposal, queue_problems,
 )
 from sutra.vsm.structured import schema_of
 
@@ -64,9 +64,7 @@ def test_check_verdict():
     assert check_verdict(ok) == []
     bad = RubricVerdict(verdict=Verdict.COUNTER, reason=" ")
     problems = "\n".join(check_verdict(bad))
-    assert "written reason" in problems and "full counter-proposal" in problems
-    stray = ok.model_copy(update={"counter": proposal([child("A"), child("B")])})
-    assert "only a counter verdict" in check_verdict(stray)[0]
+    assert "written reason" in problems and "again true" in problems
 
 
 def test_a_v01_verdict_and_analysis_still_load_and_new_ones_arent_asked_for_scores():
@@ -74,16 +72,9 @@ def test_a_v01_verdict_and_analysis_still_load_and_new_ones_arent_asked_for_scor
            "reason": "r", "counter": None}
     assert len(RubricVerdict.model_validate(old).scores) == 8
     asked = schema_of(RubricVerdict)["properties"]
-    assert set(asked) == {"verdict", "reason", "counter"}
+    assert set(asked) == {"verdict", "reason", "again"}
     analysis = S4Analysis.model_validate({"activities": [], "drivers": ["technology", "market"], "notes": ""})
     assert [a.name for a in analysis.axes] == ["technology", "market"] and analysis.fit is None
-
-
-def test_the_fit_decides():
-    low, high = Fit(chance=45, reason="six countries"), Fit(chance=80, reason="one page")
-    assert "80%" in fit_problems(high, True)[0] and fit_problems(high, False) == []
-    assert "(country)" in fit_problems(low, False, "country")[0] and fit_problems(low, True) == []
-    assert fit_problems(None, True) == []  # no estimate (an old project)
 
 
 def test_a_queue_of_units_is_questioned():

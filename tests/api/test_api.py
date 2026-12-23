@@ -444,7 +444,8 @@ def test_held_unit_note_and_stop_routes(env):
 
         hold()
         assert client.post(f"{url}/stop").json()["ok"] is True
-        assert (orch.state.history[-1].by, orch.state.held) == ("stop", {})
+        released = next(x for x in reversed(orch.state.history) if x.type == "unit_released")  # the project may have ended since
+        assert (released.by, orch.state.held) == ("stop", {})
 
 
 def test_design_view_and_edited_structure_routes(env):

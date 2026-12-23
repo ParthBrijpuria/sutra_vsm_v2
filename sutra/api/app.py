@@ -52,7 +52,6 @@ from sutra.observer.service import Observer, ObserverCapped, ObserverUnavailable
 from sutra.orchestrator import Engine, EngineError, ProjectOrchestrator
 from sutra.orchestrator.attachments import MAX_BYTES, UploadError, UploadStore
 from sutra.orchestrator.design import design_view
-from sutra.orchestrator.sessions import session_id
 from sutra.runner.claude import claude_projects_dir, cwd_slug
 from sutra.runner.steps import StepRecorder
 from sutra.runner.transcript import read_transcript
@@ -559,7 +558,7 @@ def create_app(services: Services) -> FastAPI:
         lines: list[dict] = []
         items: list[dict] = []
         for role in Role:
-            path = transcript_file(session_id(pid, uid, role), cwd)
+            path = transcript_file(orch.state.session_of(uid, role), cwd)
             if path is None:
                 continue
             for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():

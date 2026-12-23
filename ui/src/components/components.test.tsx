@@ -426,7 +426,7 @@ describe('Call failure', () => {
     const root = s.units['u-root']
     root.lastFailure = { role: 's4', purpose: 'activities', error: 'NoScriptedStep: no scripted step', seq: 7, ts: '' }
     render(<CallFailure unit={root} projectId="p-small" />)
-    expect(screen.getByTestId('call-failure')).toHaveTextContent("S4 Intelligence couldn't finish “activities”")
+    expect(screen.getByTestId('call-failure')).toHaveTextContent("Strategist (S4) couldn't finish “activities”")
     expect(screen.getByTestId('call-failure')).toHaveTextContent('Nothing is running for this unit now.')
   })
 })
@@ -446,7 +446,7 @@ describe('Driver failure', () => {
 
     const { rerender } = render(<CallFailure unit={s.units['u-root']} projectId="p-small" />)
     const card = screen.getByTestId('call-failure')
-    expect(card).toHaveTextContent("S4 Intelligence couldn't finish")
+    expect(card).toHaveTextContent("Strategist (S4) couldn't finish")
     expect(card).toHaveTextContent('NoScriptedStep')
     await userEvent.setup().click(within(card).getByRole('button', { name: /Retry/ }))
     expect(spy).toHaveBeenCalledWith('p-small', 'u-root', 900)

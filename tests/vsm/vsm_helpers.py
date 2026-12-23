@@ -31,7 +31,9 @@ class Ids:
 from dataclasses import dataclass, field as dfield  # noqa: E402
 from typing import Any  # noqa: E402
 
-from sutra.core.documents import Contract, EstimateBasis, Policy, PolicyLayerKind, ResourceEstimate  # noqa: E402
+from sutra.core.documents import (  # noqa: E402
+    Contract, EstimateBasis, Limit, LimitKind, Policy, PolicyLayerKind, ResourceEstimate, SplitWeighing,
+)
 from sutra.core.domain import (  # noqa: E402
     BudgetBundle, Project, ProjectStatus, Role, Unit, UnitBudget, UnitKind,
 )
@@ -44,6 +46,9 @@ BRIEF = Policy(kind=PolicyLayerKind.GOAL_BRIEF, rules=["Keep it simple"])
 ROOT_POLICY = Policy(kind=PolicyLayerKind.CHILD_IDENTITY, forbidden=["Spend money"],
                      allowed_connectors=["claude.ai Gmail"], rules=["Keep it simple"])
 
+TOO_MUCH = Limit(kind=LimitKind.TOO_MUCH_WORK, evidence="Two whole systems to build")
+DIVIDE = SplitWeighing(divide=True, left="nearly everything", buys="both done well", reason="little is shared")
+
 
 @dataclass
 class Call:
@@ -54,7 +59,8 @@ class Call:
 
 @dataclass
 class ScriptedRunner:
-    """A UnitRunner returning scripted answers per purpose, in order. Records every call."""
+    """A UnitRunner returning scripted answers per purpose, in order. Records every call. A split is weighed as worth it
+    unless a test says otherwise."""
 
     answers: dict[str, list[Any]] = dfield(default_factory=dict)
     calls: list[Call] = dfield(default_factory=list)
@@ -65,7 +71,7 @@ class ScriptedRunner:
 
     async def call(self, role: Role, system_prompt: str, turn: AgentTurn) -> AgentResult:
         self.calls.append(Call(role, system_prompt, turn))
-        queue = self.answers.get(turn.purpose)
+        queue = self.answers.get(turn.purpose) or ([DIVIDE] if turn.purpose == "weigh split" else None)
         if not queue:
             raise AssertionError(f"no scripted answer for purpose {turn.purpose!r}")
         answer = queue.pop(0)

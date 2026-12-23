@@ -13,6 +13,8 @@ from sutra.vsm.decisions import IntegrationReport, ReworkAssignment, ReworkPlan,
 from sutra.vsm.drivers.audit import AuditDriver
 from sutra.vsm.drivers.control import ConflictDecisionDriver, IntegrationDriver, ReworkDriver
 from sutra.vsm.drivers.intake import ROOT_REQUIREMENTS
+from sutra.vsm.history import Tree
+from sutra.vsm.lifecycle import CHANGE_NOTICE_TOPIC, ready_to_integrate
 from sutra.vsm.manifest import MANIFEST_PATH
 from sutra.vsm.report import REPORT_PATH
 
@@ -61,6 +63,28 @@ async def test_leaf_audit_pass_delivers(tmp_path):
     call = r.calls[0]
     assert call.role == Role.S3_STAR and "every submitted path exists" in call.turn.prompt
     assert "(check: pytest)" in call.turn.prompt and "leaf unit" in call.turn.prompt
+
+
+async def test_a_unit_whose_input_changed_during_its_audit_is_still_at_work_so_its_parent_waits(tmp_path):
+    h = org()
+    h.state("u-fe", UnitState.DELIVERED)
+    call = dict(role=Role.LEAF, session_id="s", model="m")
+    h.add(ev.AgentCallStarted, "u-be", call_id="c1", purpose="start work", **call)
+    sub = h.add(ev.DeliverableSubmitted, "u-be", summary="API ready", paths=["app.py"])
+    (tmp_path / "units/root/u-be").mkdir(parents=True)
+    (tmp_path / "units/root/u-be/app.py").write_text("x")
+    before = make_view(BE, contract=contract("u-be"), history=list(h.events), workspace=str(tmp_path))
+    h.add(ev.S2MessagePosted, "u-root", topic=CHANGE_NOTICE_TOPIC, text="It changed", delivered_to=["u-be"])
+
+    async def ready_after_audit():
+        r = ScriptedRunner().add("audit", audit("u-be"))
+        r.view = lambda: make_view(BE, history=h.events)
+        out = await d(AuditDriver).handle(sub, before, r)
+        seen = [*h.events, *(e.model_copy(update={"seq": len(h.events) + i}) for i, e in enumerate(out, 1))]
+        return ready_to_integrate(Tree.from_history(seen), "u-root")
+    assert not await ready_after_audit()
+    h.add(ev.AgentCallStarted, "u-be", call_id="c2", purpose="coordination notice", **call)  # it has looked
+    assert await ready_after_audit()
 
 
 async def test_a_failed_code_check_is_told_to_s3_star_and_fails_the_audit_whatever_it_says(tmp_path):

@@ -1,4 +1,5 @@
 import type { AuditResult, Role } from '@/contracts/types'
+import { LIMIT_LABEL, REMEDY_LABEL } from './labels'
 import { auditCount, criterionStatus, onlyUnchecked } from '@/lib/short'
 import type { SutraEvent } from './events'
 import type { ActiveCall, ApprovalModel, SutraState, UnitModel } from './state'
@@ -107,9 +108,18 @@ export function outcomesOf(e: SutraEvent, s: SutraState): { unit: string; role: 
       const n = s.units[e.unit_id!]?.splits.at(-1)?.proposal.children.length ?? 0
       const ok = e.verdict.verdict === 'approve'
       const what = e.decided_by === e.unit_id ? `split into ${n}` : `${title(s, e.unit_id)} may split`
-      put(e.decided_by, 's3', ok ? `✓ ${what}` : `✗ split of ${title(s, e.unit_id)} refused`, ok ? 'good' : 'bad')
+      put(e.decided_by, 's3', ok ? `✓ ${what}` : e.verdict.again ? `split plan of ${title(s, e.unit_id)} sent back` : `✗ split of ${title(s, e.unit_id)} refused`, ok ? 'good' : e.verdict.again ? 'warn' : 'bad')
       break
     }
+    case 'split_weighed':
+      put(e.decided_by, 's3', e.weighing.divide ? 'splitting is worth it' : 'one worker does it', 'info')
+      break
+    case 'limit_reported':
+      put(e.unit_id, 'leaf', 'stuck: asks what to do', 'warn')
+      break
+    case 'limit_decided':
+      put(s.units[e.decided_by] ? e.decided_by : e.unit_id, 's3', `${title(s, e.unit_id)}: ${REMEDY_LABEL[e.remedy].toLowerCase()}`, 'info')
+      break
     case 'contract_signed': {
       const id = e.contract.unit_id || e.unit_id
       const parent = parentOf(s, id)
@@ -346,11 +356,21 @@ export function diagramPulses(e: SutraEvent, s: SutraState, at: string): Diagram
     case 'split_decided': {
       const ok = e.verdict.verdict === 'approve'
       const k = s.units[e.unit_id!]?.splits.at(-1)?.proposal.children.length ?? 0
-      const full = `${ok ? 'Split approved' : 'Split refused'} for ${title(s, e.unit_id)}: ${e.verdict.reason}`
-      if (e.decided_by === at && e.unit_id === at) p('s4-s3', true, ok ? `✓ split into ${k}` : '✗ split refused', ok ? 'good' : 'bad', full)
-      else if (e.decided_by === at && direct(e.unit_id)) p(`cmd:${e.unit_id}`, false, ok ? '✓ split approved' : '✗ split refused', ok ? 'good' : 'bad', full)
+      const [no, tone] = e.verdict.again ? (['split plan sent back', 'warn'] as const) : (['✗ split refused', 'bad'] as const)
+      const full = `${ok ? 'Split approved' : e.verdict.again ? 'Split plan sent back to be corrected' : 'Split refused'} for ${title(s, e.unit_id)}: ${e.verdict.reason}`
+      if (e.decided_by === at && e.unit_id === at) p('s4-s3', true, ok ? `✓ split into ${k}` : no, ok ? 'good' : tone, full)
+      else if (e.decided_by === at && direct(e.unit_id)) p(`cmd:${e.unit_id}`, false, ok ? '✓ split approved' : no, ok ? 'good' : tone, full)
       break
     }
+    case 'split_weighed':
+      if (e.unit_id === at) p('s4-s3', true, e.weighing.divide ? 'splitting is worth it' : 'one worker does it', 'info', e.weighing.reason)
+      break
+    case 'limit_reported':
+      if (direct(e.unit_id)) p(`cmd:${e.unit_id}`, true, 'stuck: asks what to do', 'warn', `${title(s, e.unit_id)}: ${LIMIT_LABEL[e.limit.kind]}. ${e.limit.evidence}`)
+      break
+    case 'limit_decided':
+      if (direct(e.unit_id)) p(`cmd:${e.unit_id}`, false, REMEDY_LABEL[e.remedy].toLowerCase(), 'info', `${title(s, e.unit_id)}: ${REMEDY_LABEL[e.remedy]}. ${e.reason}`)
+      break
     // Child → Manager
     case 'deliverable_submitted': {
       const full = `${title(s, e.unit_id)} submitted: ${e.summary}${e.paths?.length ? ` (${e.paths.join(', ')})` : ''}`

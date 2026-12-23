@@ -37,7 +37,7 @@ def leaf_call(h: History, purpose="start work", words="[no report] done") -> ev.
           purpose=purpose)
     h.add(ev.AgentCallFinished, "u-fe", call_id=f"c{len(h.events)}", role=Role.LEAF, ok=True, cost_usd=0.01,
           turns=1, duration_ms=10)
-    return h.add(ev.ProgressReported, "u-fe", text=f"Leaf's report: {words}")
+    return h.add(ev.ProgressReported, "u-fe", text=f"Worker's report: {words}")
 
 
 def view(h: History, u=FE, **kw):
@@ -52,7 +52,7 @@ async def test_a_silent_turn_gets_a_continue_turn_that_says_what_is_missing():
     done = leaf_call(h, "rework")
     r = ScriptedRunner().add("continue work", "I could not work out the fields")  # silent again: no outcome
     out = await d(LeafWatchDriver).handle(done, view(h), r)
-    assert [e.text for e in out] == ["Leaf's report: [no report] I could not work out the fields"]
+    assert [e.text for e in out] == ["Worker's report: [no report] I could not work out the fields"]
     assert r.purposes() == ["continue work"]
     prompt = r.calls[0].turn.prompt
     assert "haven't called submit_deliverable since your deliverable was sent back for rework" in prompt
@@ -65,7 +65,7 @@ async def test_needs_more_turns_keeps_the_leafs_words_for_the_next_continue():
     done = leaf_call(h)
     r = ScriptedRunner().add("continue work", MORE)
     (marker,) = await d(LeafWatchDriver).handle(done, view(h), r)
-    assert marker.text == "Leaf's report: [needs_more_turns] the CSV export is left"
+    assert marker.text == "Worker's report: [needs_more_turns] the CSV export is left"
     h.add(ev.AgentCallStarted, "u-fe", call_id="cx", role=Role.LEAF, session_id="s", model="m",
           purpose="continue work")
     again = h.add(ev.ProgressReported, "u-fe", text=marker.text)
@@ -99,7 +99,7 @@ async def test_a_blocked_leaf_goes_to_its_parent_and_the_root_leaf_to_a_human():
     out = await d(LeafDriver).handle(h.events[-1], view(h), r)
     assert [type(e) for e in out] == [ev.ContractReviewRequested, ev.ProgressReported]
     assert out[0].trigger == "leaf_blocked" and "API key" in out[0].reason
-    assert out[1].text.startswith("Leaf's report: [blocked]")
+    assert out[1].text.startswith("Worker's report: [blocked]")
     # the watcher then sees the pending review and leaves the leaf alone
     h.events += [e.model_copy(update={"seq": len(h.events) + 1 + i}) for i, e in enumerate(out)]
     assert await d(LeafWatchDriver).handle(h.events[-1], view(h), ScriptedRunner()) == []
@@ -114,6 +114,11 @@ async def test_a_blocked_leaf_goes_to_its_parent_and_the_root_leaf_to_a_human():
     assert "API key" in out[0].detail
     hr.events += [e.model_copy(update={"seq": len(hr.events) + 1 + i}) for i, e in enumerate(out)]
     assert await d(LeafWatchDriver).handle(hr.events[-1], make_view(root, history=hr.events), ScriptedRunner()) == []
+    # nobody above it holds the result, so the user can also take the files as they are; no worker runs then
+    assert out[0].options == ["continue with my note", "deliver what exists", "stop this unit"]
+    assert "marked unfinished" in out[0].detail
+    take = hr.add(ev.ApprovalResolved, None, approval_id=out[0].approval_id, approved=True, choice="deliver what exists")
+    assert await d(LeafWatchDriver).handle(take, make_view(root, history=hr.events), ScriptedRunner()) == []
 
 
 async def test_continue_with_an_empty_note_goes_to_the_parent_not_a_rerun():
@@ -167,7 +172,7 @@ async def test_an_answer_that_came_during_the_turn_starts_the_next_one_itself(an
     else:
         h.add(ev.ApprovalRequested, "u-fe", approval_id=f"{STUCK_PREFIX}u-fe-9", kind=ApprovalKind.ESCALATION, title="t", detail="d")
         h.add(ev.ApprovalResolved, None, approval_id=f"{STUCK_PREFIX}u-fe-9", approved=True, note="Use the example")
-    ended = h.add(ev.ProgressReported, "u-fe", text="Leaf's report: [needs_more_turns] asked")
+    ended = h.add(ev.ProgressReported, "u-fe", text="Worker's report: [needs_more_turns] asked")
     assert await d(LeafWatchDriver).handle(ended, view(h), ScriptedRunner()) == []  # the answer's turn is on its way
     r = ScriptedRunner().add("continue work", MORE)
     await d(LeafWatchDriver).handle(leaf_call(h, "budget decided"), view(h), r)
@@ -195,7 +200,7 @@ async def test_the_humans_note_comes_back_as_guidance_and_resets_the_count():
                 choice="continue with my note", note="Use type 'document'")
     r = ScriptedRunner().add("human guidance", AgentResult(ok=True, session_id="s", text="ok"))
     (marker,) = await d(LeafWatchDriver).handle(yes, view(h), r)
-    assert marker.text == "Leaf's report: [no report] ok"
+    assert marker.text == "Worker's report: [no report] ok"
     assert "Use type 'document'" in r.calls[0].turn.prompt
     # after the answer, a silent turn gets continue turns again (the count restarts)
     done = leaf_call(h, "human guidance")
@@ -264,7 +269,7 @@ async def test_a_held_unit_waits_takes_a_note_and_is_released_by_new_work():
     r = ScriptedRunner().add("human guidance", {"status": "submitted"})
     out = await d(LeafWatchDriver).handle(note, view(h), r)
     assert r.purposes() == ["human guidance"] and "Show the response's message" in r.calls[0].turn.prompt
-    assert out[-1].text.startswith("Leaf's report: [submitted]")
+    assert out[-1].text.startswith("Worker's report: [submitted]")
 
     # new work reaching a held unit releases it; nothing to release when it isn't held
     h2 = started()
@@ -315,11 +320,11 @@ async def test_a_leaf_waiting_for_approval_gets_the_outbound_rule_not_a_review()
     # the blocked report itself raises no review while the correction is still to come
     blocked = AgentResult(ok=True, structured={"status": "blocked", "note": "Blocked on human approval"},
                           session_id="s")
-    (only,) = after_turn(d(LeafWatchDriver), view(h), blocked)
+    (only,) = after_turn(d(LeafWatchDriver), view(h), blocked, ScriptedRunner())
     assert isinstance(only, ev.ProgressReported)
     # corrected once already and still saying it: the usual path (a continue turn here)
     h.add(ev.AgentCallStarted, "u-fe", call_id="cx", role=Role.LEAF, session_id="s", model="m", purpose=APPROVAL_PURPOSE)
-    again = h.add(ev.ProgressReported, "u-fe", text=f"Leaf's report: {words}")
+    again = h.add(ev.ProgressReported, "u-fe", text=f"Worker's report: {words}")
     r2 = ScriptedRunner().add("continue work", MORE)
     await d(LeafWatchDriver).handle(again, view(h), r2)
     assert r2.purposes() == ["continue work"]

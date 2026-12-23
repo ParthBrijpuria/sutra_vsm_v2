@@ -93,17 +93,50 @@ class Axis(Model):
     evidence: str = Field(default="", description="One short line: what in this work differs along it")
 
 
-GOOD_FIT = 80  # percent: from here on, one worker does the job
-
-
 class Fit(Model):
     chance: int = Field(ge=0, le=100, description="Percent (0 to 100): how likely one worker does the whole job well, "
                                                   "alone")
     reason: str = Field(description="One plain line a person reads: which skill, context size, tool or variety decides it")
 
-    @property
-    def alone(self) -> bool:
-        return self.chance >= GOOD_FIT
+
+class LimitKind(StrEnum):
+    """What stops one worker. Only the first three can be a reason to split."""
+
+    TOO_MUCH_WORK = "too_much_work"
+    TOO_MUCH_AT_ONCE = "too_much_at_once"  # more must be in view together than one worker can hold
+    TOO_SLOW = "too_slow"  # against a deadline or a wish for speed the user stated
+    MISSING_INFORMATION = "missing_information"
+    MISSING_TOOL = "missing_tool"  # or access
+    WRONG_REQUIREMENT = "wrong_requirement"  # contradictory, or it can't be met or checked as it stands
+    SHORT_BUDGET = "short_budget"
+    REPEATED_FAILURE = "repeated_failure"  # the same fault returns although it was worked on
+    LOST_THREAD = "lost_thread"  # memory full of history, or wrong assumptions piled up
+
+
+SPLITTABLE = frozenset({LimitKind.TOO_MUCH_WORK, LimitKind.TOO_MUCH_AT_ONCE, LimitKind.TOO_SLOW})
+
+
+class Limit(Model):
+    """What stops one worker from doing a job well. Difficulty, the number of requirements and how many of them are tied
+    together are no limits by themselves."""
+
+    kind: LimitKind
+    evidence: str = Field(description="What in this job, or in the work so far, shows it: facts someone else can check, "
+                          "never a feeling or the budget")
+    threatens: list[str] = Field(default_factory=list, description="Ids of the criteria it puts at risk; before there "
+                                 "are ids, the requirement in a few words")
+
+
+class Remedy(StrEnum):
+    """What to do about a limit, the simplest first."""
+
+    GO_ON = "go_on"  # nothing stops one worker
+    GUIDE = "guide"  # look something up, or try another approach
+    FRESH_WORKER = "fresh_worker"  # a new session goes on from a handover note
+    BUDGET = "budget"
+    REVIEW_CONTRACT = "review_contract"
+    ASK_USER = "ask_user"
+    SPLIT = "split"
 
 
 class ReuseChoice(Model):
@@ -124,7 +157,13 @@ class S4Analysis(Model):
 
     activities: list[Activity]
     axes: list[Axis] = Field(default_factory=list, description="The one that matters most here first")
-    fit: Fit | None = None
+    fit: Fit | None = None  # a measure of difficulty for the log; it decides nothing
+    limits: list[Limit] = Field(default_factory=list, description="What stops one worker from doing the job well. Empty "
+                                "when nothing does: the normal case")
+    remedy: Remedy | None = Field(default=None, description="The simplest thing that deals with the limits; go_on when "
+                                  "there are none")
+    alone: ResourceEstimate | None = Field(default=None, description="What one worker needs for the whole job, or for "
+                                           "what is left of it, also when you advise a split")
     notes: str = ""
     affected_unit_ids: list[UnitId] = Field(
         default_factory=list, description="For change requests: units whose work the change touches"
@@ -343,6 +382,10 @@ class SplitProposal(Model):
     reason: str
     driver: str = Field(description="The axis the work is split along, one or two plain words, e.g. skill, country")
     order: str = Field(default="", description="One line: which units start at once, and which wait for what")
+    limit: Limit | None = Field(default=None, description="What stops one worker: the reason to split at all")
+    settled: str = Field(default="", description="The decisions several parts share, made now and written out (the exact "
+                         "names, formats, rules, choices), not that they were made: this text goes into every part's "
+                         "contract. Empty when they share nothing")
     children: list[ProposedChild] = Field(min_length=2)
     interfaces: list[InterfaceSpec] = Field(default_factory=list)
     keep_completed_work: str = Field(default="", description="For mid-work splits: what is already done")
@@ -374,6 +417,10 @@ class SplitProposal(Model):
         """What to say about each estimate that was dropped or is missing."""
         return [f"no usable estimate for {who}: {why}" for who, why in (
             *((f'"{c.title}"', c.no_estimate) for c in self.children), ("own_work", self.no_own_work)) if why]
+
+    def handed_on(self) -> str:
+        """What the plan settled, for the contract of whoever does the work: each part, or the one worker instead."""
+        return f"Already decided while planning, keep to it:\n{self.settled.strip()}" if self.settled.strip() else ""
 
     def need(self, places: int | None = None) -> BudgetBundle:
         """What the plan takes, the only way to total one: money and turns summed over the children; time as their
@@ -451,6 +498,21 @@ class Verdict(StrEnum):
     COUNTER = "counter"
 
 
+class SplitWeighing(Model):
+    """A split looked at again once its plan exists: is what the plan leaves open still worth dividing?"""
+
+    divide: bool = Field(description="False when settling what the parts share already did most of the job, or when "
+                         "what the split buys isn't worth what it adds")
+    left: str = Field(description="One line: what is still to be done once the shared decisions are made, and how much of "
+                      "the job that is")
+    buys: str = Field(default="", description="One line: what the user gets for what the split costs more")
+    reason: str = Field(description="One plain line a person reads")
+    # set by Sutra, from the plan itself
+    alone: BudgetBundle | None = Field(default=None, json_schema_extra=NOT_ASKED)
+    divided: BudgetBundle | None = Field(default=None, json_schema_extra=NOT_ASKED)
+    extra_calls: int = Field(default=0, json_schema_extra=NOT_ASKED)  # management calls the split adds
+
+
 class FactorScore(Model):
     factor: RubricFactor
     score: int = Field(ge=1, le=5, description="5 strongly favours splitting")
@@ -461,10 +523,12 @@ class RubricVerdict(Model):
     """S3's judgement of a split proposal (Q25). Logged in full for future learning."""
 
     verdict: Verdict
-    reason: str
-    counter: SplitProposal | None = Field(default=None, description="Required when verdict is counter")
-    # Not asked of S3 (`structured.schema_of` leaves them out): Sutra copies S4's view in; only v0.1 has scores, and only
-    # logs from before Sutra worked out every grant itself have a top_up.
+    reason: str = Field(description="A short explanation in plain words; in a reject also what the unit does instead")
+    again: bool = Field(default=False, description="Only in a reject: the split is right but its plan isn't. The unit corrects "
+                        "the plan as the reason says and proposes again")
+    # Not asked of S3 (`structured.schema_of` leaves them out): Sutra copies S4's view in; only v0.1 has scores, only
+    # logs from before Sutra worked out every grant itself have a top_up, and only logs from before `again` a counter.
+    counter: SplitProposal | None = Field(default=None, json_schema_extra=NOT_ASKED)
     top_up: BudgetBundle | None = Field(default=None, json_schema_extra=NOT_ASKED)
     fit: Fit | None = Field(default=None, json_schema_extra=NOT_ASKED)
     axis: str = Field(default="", json_schema_extra=NOT_ASKED)
@@ -512,6 +576,8 @@ class CriterionResult(Model):
         "and saw it work; read = you judged it from the files; not_possible = the check needs something you don't have "
         "(evidence says what), so it isn't passed")
     accepted: bool = Field(default=False, json_schema_extra=NOT_ASKED, description="The user accepted it without a check")
+    rests_on: list[UnitId] = Field(default_factory=list, description="Only in a focused check, for a criterion you didn't "
+                                   "check yourself: the operational units whose own check it rests on")
 
     @property
     def status(self) -> Literal["passed", "failed", "unverified", "accepted"]:
@@ -539,6 +605,9 @@ class AuditResult(Model):
     rework_for: list[UnitId] = Field(
         default_factory=list, description="On failure at a parent level: which direct children own the problem"
     )
+    plan_fault: str = Field(default="", description="On failure, only when the work follows what was planned or agreed "
+                            "(the contract, the split, a shared agreement, a decision) and that itself is wrong: what it "
+                            "says, and what the original requirement or the user says instead")
     could_be_better: list[str] = Field(
         default_factory=list, description="Up to three changes that would most improve the result for its reader, the "
         "most valuable first, even when it passes. Each is one line the user could send as a request"
@@ -636,8 +705,8 @@ class QuickFix(Model):
 class DesignWarning(Model):
     """A user structure that can't be done as stated (decision 11), with its quick fixes."""
 
-    code: str = Field(description="too_few_units | too_deep | low_fit | differs | not_feasible | underfunded | time "
-                      "(old: scaled, budget_per_unit)")
+    code: str = Field(description="too_few_units | too_deep | limit | differs | not_feasible | underfunded | time "
+                      "(old: low_fit, scaled, budget_per_unit)")
     text: str
     fixes: list[QuickFix] = Field(default_factory=list)
 

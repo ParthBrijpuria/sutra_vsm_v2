@@ -66,7 +66,12 @@ def max_parts(runner: EngineUnitRunner) -> int:
     if (runner.depth >= MAX_PART_DEPTH or runner.metered.any_time or uid not in o.state.budgets
             or ledger.low_budget(o.state, uid, o.settings.thresholds.low_budget_fraction) is not None):
         return 0
-    n = min(MAX_PARTS, ledger.own_remaining(o.state, uid).turns // TURNS_PER_PART)
+    left = ledger.own_remaining(o.state, uid)
+    n = min(MAX_PARTS, left.turns // TURNS_PER_PART)
+    # A part that runs into its ceiling is lost: its session isn't resumed. So each must get what the biggest one cost
+    parts = {x.call_id for x in o.state.history if isinstance(x, e.AgentCallStarted) and x.unit_id == uid and x.parent_call_id}
+    if most := max((x.cost_usd for x in o.state.history if isinstance(x, e.AgentCallFinished) and x.call_id in parts), default=0):
+        n = min(n, int(left.cost_usd / most))
     return n if n > 1 else 0
 
 

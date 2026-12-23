@@ -2,15 +2,16 @@
 plus S5 writing the child identity of every new operational unit (Q11).
 
 A small clear goal takes two calls: S5 with no questions returns the identity in the same answer, and when S4
-finds that one worker fits, its answer holds a draft contract that S3 signs by code.
+finds nothing that calls for a split, its answer holds a draft contract that S3 signs by code. A split S3 designs is
+weighed once more against one worker (`division.py`) before the user sees it.
 
 The chain is event-driven:
   root UnitCreated --S5--> IntakeQuestionsAsked (and IdentityProposed, from the same call, when there are none)
   IntakeAnswered --S5--> IdentityProposed
   DesignDecided(edit) --S5--> IdentityProposed (redesign with the user's notes)
-  IdentityProposed --S4--> AnalysisRecorded (with a draft contract when one worker fits)
+  IdentityProposed --S4--> AnalysisRecorded (with a draft contract when one worker does it)
   AnalysisRecorded (intake) --S3--> DesignProposed(analysis, root contract, structure | None)
-      (no call when the draft passes the checks)
+      (no call when the draft passes the checks; SplitWeighed before it when S3 designed a split)
   non-root ContractSigned --parent's S5--> ChildIdentityWritten
 The engine requests the user's approval for DesignProposed and applies it.
 """
@@ -26,20 +27,21 @@ from sutra.core.documents import (
     IdentityStatement,
     IntakeQuestions,
     Policy,
+    Remedy,
     ResourceEstimate,
     SplitProposal,
 )
 from sutra.core.domain import ProjectStatus, Role
 from sutra.core.views import UnitRunner, UnitView
 from sutra.library.offer import offer, taken_paths
-from sutra.vsm import attachments, feasibility, render
+from sutra.vsm import attachments, division, feasibility, render
 from sutra.vsm.decisions import FirstStructure, IntakeAnalysis, IntakeStart
 from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import has_child_identity, intake_questions
 from sutra.vsm.manifest import MANIFEST_RULE
 from sutra.vsm.requirements import ROOT_REQUIREMENTS, coverage_problems
 from sutra.vsm.rubric import (
-    budget_in_fit, check_proposal, cross_reference_conflicts, enforce_narrowing, fit_problems, joint_criteria_in,
+    budget_in_fit, check_proposal, cross_reference_conflicts, enforce_narrowing, joint_criteria_in,
     manifest_field_problems, known_inputs, normalise_proposal, process_criteria,
     process_criteria_in, queue_problems, slug, titled, titled_proposal, user_structure_problems,
 )
@@ -111,6 +113,11 @@ def intake_inputs(view: UnitView) -> dict:
         "attachments": attachments.assignable(view),
         "us": us if bound else None,
     }
+
+
+def intake_words(view: UnitView) -> str:
+    """What the user said, their goal brief included."""
+    return "\n".join([user_words(view, whole=True), *(render.policy(p) for p in view.policy_chain if p.kind.value == "goal_brief")])
 
 
 def _parent_of(event, state) -> str | None:
@@ -204,9 +211,13 @@ class S5Driver(BaseDriver):
 
 
 # ---------------------------------------------------------------- S4
-def fit_budget(analysis) -> list[str]:
-    """Advice when S4's fit reason leans on the budget."""
-    return budget_in_fit(analysis.fit.reason, "S4's fit") if analysis.fit is not None else []
+def limit_advice(analysis, words: str) -> list[str]:
+    """Advice on S4's view of what stops one worker: a reason that leans on the budget, a split nothing calls for, an
+    estimate nobody can use. `words`: what the user said."""
+    wants = analysis.remedy == Remedy.SPLIT or division.calls_for_split(analysis)
+    return ((budget_in_fit(analysis.fit.reason, "S4's fit") if analysis.fit is not None else [])
+            + (division.split_problems(analysis.limits, words) if wants else [])
+            + ([f"alone: {p}" for p in analysis.alone.problems()] if analysis.alone is not None else []))
 
 
 def job_estimate_problems(job: ContractDraft | FirstStructure | None) -> list[str]:
@@ -225,14 +236,15 @@ class S4IntakeDriver(BaseDriver):
         if view.project.status != ProjectStatus.INTAKE or not isinstance(event, ev.IdentityProposed):
             return []
         have = offer(self.library, view, event.identity.summary)
+        words = intake_words(view)
         found = await self.decide(runner, view, "activities", IntakeAnalysis, purpose="activities",
-                                  advise=lambda a: have.advise(a) + fit_budget(a) + job_estimate_problems(a.draft),
+                                  advise=lambda a: have.advise(a) + limit_advice(a, words) + job_estimate_problems(a.draft),
                                   already_have=have.text,
                                   identity=render.identity(event.identity), request=user_words(view, whole=True),
                                   root_requirements=root_requirements_text(),
                                   estimating=self.estimating(view))
         analysis = have.settle(found.plain().model_copy(update={"affected_unit_ids": []}))
-        draft = found.draft if analysis.fit is not None and analysis.fit.alone else None
+        draft = None if division.calls_for_split(analysis) else found.draft
         return [*await have.attach(analysis, view, self.base(view, None)),
                 ev.AnalysisRecorded(**self.base(view, view.unit.id), analysis=analysis, draft=draft)]
 
@@ -259,9 +271,8 @@ class S3IntakeDriver(BaseDriver):
         available = feasibility.with_time(view.budget.available, view)
         values = intake_inputs(view)
         us = values.pop("us")
-        fit = event.analysis.fit
-        axis = event.analysis.axes[0].name if event.analysis.axes else ""
         stated = us is not None and us.stated
+        words = intake_words(view)
 
         def check(fs: FirstStructure) -> list[str]:
             problems = manifest_field_problems(fs.root_acceptance) + process_criteria("root", fs.root_acceptance)
@@ -297,11 +308,12 @@ class S3IntakeDriver(BaseDriver):
             proposal = (normalise_proposal(fs.structure, view.unit.id, view.unit.path)
                         if fs.split and fs.structure else None)
             return (user_structure_problems(us, fs.split, proposal) + advise(fs)
-                    + ([] if stated else fit_problems(fit, fs.split, axis))
+                    + ([] if stated or proposal is None else division.split_problems(
+                        [proposal.limit, *event.analysis.limits], words))
                     + ([] if replanned else too_big(fs)))
 
         fs, by, replanned = None, Role.S4, []
-        if event.draft is not None and not (stated and us.split):  # one worker fits: sign S4's draft if it's sound
+        if event.draft is not None and not (stated and us.split):  # one worker does it: sign S4's draft if it's sound
             fs = FirstStructure(root_goal=event.draft.goal, root_reader=event.draft.reader,
                                 root_acceptance=event.draft.acceptance, split=False, estimate=event.draft.estimate)
             fs = None if check(fs) or (replanned := too_big(fs)) else fs
@@ -313,7 +325,20 @@ class S3IntakeDriver(BaseDriver):
                                    analysis="\n\n".join([render.doc(event.analysis), *(
                                        f"As one unit's job, from S4's draft: {p}." for p in replanned)]), max_depth=view.settings.max_depth,
                                    root_requirements=root_requirements_text(), unit_id=view.unit.id, **values)
+        weighed, settled = [], ""
         fixes: list[str] = []
+        if fs.split and fs.structure and not stated:
+            sound = normalise_proposal(fs.structure, view.unit.id, view.unit.path)
+            if (limit := division.reason_to_split(sound, event.analysis)) is None:
+                fixes.append(division.NO_REASON)
+            else:
+                weighed = [await division.weigh(self, runner, view, sound, event.analysis, limit, fs.root_acceptance,
+                                                view.unit.id)]
+            if weighed and weighed[0].weighing.divide:
+                fs.structure = fs.structure.model_copy(update={"limit": limit})
+            else:  # one worker, by S3's root contract and S4's estimate, with what the plan settled
+                by, settled = Role.S4, sound.handed_on()
+                fs = fs.model_copy(update={"split": False, "structure": None, "estimate": event.analysis.alone})
         estimated = []
         if not fs.split:
             if wrong := job_estimate_problems(fs):
@@ -338,13 +363,13 @@ class S3IntakeDriver(BaseDriver):
                                                              + "; ".join(fixes) + ".").strip()})
         contract = root_contract(view, fs)
         if structure is None:  # the root does the work itself: what it reuses is its own input
-            contract.inputs = taken_paths(analysis)
+            contract.inputs, contract.notes = taken_paths(analysis), settled
         warnings = feasibility.warnings(
             us, seconds_left=available.seconds, total=view.budget.allocated, max_depth=view.settings.max_depth,
             differs=user_structure_problems(us, fs.split, structure),
             plan=structure, funded=plan, have=have, places=view.settings.max_concurrent_calls,
-            low_fit=fit if fit is not None and not (fit.alone or fs.split or stated) else None)
-        return [*estimated,
+            limits=[] if structure is not None or stated else analysis.limits)
+        return [*weighed, *estimated,
                 ev.DesignProposed(**self.base(view, view.unit.id), analysis=analysis,
                                   contract=contract, structure=structure, warnings=warnings,
                                   plan=plan and ev.DesignPlan(**plan.amounts, units=units))]

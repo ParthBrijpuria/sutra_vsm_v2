@@ -41,7 +41,7 @@ export function IntakeView({ state, projectId }: { state: SutraState; projectId:
         <motion.div {...appear} className="space-y-1.5 text-center">
           <div className="text-[11.5px] font-medium text-muted-foreground">Intake</div>
           <h2 className="text-[22px] font-semibold tracking-[-0.02em]">Designing the organisation</h2>
-          <p className="text-[13px] text-muted-foreground">Root S5 clarifies the goal, forms an identity, and S3 proposes the first units. Nothing runs until you approve.</p>
+          <p className="text-[13px] text-muted-foreground">Sutra makes the goal clear, then proposes how to organise the work. Nothing runs until you approve.</p>
         </motion.div>
 
         <IntakeSteps state={state} />
@@ -136,7 +136,7 @@ function IdleNote({ state, projectId }: { state: SutraState; projectId: string }
   const ago = Math.max(0, Math.round((now - entry.receivedAt) / 1000))
   const step = intakeStep(state)
   const next =
-    step === 'goal' ? 'S5 is about to read your goal' : step === 'identity' ? 'S5 is forming an identity' : step === 'design' ? 'S4 and S3 are proposing the first structure' : 'Working'
+    step === 'goal' ? 'The Policy function is about to read your goal' : step === 'identity' ? 'The Policy function is writing down what this is for' : step === 'design' ? 'The Strategist and the Manager are working out how to organise it' : 'Working'
   const offline = entry.connection !== 'open' && getStore().source.kind === 'live'
   return (
     <motion.div {...appear} className="flex items-center gap-2 text-[12.5px] text-muted-foreground" data-testid="intake-idle">

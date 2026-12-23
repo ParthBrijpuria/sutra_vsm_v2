@@ -1,7 +1,8 @@
 """Building each (unit, role) CLI session's spec (Q15, Q16, Q36, F1, F2).
 
 The engine owns everything about a session except its prompts, which the VSM drivers write:
-- a deterministic session id per (project, unit, role), so a restart resumes the same session;
+- a deterministic session id per (project, unit, role), so a restart resumes the same session (a fresh worker gets the
+  next one);
 - cwd = the unit's folder (a resume must run from the same cwd);
 - the role's model from Settings, its built-in tools and its Sutra MCP tools;
 - connectors: leaf units may use only those on the unit's policy allowlist; every other
@@ -48,7 +49,7 @@ def build_spec(state: ProjectState, unit_id: str, role: Role, system_prompt: str
         project_id=state.project.id,
         unit_id=unit_id,
         role=role,
-        session_id=session_id(state.project.id, unit_id, role),
+        session_id=state.session_of(unit_id, role),
         cwd=str(unit_folder(state, unit_id)),
         model=settings.models[role],
         system_prompt=system_prompt,

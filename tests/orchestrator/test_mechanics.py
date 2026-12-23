@@ -1316,6 +1316,16 @@ async def test_many_events_spread_over_time_are_not_a_runaway(make_engine, new_p
     assert not orch2.state.signals
 
 
+async def test_a_split_into_many_units_is_not_a_runaway(make_engine, new_project):
+    from sutra.orchestrator.engine import RUNAWAY_EVENTS
+
+    orch = await new_project(make_engine())
+    await orch.append(*(e.ProgressReported(ts=orch.now(), project_id="p-test", unit_id="u-root", text=str(i))
+                        for i in range(RUNAWAY_EVENTS + 10)))  # one decision, written at once
+    await orch.idle()
+    assert not orch.state.signals
+
+
 # ------------------------------------------------------------------ turns behave like cost (real s3 run 2)
 async def test_turns_are_moved_like_money(make_engine, new_project, runner):
     engine = make_engine([leaf_driver()])

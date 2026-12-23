@@ -18,7 +18,7 @@ from pathlib import Path
 from sutra.core import events as ev
 from sutra.core.changes import Changes
 from sutra.core.documents import AuditResult, CriterionResult, JobSplit
-from sutra.core.domain import ProjectStatus, Role
+from sutra.core.domain import ProjectStatus, Role, UnitState
 from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm import render
 from sutra.vsm.drivers.base import BaseDriver
@@ -26,11 +26,11 @@ from sutra.vsm.drivers.hold import ACCEPT_UNCHECKED, unchecked_answer
 from sutra.vsm.drivers.improve import improve_first
 from sutra.vsm.facts import sutra_facts
 from sutra.vsm.history import Tree
-from sutra.vsm.lifecycle import DONE_STATES, audit_level, basefn, change_notices, passed_events
+from sutra.vsm.lifecycle import DONE_STATES, audit_level, basefn, change_notices, passed_events, unread_notice
 from sutra.vsm.manifest import MANIFEST_RULE, fingerprint, publish_output, read_manifest, resolve
 from sutra.vsm.recursion import Job
 from sutra.vsm.report import write_run_report
-from sutra.vsm.requirements import MANIFEST_CRITERION, above_text
+from sutra.vsm.requirements import MANIFEST_CRITERION, above_text, evidence_below, settled_text, to_sample
 from sutra.vsm.situation import user_words
 
 
@@ -74,6 +74,12 @@ class AuditDriver(BaseDriver):
         last = next((e for e in reversed(view.history) if isinstance(e, ev.AuditCompleted)
                      and e.result.unit_id == me), None)
         answer = unchecked_answer(view.history, me, event.seq) if last is not None and last.fingerprint == key else None
+        # The auditor judges the summary too: the same files with another one are checked again, once. Not while
+        # Sutra's own checks fail: no summary can mend those
+        told = next((e.summary for e in reversed(view.history) if last is not None and isinstance(e, ev.DeliverableSubmitted)
+                     and e.unit_id == me and e.seq < last.seq), event.summary)
+        reworded = not code and event.summary.strip() != told.strip() and sum(
+            isinstance(e, ev.AuditCompleted) and e.fingerprint == key and not e.repeated for e in view.history) < 2
         if answer is not None and answer.approved and answer.choice == ACCEPT_UNCHECKED:
             result = _accepted(view.contract, last.result)
             return self._passed(view, tree, manifest, [
@@ -81,7 +87,7 @@ class AuditDriver(BaseDriver):
         if last is not None and last.fingerprint == key and answer is None:
             if event.seq < last.seq:
                 return improved  # submitted before that audit ended: it already judged this work
-            if not last.result.passed:
+            if not last.result.passed and not reworded:
                 turn = next((e.seq for e in reversed(view.history) if isinstance(e, ev.AgentCallStarted)
                              and e.unit_id == me and e.role == Role.LEAF and e.seq < event.seq
                              and not view.children), None)  # once it has split, its worker's turns are over
@@ -91,7 +97,8 @@ class AuditDriver(BaseDriver):
                 # to the parent's review, or at the root to the human (ReworkDriver)
                 return [*improved, ev.AuditCompleted(**self.base(view, me), fingerprint=key, repeated=True, result=last.result
                         .model_copy(update={"summary": UNCHANGED + last.result.summary.removeprefix(UNCHANGED)}))]
-            if not _asked_since(view.history, me, last.seq):  # nothing changed and nobody asked for a change
+            # nothing changed and nobody asked for a change
+            if last.result.passed and not _asked_since(view.history, me, last.seq):
                 if tree.units[me].state in DONE_STATES:
                     return improved
                 return self._passed(view, tree, manifest, improved, reason="Nothing changed, so its last passed audit stands")
@@ -102,11 +109,13 @@ class AuditDriver(BaseDriver):
             sutra_checks = "- every submitted path exists" + ("\n- the deliverable manifest is present and valid"
                                                                if root else "")
         kids = {c.id for c in view.children}
+        samples = to_sample(view.history, me) if kids and view.settings.parent_check == "focused" else {}
         files_n, files_size = measure(workspace, view.unit.path, list(event.paths))
 
         def covering(ids: list[str]) -> dict:
             """`decide`'s arguments for an audit of these criteria: all of them, or a part's when S3* splits the audit."""
             criteria = [c for c in view.contract.acceptance if c.id in ids]
+            sampled = {c.id: samples[c.id] for c in criteria if c.id in samples}
 
             def check(r: AuditResult) -> list[str]:
                 seen = [x.criterion_id for x in r.results]
@@ -115,15 +124,25 @@ class AuditDriver(BaseDriver):
                     problems.append(f"give exactly one result for each criterion: {[c.id for c in criteria]}")
                 if any(u not in kids for u in r.rework_for):
                     problems.append(f"rework_for may only name these operational units: {sorted(kids) or 'none'}")
+                rests = {x.criterion_id: set(x.rests_on) for x in r.results if x.passed}
+                if own := [i for i, on in rests.items() if on - set(sampled.get(i, []))]:
+                    problems.append(f"check {', '.join(own)} yourself: rests_on can't stand for "
+                                    "it, or names a unit whose check doesn't serve it")
+                if unseen := sorted({u for units in sampled.values() for u in units}
+                                    - {u for i, units in sampled.items() for u in units if u not in rests.get(i, ())}):
+                    problems.append(f"open the evidence of at least one criterion of each part yourself; none yet for {', '.join(unseen)}")
                 return problems
 
-            text = render.contract(view.contract.model_copy(update={"acceptance": criteria})) + above_text(view.history, me)
-            return {"contract": text, "check": check, "job": Job(
-                items={c.id: f"{c.id}: {c.title}".rstrip(": ") for c in criteria}, size=len(text) + files_size,
+            text = (render.contract(view.contract.model_copy(update={"acceptance": criteria}))
+                    + settled_text(view.history, me) + above_text(view.history, me))
+            below = _parts_note(evidence_below(view.history, me, [c.id for c in criteria]), [c.id for c in criteria],
+                                sampled) if kids else ""
+            return {"contract": text, "parts_checks": below, "check": check, "job": Job(
+                items={c.id: f"{c.id}: {c.title}".rstrip(": ") for c in criteria}, size=len(text) + len(below) + files_size,
                 facts=f"{len(criteria)} criteria; {files_n} files submitted, {files_size / 1000:,.0f} KB",
                 narrow=covering, join=partial(join_audits, [c.id for c in criteria]))}
 
-        children = "\n".join(f"- {c.id}: {c.title}" + (
+        children = "\n".join(f"- {c.id}: {c.title}; folder {c.path.removeprefix(view.unit.path.rstrip('/') + '/')}/" + (
             " (the user stopped it, so its work is missing; name it when a criterion fails because of that)"
             if tree.units[c.id].stopped else "") for c in view.children) or "(none: this is a leaf unit)"
         result = await self.decide(
@@ -136,7 +155,8 @@ class AuditDriver(BaseDriver):
             manifest_rule=_MANIFEST_NOTE if root else "",
         )
         # what couldn't be checked is never a pass, and only the user can accept it
-        results = [r.model_copy(update={"passed": r.passed and r.how != "not_possible", "accepted": False})
+        results = [r.model_copy(update={"passed": r.passed and r.how != "not_possible", "accepted": False,
+                                          "rests_on": r.rests_on if r.passed else []})
                    for r in result.results]
         if root and manifest_problems:
             evidence = ("Sutra checked the deliverable manifest and found:\n"
@@ -149,6 +169,7 @@ class AuditDriver(BaseDriver):
         summary = (result.summary.rstrip() + f"\n{CODE_FAILED}: " + "; ".join(code)) if code else result.summary
         result = result.model_copy(update={"unit_id": me, "level": level, "results": results, "passed": passed,
                                            "summary": summary, "rework_for": [] if passed else result.rework_for,
+                                           "plan_fault": "" if passed else result.plan_fault.strip(),
                                            "could_be_better": result.could_be_better[:3],
                                            "headline": headline(view.contract, results, passed, code)})
         out: list = [*improved, ev.AuditCompleted(**self.base(view, me), result=result, fingerprint=key)]
@@ -157,7 +178,10 @@ class AuditDriver(BaseDriver):
         now = getattr(runner, "view", None)
         if now is not None and Changes(now().history).outdated(me, event.seq):
             return [*improved, ev.ProgressReported(**self.base(view, me), text=ev.CHANGED_MEANWHILE)]
-        return self._passed(view, tree, manifest, out)
+        out = self._passed(view, tree, manifest, out)
+        if now is not None and unread_notice(now().history, me):  # it looks at its changed input first; its parent waits
+            out.append(ev.UnitStateChanged(**self.base(view, me), state=UnitState.WORKING, reason="Its input changed during the check"))
+        return out
 
     def _passed(self, view: UnitView, tree: Tree, manifest, out: list, reason: str = "") -> list:
         """What follows a passed audit: the lifecycle moves on; at the root the result is published and reported."""
@@ -172,6 +196,28 @@ class AuditDriver(BaseDriver):
             path = write_run_report(workspace, [*view.history, *out], status=ProjectStatus.READY)
             out.append(ev.RunReportWritten(**base(None), path=path))
         return out
+
+
+def _parts_note(evidence: str, criteria: list[str], sampled: dict[str, list[str]]) -> str:
+    """The parts' checks for the auditor of the whole, and how much of them it repeats."""
+    note = ("\nWhat the operational units' own auditors found, for each criterion of this unit. This is evidence and never a "
+            "verdict: parts can pass while the whole fails, so this unit's own criteria above, in their own words, decide.\n"
+            + evidence + "\n")
+    if not sampled:
+        return note + "Check every criterion yourself, also where the parts passed.\n"
+    whole = [c for c in criteria if c not in sampled]
+    return note + (
+        "\nThis is a focused check. It takes the place of checking everything again:\n"
+        + (f"- Check these completely yourself: {', '.join(whole)}.\n" if whole else "")
+        + "- Check completely yourself, whatever criterion it falls under, everything that crosses the parts: how they fit "
+        "together, shared names and formats, totals, links, and what this unit made or changed itself.\n"
+        f"- For the others ({', '.join(sampled)}) choose a sample, with at least one criterion of each of "
+        f"{', '.join(dict.fromkeys(u for units in sampled.values() for u in units))}, and open the original evidence (the "
+        "files, the running thing), not the lines above. If you find a fault, look for the same kind of fault in "
+        "everything that unit made.\n"
+        "- Give every criterion a result. For one outside your sample, name in rests_on the units whose check it rests on, "
+        "say in evidence which of their criteria, and answer ran in how, as they did. Leave rests_on empty for everything "
+        "you checked yourself.\n")
 
 
 def _judged(history, unit_id: str) -> str:
@@ -229,7 +275,8 @@ def join_audits(criteria: list[str], split: JobSplit, audits: list[AuditResult])
     for r in (r for a in audits for r in a.results):
         by_id[r.criterion_id].append(r)
     results = [CriterionResult(criterion_id=c, passed=all(r.status == "passed" for r in rs), how=_how(rs),
-                               evidence="\n".join(r.evidence for r in rs)) for c, rs in by_id.items()]
+                               evidence="\n".join(r.evidence for r in rs),
+                               rests_on=list(dict.fromkeys(u for r in rs for u in r.rests_on))) for c, rs in by_id.items()]
     failed = sum(not r.passed for r in results)
     lines = sorted(zip(audits, split.parts, strict=True), key=lambda x: all(r.status == "passed" for r in x[0].results))
     ideas = [i for group in zip_longest(*(a.could_be_better for a in audits)) for i in group if i]  # each part's best first
@@ -238,7 +285,8 @@ def join_audits(criteria: list[str], split: JobSplit, audits: list[AuditResult])
         unit_id=audits[0].unit_id, level=audits[0].level, passed=not failed, results=results,
         summary=(f"{word} {failed} of {len(results)} criteria" if failed else f"Passes all {len(results)} criteria")
         + f" (checked in {len(audits)} parts, by {split.axis})\n" + "\n".join(f"- {p.title}: {a.summary}" for a, p in lines),
-        rework_for=list(dict.fromkeys(u for a in audits for u in a.rework_for)), could_be_better=ideas[:3])
+        rework_for=list(dict.fromkeys(u for a in audits for u in a.rework_for)), could_be_better=ideas[:3],
+        plan_fault="\n".join(a.plan_fault.strip() for a in audits if a.plan_fault.strip()))
 
 
 def _how(parts: list[CriterionResult]) -> str | None:

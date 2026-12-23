@@ -32,7 +32,7 @@ from sutra.mcp.handlers import SutraToolHandlers
 from sutra.runner.fake import FakeRunner
 from sutra.vsm.drivers import default_drivers
 
-from .harness import ROOT_CRITERIA, audit, calls, criterion, drive, step, write_files
+from .harness import ROOT_CRITERIA, audit, calls, criterion, drive, step, weighed, write_files
 from .scenarios import BACKEND, FRONTEND, ROOT, S2_AC, S2_STRUCTURE, SCENARIO_2
 
 LIVE = criterion("f-live", "Submitting the form in a live browser against the backend on port 8000 shows the "
@@ -58,8 +58,8 @@ def revise(why: str) -> dict:
 def script(branch: str) -> list[dict]:
     intake = SCENARIO_2.script[:3]
     first = [step("s3", ROOT, "first structure", structured=structure()),
-             step("s3", ROOT, "first structure (repair)", structured=structure())]  # S3 keeps it
-    backend = [s for s in SCENARIO_2.script[4:10] if s["match"].get("unit_id") != FRONTEND
+             step("s3", ROOT, "first structure (repair)", structured=structure()), weighed()]  # S3 keeps it
+    backend = [s for s in SCENARIO_2.script[5:11] if s["match"].get("unit_id") != FRONTEND
                or s["match"].get("purpose") == "start work"]
     frontend = [step("leaf", FRONTEND, "inputs available", tools=[PAGE]),
                 step("s3*", FRONTEND, "audit", structured=audit(FRONTEND, False, ["f-live"],

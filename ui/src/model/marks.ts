@@ -106,8 +106,8 @@ export function scrubberMarks(events: readonly SutraEvent[], head: SutraState | 
         marks.push({
           kind: 'split',
           i,
-          ok,
-          label: ok ? `split of ${title(unit)} approved` : `split of ${title(unit)} refused`,
+          ok: e.verdict.again ? undefined : ok,
+          label: ok ? `split of ${title(unit)} approved` : e.verdict.again ? `split plan of ${title(unit)} sent back` : `split of ${title(unit)} refused`,
           units: [...new Set([unit, e.decided_by])],
           target: { kind: 'role', unit: e.decided_by || unit, role: 's3' },
         })
@@ -128,7 +128,7 @@ export function scrubberMarks(events: readonly SutraEvent[], head: SutraState | 
         const m = approvals.get(e.approval_id)
         if (m) {
           m.end = i
-          m.label = m.label.replace('waits for you', e.approved ? 'you approved' : 'you declined')
+          m.label = m.label.replace('waits for you', e.choice === 'closed' ? 'closed, no answer needed' : e.approved ? 'you approved' : 'you declined')
         }
         break
       }

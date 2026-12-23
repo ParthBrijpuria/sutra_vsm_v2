@@ -2,7 +2,9 @@ import type {
   AlgedonicTrigger,
   ApprovalKind,
   Decision as ContractReviewDecision,
+  LimitKind,
   ProjectStatus,
+  Remedy,
   Role,
   Trigger as ContractReviewTrigger,
   UnitState,
@@ -29,16 +31,16 @@ export const PROJECT_STATUS_LABEL: Record<ProjectStatus, string> = {
 }
 
 export const ROLE_LABEL: Record<Role, string> = {
-  leaf: 'Leaf',
-  s2: 'S2 Coordination',
-  s3: 'S3 Control',
-  's3*': 'S3* Audit',
-  s4: 'S4 Intelligence',
-  s5: 'S5 Identity',
+  leaf: 'Worker',
+  s2: 'Coordinator (S2)',
+  s3: 'Manager (S3)',
+  's3*': 'Auditor (S3*)',
+  s4: 'Strategist (S4)',
+  s5: 'Policy (S5)',
 }
 
 export const ROLE_SHORT: Record<Role, string> = {
-  leaf: 'Leaf',
+  leaf: 'Worker',
   s2: 'S2',
   s3: 'S3',
   's3*': 'S3*',
@@ -48,9 +50,31 @@ export const ROLE_SHORT: Record<Role, string> = {
 
 export const REVIEW_TRIGGER_LABEL: Record<ContractReviewTrigger, string> = {
   repeated_failure: 'Repeated failed audits',
-  leaf_blocked: 'Leaf blocked',
+  leaf_blocked: 'Worker blocked',
   continues_exhausted: 'Out of continues',
   empty_note: 'Empty note',
+}
+
+export const LIMIT_LABEL: Record<LimitKind, string> = {
+  too_much_work: 'Too much work for one worker',
+  too_much_at_once: 'Too much to keep in view at once',
+  too_slow: 'One worker takes too long',
+  missing_information: 'Information is missing',
+  missing_tool: 'A tool or access is missing',
+  wrong_requirement: "A requirement can't be met as written",
+  short_budget: 'The budget is too small',
+  repeated_failure: 'The same fault keeps coming back',
+  lost_thread: 'The worker has lost track',
+}
+
+export const REMEDY_LABEL: Record<Remedy, string> = {
+  go_on: 'Carry on as it is',
+  guide: 'Give the worker advice',
+  fresh_worker: 'A new worker takes over from its notes',
+  budget: 'Give it more budget',
+  review_contract: 'Look at the requirement again',
+  ask_user: 'Ask you',
+  split: 'Split the work',
 }
 
 export const REVIEW_DECISION_LABEL: Record<ContractReviewDecision, string> = {
@@ -184,12 +208,18 @@ export function describe(e: SutraEvent, s?: SutraState): { text: string; tone: E
       return { text: `S4 analysis: ${e.analysis.activities.map((a) => a.name).join(', ')}`, tone: 'neutral' }
     case 'split_proposed':
       return {
-        text: `${name(e.unit_id)} proposed a split into ${e.proposal.children.length}${e.mid_work ? ' mid-work' : ''}`,
+        text: `${name(e.unit_id)} proposed a split into ${e.proposal.children.length}${e.mid_work ? ' while working' : ''}`,
         tone: 'info',
       }
+    case 'split_weighed':
+      return { text: `${name(e.unit_id)}: ${e.weighing.divide ? 'splitting is worth it' : 'one worker does it'}. ${e.weighing.reason}`, tone: 'info' }
+    case 'limit_reported':
+      return { text: `${name(e.unit_id)} is stuck. ${LIMIT_LABEL[e.limit.kind]}: ${e.limit.evidence}`, tone: 'warn' }
+    case 'limit_decided':
+      return { text: `What ${name(e.unit_id)} does now: ${REMEDY_LABEL[e.remedy].toLowerCase()}. ${e.reason}`, tone: 'info' }
     case 'split_decided':
       return {
-        text: `${name(e.decided_by)} S3 ${e.verdict.verdict === 'approve' ? 'approved' : e.verdict.verdict === 'reject' ? 'rejected' : 'countered'} the split`,
+        text: `${name(e.decided_by)} S3 ${e.verdict.verdict === 'approve' ? 'approved' : e.verdict.again ? 'sent back' : e.verdict.verdict === 'reject' ? 'rejected' : 'countered'} the split${e.verdict.again ? ' plan to be corrected' : ''}`,
         tone: e.verdict.verdict === 'approve' ? 'good' : 'warn',
       }
     case 'unit_state_changed':
@@ -341,6 +371,8 @@ export function milestoneOf(e: SutraEvent): { tone: EventTone; label: string } |
       return { tone: 'info', label: `${e.title} created` }
     case 'split_decided':
       return { tone: 'info', label: 'Split decided' }
+    case 'limit_reported':
+      return { tone: 'warn', label: 'A worker is stuck' }
     case 'algedonic_signal_raised':
       return { tone: 'bad', label: 'Algedonic signal' }
     case 'approval_requested':

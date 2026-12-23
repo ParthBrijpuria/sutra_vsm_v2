@@ -1,6 +1,6 @@
 # Sutra
 
-Sutra turns a goal into a self-organising team of AI agents structured as a Viable System Model (Stafford Beer): every unit is a viable system that can unfold into child units when its task is too complex.
+Sutra turns a goal into a self-organising team of AI agents structured as a Viable System Model (Stafford Beer): every unit is a viable system that can unfold into child units when one worker can't do its task well.
 
 ## Organisation
 
@@ -37,7 +37,7 @@ The function that independently checks deliverables against acceptance criteria 
 _Avoid_: reviewer, tester, judge
 
 **S4 (Intelligence)**:
-The function that looks outward and forward: activities, axes, fit, impact and alternatives.
+The function that looks outward and forward: activities, axes, what stops one worker (limits), impact and alternatives.
 _Avoid_: researcher, strategist
 
 **S5 (Identity)**:
@@ -57,11 +57,35 @@ Something that changes who should do the work, or how, as you move along it: ski
 _Avoid_: complexity driver, dimension
 
 **Fit**:
-The chance that one unit does its whole job well, alone. At 80% or more it does; below that, it splits along the main axis.
+How likely one unit does its whole job well, alone, in percent. A measure of difficulty for the record; it decides nothing (see Limit).
 _Avoid_: rubric score, complexity
 
+**Limit**:
+What stops one worker from doing a job well, with evidence someone else can check. Only too much work, too much to see at once, or too slow for a deadline or a wish for speed the user stated can be a reason to split; the rest have simpler remedies. A difficult job, many requirements or a small budget are no limits.
+_Avoid_: complexity, difficulty
+
+**Remedy**:
+What is done about a limit, the simplest that deals with it: go on, guidance, a fresh worker, more budget, a contract review, asking the user, or a split.
+_Avoid_: fix, solution
+
+**Reported limit**:
+A worker saying, while it works, what stops it: the limit, what is done, what is left and what it tried. Sutra adds facts from the log, the parent's S3 picks the remedy (a unit without a parent: its own S3), and the worker waits. In code: `report_limit`.
+_Avoid_: escalation, split proposal
+
+**Fresh worker**:
+A new session with an empty memory that takes over a unit's job from the one before. The unit, its contract, its folder and its budget stay the same; it gets a handover: what stopped the old one, what is done and left, the latest checks and what to do now.
+_Avoid_: new unit, restart
+
+**Settled decisions**:
+What several parts of a plan share (names, formats, choices), decided exactly in the plan, before the work is divided. In code: `settled`.
+_Avoid_: assumptions, interface
+
+**Weighing**:
+S3's last look at a sound split: what one worker needs and what the plan needs, side by side. It may still give the whole job to one worker, who gets the settled decisions. A structure the user asked for isn't weighed.
+_Avoid_: score, threshold
+
 **Split proposal**:
-A request to split, listing the child units, the axis, the reason, an estimate per child and of the unit's own work, commitments and interfaces.
+A request to split, listing the limit it answers, the settled decisions, the child units, the axis, the reason, an estimate per child and of the unit's own work, commitments and interfaces.
 _Avoid_: spawn request
 
 ## Commitments and resources
@@ -73,6 +97,18 @@ _Avoid_: task, assignment, ticket
 **Acceptance criteria**:
 The concrete conditions, fixed in a contract, that S3* checks a deliverable against.
 _Avoid_: definition of done, requirements
+
+**Full check**:
+The check of a unit that split in which its S3* checks every criterion itself, also where the parts passed. Their checks are evidence, never a verdict. The default.
+_Avoid_: double check
+
+**Focused check**:
+The check of a unit that split in which its S3* checks completely what the parts' own checks don't show and what crosses the parts, and takes a sample of the rest. The setting is `parent_check`.
+_Avoid_: light check, skipping
+
+**Plan fault**:
+A failed check's finding that the work follows what was planned or agreed, and that this is itself wrong. Whoever decided it corrects it.
+_Avoid_: worker's fault, rework
 
 **Budget bundle**:
 Estimated cost, agent turns and wall-clock time. Cost and turns are carved from the parent's and are used up. Time is a deadline the whole project shares, not a balance: handing it on takes nothing from the giver, and a unit's own seconds are an estimate, never a cut-off.

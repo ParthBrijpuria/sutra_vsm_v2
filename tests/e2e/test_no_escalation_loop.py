@@ -31,7 +31,7 @@ ESCALATE = {"decision": "escalate", "guidance": "Only a human can say how to ver
 
 
 def script() -> list[dict]:
-    head = [s for s in SCENARIO_2.script[:10] if not (s["match"].get("unit_id") == FRONTEND
+    head = [s for s in SCENARIO_2.script[:11] if not (s["match"].get("unit_id") == FRONTEND
                                                       and s["match"].get("purpose") == "audit")]
     return [*head,
             step("s3*", FRONTEND, "audit", structured=audit(FRONTEND, False, ["f-page"])),

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field
 
 from sutra.core.documents import Policy, PolicyLayerKind
@@ -53,6 +55,10 @@ class Settings(Model):
                                   "(sutra/library)")
     improve_rounds: int = Field(default=2, ge=0, le=5, description="Most turns a worker gets to check and improve its first "
                                 "version before the audit (0: none)")
+    parent_check: Literal["full", "focused"] = Field(default="full", description="How a unit that split is checked against its "
+                                                     "own criteria: everything again from the evidence, or in full only what "
+                                                     "its parts' checks don't show and what crosses between them")
+    limit_reports: int = Field(default=3, ge=1, description="Reports of a limit one worker may make before a person is asked")
     observer_cap_usd: float = Field(default=1.0, ge=0, description="The observer's own spend cap per project "
                                     "(docs/observer.md); never the run's budget")
     observer_models: dict[str, str] = Field(default_factory=lambda: {"caption": "haiku", "ask": "sonnet"})

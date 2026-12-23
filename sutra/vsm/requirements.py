@@ -11,9 +11,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from sutra.core import events as ev
+from sutra.core.changes import DONE_STATES
 from sutra.core.documents import AcceptanceCriterion, Contract, CriterionResult, SplitProposal, Verdict
 from sutra.vsm.history import Tree
-from sutra.vsm.render import criterion
+from sutra.vsm.render import criterion, first_sentence
 
 # ---------------------------------------------------------------- the root contract's own requirements (Q45, Q50)
 MANIFEST_CRITERION = AcceptanceCriterion(
@@ -77,15 +78,27 @@ def above(history: Iterable[ev.EventBase], unit_id: str) -> list[AcceptanceCrite
     return out
 
 
+def _agreed_since(history: Iterable[ev.EventBase], unit_ids: Iterable[str]) -> str:
+    """What these units decided for all their parts after a check. It corrects what their plans settled, which every part
+    still has in its contract."""
+    said = dict.fromkeys(e.agreed for e in history if isinstance(e, ev.ReworkRouted) and e.from_unit_id in unit_ids and e.agreed)
+    return ("\n\nAgreed since then, after a check. Where it differs from what was decided while planning, this holds, and "
+            "the later of two:\n" + "\n".join(f"- {t}" for t in said)) if said else ""
+
+
 def above_text(history: Iterable[ev.EventBase], unit_id: str) -> str:
-    """`above` for a prompt, to go after the unit's contract; empty when there is nothing to add. Without ids: they are
-    other contracts' and could be taken for this one's."""
+    """`above` for a prompt, with what the units above agreed since, to go after the unit's contract; empty when there is
+    nothing to add. Without ids: they are other contracts' and could be taken for this one's."""
+    units, over, up = Tree.from_history(history).units, [], unit_id
+    while up in units and (up := units[up].parent_id):
+        over.append(up)
+    agreed = _agreed_since(history, over)
     signed = contracts(history).get(unit_id)
     own = {criterion(c) for c in signed.acceptance} if signed else set()
     lines = dict.fromkeys(t for c in above(history, unit_id) if (t := criterion(c)) not in own)
-    return ("\n\nThe full requirements this contract is a part of, in their original words. The criteria above say what this "
+    return agreed + (("\n\nThe full requirements this contract is a part of, in their original words. The criteria above say what this "
             "unit does for them and can't weaken them; the rest of them isn't its job:\n"
-            + "\n".join(f"- {t}" for t in lines)) if lines else ""
+            + "\n".join(f"- {t}" for t in lines)) if lines else "")
 
 
 def agreed_split(history: Iterable[ev.EventBase], unit_id: str) -> SplitProposal | None:
@@ -104,11 +117,18 @@ def agreed_split(history: Iterable[ev.EventBase], unit_id: str) -> SplitProposal
     return agreed
 
 
+def settled_text(history: Iterable[ev.EventBase], unit_id: str) -> str:
+    """What this unit's split settled for all its parts, to go after its contract; each part has it in its own."""
+    split = agreed_split(history, unit_id)
+    text = split.handed_on() if split else ""
+    return (f"\n\nFor all its parts:\n{text}" if text else "") + _agreed_since(history, [unit_id])
+
+
 def joining(history: Iterable[ev.EventBase], unit_id: str) -> str:
     """For the turn that joins the parts, to go after the unit's contract: how it said it would, and what is left to it."""
     split = agreed_split(history, unit_id)
     alone = [r.criterion.id for r in trace(history, unit_id) if not r.parts]
-    return (f"\n\nHow the parts become the whole, as agreed at the split: {split.join}" if split and split.join else "") + (
+    return settled_text(history, unit_id) + (f"\n\nHow the parts become the whole, as agreed at the split: {split.join}" if split and split.join else "") + (
         f"\n\nNo operational unit works on {', '.join(alone)}: this unit answers for them itself." if alone else "")
 
 
@@ -118,6 +138,7 @@ class Requirement:
     owner: str  # the unit that answers for it
     parts: list[tuple[str, AcceptanceCriterion]]  # the children's criteria that serve it, with their unit
     result: CriterionResult | None  # from the unit's own latest audit; None if not checked in these words
+    kept: bool = False  # the unit said it meets this itself, or Sutra added it for the unit
 
 
 def trace(history: Iterable[ev.EventBase], unit_id: str) -> list[Requirement]:
@@ -140,5 +161,49 @@ def trace(history: Iterable[ev.EventBase], unit_id: str) -> list[Requirement]:
         parts = [(k.id, a) for k in kids if k.id in signed for a in signed[k.id].acceptance if c.id in a.serves]
         owners = {uid for uid, _ in parts}
         alone = len(owners) == 1 and c.id not in kept
-        out.append(Requirement(c, owners.pop() if alone else unit_id, parts, results.get(c.id)))
+        out.append(Requirement(c, owners.pop() if alone else unit_id, parts, results.get(c.id), c.id in kept))
     return out
+
+
+@dataclass
+class PartCheck:
+    """One criterion of a unit below that serves a criterion of this unit, and what its own check says now."""
+
+    unit_id: str
+    criterion: AcceptanceCriterion
+    result: CriterionResult | None  # None: no check of it counts now (never checked, reworded, or at work again since)
+
+    @property
+    def solid(self) -> bool:
+        """It passes now, and its own unit's auditor ran it: not only read, nor resting on a check further down."""
+        return self.result is not None and self.result.status == "passed" and self.result.how == "ran" and not self.result.rests_on
+
+
+def part_checks(history: Iterable[ev.EventBase], unit_id: str) -> dict[str, list[PartCheck]]:
+    """For each criterion of a unit: the checks of the parts that serve it."""
+    units = Tree.from_history(history).units
+    found = {k.id: {r.criterion.id: r.result for r in trace(history, k.id)} if k.state in DONE_STATES else {}
+             for k in units.values() if k.parent_id == unit_id}
+    return {r.criterion.id: [PartCheck(uid, a, found[uid].get(a.id)) for uid, a in r.parts] for r in trace(history, unit_id)}
+
+
+def to_sample(history: Iterable[ev.EventBase], unit_id: str) -> dict[str, list[str]]:
+    """The criteria a focused check may sample, with the units whose checks they can rest on: every part of it is solid and
+    the unit doesn't keep it. All others are checked completely."""
+    checks = part_checks(history, unit_id)
+    return {r.criterion.id: list(dict.fromkeys(p.unit_id for p in checks[r.criterion.id])) for r in trace(history, unit_id)
+            if r.parts and not r.kept and all(p.solid for p in checks[r.criterion.id])}
+
+
+def evidence_below(history: Iterable[ev.EventBase], unit_id: str, criteria: Iterable[str]) -> str:
+    """What the parts' own checks say about these criteria of a unit, for its auditor."""
+    checks = part_checks(history, unit_id)
+
+    def line(p: PartCheck) -> str:
+        r = p.result
+        said = "no check of it counts now" if r is None else r.status + (f" ({r.how.replace('_', ' ')})" if r.how else "") + (
+            f", resting on the check of {', '.join(r.rests_on)}" if r.rests_on else "") + f": {first_sentence(r.evidence, 40)}"
+        return f"  - {p.unit_id} [{p.criterion.id}] {criterion(p.criterion)}\n    {said}"
+
+    return "\n".join("\n".join([f"- [{i}]" + ("" if checks[i] else " no operational unit serves it"), *map(line, checks[i])])
+                     for i in criteria if i in checks)

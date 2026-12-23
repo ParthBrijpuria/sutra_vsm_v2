@@ -158,7 +158,7 @@ def project_summary(history: Iterable[ev.EventBase], *, max_items: int = 15) -> 
     if f.splits:
         out.append("Splits:\n" + "\n".join(
             f"- {f.title(p.unit_id)} proposed {len(p.proposal.children)} units ({p.proposal.reason}): "
-            + (f"{d.verdict.verdict.value}: {d.verdict.reason}" if d else "pending")
+            + (f"{'sent back' if d.verdict.again else d.verdict.verdict.value}: {d.verdict.reason}" if d else "pending")
             for p, d in f.splits[-max_items:]))
     if f.conflicts:
         out.append("Conflicts:\n" + "\n".join(

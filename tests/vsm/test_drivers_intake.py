@@ -11,7 +11,7 @@ from sutra.vsm.decisions import FirstStructure
 from sutra.vsm.drivers.base import DriverError
 from sutra.vsm.drivers.intake import ROOT_REQUIREMENTS, S3IntakeDriver, S4IntakeDriver, S5Driver
 
-from vsm_helpers import FIXED_TS, ROOT_POLICY, FakeState, ScriptedRunner, budget, estimate, make_view, unit
+from vsm_helpers import FIXED_TS, ROOT_POLICY, TOO_MUCH, FakeState, ScriptedRunner, budget, estimate, make_view, unit
 
 ROOT = unit("u-root", title="Root")
 IDENTITY = IdentityStatement(
@@ -21,7 +21,7 @@ IDENTITY = IdentityStatement(
     summary="Fair expense settlements for students.",
 )
 ANALYSIS = S4Analysis(activities=[Activity(name="Backend", description="API"), Activity(name="Frontend", description="UI")],
-                      drivers=[ComplexityDriver.TECHNOLOGY], notes="Frontend depends on the API")
+                      drivers=[ComplexityDriver.TECHNOLOGY], notes="Frontend depends on the API", limits=[TOO_MUCH])
 AC = [AcceptanceCriterion(id="a1", description="App runs", check="npm start")]
 
 
@@ -172,7 +172,7 @@ def first_structure_split(cost_each: float = 2.0) -> FirstStructure:
 
 async def test_first_structure_with_split_is_normalised():
     r = ScriptedRunner().add("first structure", first_structure_split())
-    (out,) = await driver(S3IntakeDriver).handle(ev.AnalysisRecorded(**base(unit_id="u-root"), analysis=ANALYSIS),
+    (_, out) = await driver(S3IntakeDriver).handle(ev.AnalysisRecorded(**base(unit_id="u-root"), analysis=ANALYSIS),
                                                  intake_view(identity=IDENTITY), r)
     s = out.structure
     assert s.unit_id == "u-root" and [c.key for c in s.children] == ["backend", "frontend"]

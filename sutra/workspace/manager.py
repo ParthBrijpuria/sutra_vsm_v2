@@ -9,8 +9,8 @@ Snapshots use git plumbing with Sutra's own index file (`.sutra/git-index`) and 
 onto a Sutra branch (`refs/heads/sutra/<project id>`). If the workspace is (inside) a repo
 the user already has, their HEAD, index, branches and working tree are never touched:
 Sutra's history lives on its own branch (Q60). If there is no repo, one is created with
-the Sutra branch as HEAD. Snapshots cover only the workspace folder, minus `.sutra/` and
-heavy build folders.
+the Sutra branch as HEAD. Snapshots cover only the workspace folder, minus `.sutra/`,
+the agents' `scratch/` folders and heavy build folders.
 """
 
 from __future__ import annotations
@@ -26,7 +26,8 @@ UNITS_DIR = "units"
 OUTPUT_DIR = "output"
 ROOT_SEGMENT = "root"
 INTERFACES_DIR = "_interfaces"
-EXCLUDES = (STATE_DIR, "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", "dist", "build", ".next")
+EXCLUDES = (STATE_DIR, "scratch", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", "dist", "build",
+            ".next")
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "Sutra", "GIT_AUTHOR_EMAIL": "sutra@localhost",
     "GIT_COMMITTER_NAME": "Sutra", "GIT_COMMITTER_EMAIL": "sutra@localhost",

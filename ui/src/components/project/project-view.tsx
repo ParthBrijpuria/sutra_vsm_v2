@@ -193,7 +193,7 @@ export function ProjectView({ route }: { route: Extract<Route, { name: 'project'
                       extra={
                         <>
                           <ModeSwitch projectId={projectId} className="ml-1" />
-                          <SplitBadge state={state} unitId={at} onOpen={() => setObserverUi(projectId, { splitCard: at })} />
+                          <SplitBadge full state={state} unitId={at} onOpen={() => setObserverUi(projectId, { splitCard: at })} />
                         </>
                       }
                     />

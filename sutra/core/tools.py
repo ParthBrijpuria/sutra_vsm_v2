@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from sutra.core.documents import ASKED, BoardDecision, Conflict, InterfaceSpec, ProposedChild, ResourceEstimate
+from sutra.core.documents import ASKED, BoardDecision, Conflict, InterfaceSpec, Limit, ProposedChild, ResourceEstimate
 from sutra.core.domain import BudgetBundle, Model, Role
 from sutra.core.events import AlgedonicTrigger
 
@@ -35,6 +35,10 @@ class ProposeSplitIn(Model):
     driver: str = Field(description="The axis your job differs along: skill, context needed, audience, certainty, "
                         "place, time or another")
     order: str = Field(default="", description="One line: which children start at once, and which wait for what")
+    limit: Limit | None = Field(default=None, description="What stops you from doing the whole job well: the reason to "
+                                "split at all")
+    settled: str = Field(default="", description="What several children share, decided now and exactly (names, formats, "
+                         "choices). Empty when they share nothing")
     children: list[ProposedChild] = Field(min_length=2)
     interfaces: list[InterfaceSpec] = Field(default_factory=list, description="provider/consumers use child keys")
     own_work: ResourceEstimate | None = Field(default=None, json_schema_extra=ASKED, description="What you "
@@ -103,12 +107,20 @@ class RequestBudgetIn(Model):
                                        "Sutra works out how much more you need")
 
 
+class ReportLimitIn(Model):
+    limit: Limit
+    done: str = Field(description="What is finished and holds up, in one or two sentences")
+    left: str = Field(description="What is still to do, in one or two sentences")
+    tried: str = Field(default="", description="What you already tried against it")
+
+
 TOOL_INPUTS: dict[str, type[Model]] = {
     "read_contract": ReadContractIn,
     "report_progress": ReportProgressIn,
     "check_manifest": CheckManifestIn,
     "propose_split": ProposeSplitIn,
     "request_budget": RequestBudgetIn,
+    "report_limit": ReportLimitIn,
     "submit_deliverable": SubmitDeliverableIn,
     "publish_interface": PublishInterfaceIn,
     "post_to_s2": PostToS2In,
@@ -123,8 +135,8 @@ PERMISSION_TOOL = "permission_prompt"
 
 ROLE_TOOLS: dict[Role, list[str]] = {
     Role.LEAF: [
-        "read_contract", "report_progress", "propose_split", "request_budget", "check_manifest", "submit_deliverable",
-        "publish_interface", "post_to_s2", "raise_conflict", "raise_signal",
+        "read_contract", "report_progress", "report_limit", "propose_split", "request_budget", "check_manifest",
+        "submit_deliverable", "publish_interface", "post_to_s2", "raise_conflict", "raise_signal",
     ],
     Role.S2: ["read_contract", "resolve_conflict", "raise_signal"],
     Role.S3: ["read_contract", "check_manifest", "raise_signal", "request_approval"],  # Sutra submits the integration itself

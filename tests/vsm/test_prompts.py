@@ -9,11 +9,11 @@ EXPECTED_TURNS = {
     Role.S5: {"intake_questions", "identity", "child_identity", "classify_follow_up", "answer_question",
               "settle_escalation", "revise_identity"},
     Role.S4: {"activities", "split_analysis", "impact", "audit_failures", "failure"},
-    Role.S3: {"first_structure", "write_structure", "judge_split", "integrate", "route_rework", "route_change", "review_criterion", "amend_criteria",
-              "decide_conflict", "judge_budget_request"},
+    Role.S3: {"first_structure", "write_structure", "judge_split", "weigh_split", "integrate", "route_rework", "route_change", "review_criterion", "amend_criteria",
+              "decide_conflict", "judge_budget_request", "judge_limit"},
     Role.S3_STAR: {"audit"},
     Role.S2: {"check_decision", "resolve_conflict"},
-    Role.LEAF: {"start", "unblocked", "rework", "improve", "change_request", "notice", "split_decided", "budget_decided", "continue", "guidance", "approval"},
+    Role.LEAF: {"start", "unblocked", "rework", "improve", "change_request", "notice", "split_decided", "budget_decided", "limit_decided", "fresh_worker", "continue", "guidance", "approval"},
 }
 
 
@@ -48,11 +48,9 @@ def test_unknown_turn():
 
 
 @pytest.mark.parametrize("role", [Role.S4, Role.S3, Role.LEAF])
-def test_the_fit_question_and_its_threshold_are_the_same_for_every_role(role):
-    from sutra.core.documents import GOOD_FIT
-
-    system = load_template(role).render_system(**SYSTEM_VALUES)
-    assert "alone" in system and f"At {GOOD_FIT}" in system and "the axis" in system.replace("main axis", "axis")
+def test_no_percentage_decides_on_a_split(role):
+    t = load_template(role)
+    assert all("80" not in text for text in (t.system, *t.turns.values()))
 
 
 def test_parse_and_render_helpers():

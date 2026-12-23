@@ -77,6 +77,13 @@ def bundle(cost: float, turns: int, seconds: int) -> dict:
 ESTIMATE = {"minimum": bundle(0.2, 5, 60), "expected": bundle(0.5, 20, 300), "high": bundle(1, 40, 600),
             "activities": [{"driver": "volume", "work": "write it"}], "basis": "breakdown"}
 
+LIMIT = {"kind": "too_much_work", "evidence": "Two separate jobs, each a whole one"}
+
+
+def weighed(unit: str = "u-root", divide: bool = True) -> dict:
+    """S3 looks at a sound split once more and goes on with it."""
+    return step("s3", unit, "weigh split", structured={"divide": divide, "left": "nearly all of it", "reason": "Little is shared"})
+
 
 @dataclass
 class Scenario:

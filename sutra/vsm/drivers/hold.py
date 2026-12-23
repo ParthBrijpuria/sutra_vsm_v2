@@ -34,7 +34,7 @@ from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm import render
 from sutra.vsm.decisions import CriterionReview, ReviewDecision
 from sutra.vsm.drivers.base import BaseDriver
-from sutra.vsm.drivers.escalation import STUCK_PREFIX, escalate
+from sutra.vsm.drivers.escalation import DELIVER, STUCK_PREFIX, escalate
 from sutra.vsm.drivers.review import revised_contract
 from sutra.vsm.history import Tree
 from sutra.vsm.lifecycle import all_in
@@ -44,7 +44,6 @@ AMEND_PREFIX = "ap-amend-"
 AMEND_OPTIONS = ["accept the amendment", "reject the amendment and keep the criterion"]
 UNCHECKED_PREFIX = "ap-unchecked-"
 ACCEPT_UNCHECKED = "accept without a check"
-DELIVER = "deliver what exists"  # the engine ends the project on it (orchestrator/funding.py has the same option)
 _REFUSAL = ("reject", "keep", "deny", "no", "stop", "cancel")
 
 
@@ -106,6 +105,8 @@ def ask_without(driver: BaseDriver, view: UnitView, names: list[str], text: str)
     """What fails only because the user stopped the units that did it can't be reworked: the user decides."""
     [ask] = escalate(driver, view, f"You stopped {', '.join(names)}, and without that work this fails:\n{text}",
                      heading=f"{view.unit.title} misses the work you stopped")
+    if DELIVER in ask.options:
+        return [ask]
     more = f"\n\n\"{DELIVER}\" ends the project and hands over the files as they are, marked unfinished."
     return [ask.model_copy(update={"options": [ask.options[0], DELIVER, *ask.options[1:]], "detail": ask.detail + more})]
 

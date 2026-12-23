@@ -22,7 +22,7 @@ from sutra.vsm.drivers.review import MAX_REVIEWS, ContractReviewDriver
 from sutra.vsm.drivers.stall import STUCK_PREFIX
 from sutra.vsm.rubric import joint_criteria, joint_criteria_in
 
-from vsm_helpers import FIXED_TS, FakeState, History, ScriptedRunner, budget, make_view, unit
+from vsm_helpers import FIXED_TS, TOO_MUCH, FakeState, History, ScriptedRunner, budget, make_view, unit
 
 ROOT = unit("u-root", title="Root", kind=UnitKind.VIABLE)
 BE = unit("u-be", parent="u-root", depth=1, title="Backend")
@@ -101,9 +101,9 @@ async def test_first_structure_hears_about_joint_criteria_once_and_may_keep_its_
     joint = [c("f1", "Adding an expense against the running backend shows it")]
     r = ScriptedRunner().add("first structure", fs(joint)).add("first structure (repair)", fs(joint))
     view = make_view(unit("u-root", title="Root"), status=ProjectStatus.INTAKE)
-    (out,) = await d(S3IntakeDriver).handle(ev.AnalysisRecorded(ts=FIXED_TS, project_id="p1", unit_id="u-root",
-                                                                analysis={"activities": [], "drivers": []}), view, r)
-    assert r.purposes() == ["first structure", "first structure (repair)"]
+    (_, out) = await d(S3IntakeDriver).handle(ev.AnalysisRecorded(ts=FIXED_TS, project_id="p1", unit_id="u-root",
+                                                                analysis={"activities": [], "limits": [TOO_MUCH]}), view, r)
+    assert r.purposes() == ["first structure", "first structure (repair)", "weigh split"]
     assert "'f1'" in r.calls[1].turn.prompt and "checkable inside that unit" in r.calls[1].turn.prompt
     assert out.structure is not None  # kept after hearing the advice: no failure
     assert joint_criteria_in(out.structure)  # (still joint: S3's call)
@@ -121,7 +121,7 @@ async def test_identical_files_after_a_judged_failure_reuse_the_audit_until_the_
     assert not first.result.passed and first.fingerprint and not first.repeated
     h.events.append(first.model_copy(update={"seq": len(h.events) + 1}))
 
-    again = h.add(ev.DeliverableSubmitted, "u-fe", summary="page, unchanged", paths=["output/index.html"])
+    again = h.add(ev.DeliverableSubmitted, "u-fe", summary="page", paths=["output/index.html"])
     r2 = ScriptedRunner()  # no S3* call
     (second,) = await d(AuditDriver).handle(again, make_view(FE, contract=fe_contract(), history=h.events,
                                                              workspace=str(tmp_path)), r2)
@@ -129,10 +129,20 @@ async def test_identical_files_after_a_judged_failure_reuse_the_audit_until_the_
     assert second.result.summary.startswith("Resubmitted unchanged") and "fe-a3 needs a live run" in second.result.summary
     assert [x.criterion_id for x in second.result.results if not x.passed] == ["fe-a3"]
     h.events.append(second.model_copy(update={"seq": len(h.events) + 1}))
-    third = h.add(ev.DeliverableSubmitted, "u-fe", summary="again", paths=["output/index.html"])
+    third = h.add(ev.DeliverableSubmitted, "u-fe", summary="page", paths=["output/index.html"])
     (again_reused,) = await d(AuditDriver).handle(third, make_view(FE, contract=fe_contract(), history=h.events,
                                                                    workspace=str(tmp_path)), ScriptedRunner())
     assert again_reused.result.summary.count("Resubmitted unchanged") == 1  # no pile-up
+
+    # the summary is judged too: the same files with a corrected one get a real audit, but only once
+    h.events.append(again_reused.model_copy(update={"seq": len(h.events) + 1}))
+    for summary, checked in (("page, corrected", True), ("page, corrected again", False)):
+        third = h.add(ev.DeliverableSubmitted, "u-fe", summary=summary, paths=["output/index.html"])
+        r3 = ScriptedRunner().add("audit", failed())
+        (out,) = await d(AuditDriver).handle(third, make_view(FE, contract=fe_contract(), history=h.events,
+                                                              workspace=str(tmp_path)), r3)
+        assert bool(r3.calls) is checked and out.repeated is not checked
+        h.events.append(out.model_copy(update={"seq": len(h.events) + 1}))
 
     # the same files under a revised contract get a real audit
     revised = fe_contract([FE_AC[0], c("fe-a3", "index.html posts the form as the contract says")])
@@ -309,7 +319,7 @@ async def test_a_viable_unit_is_audited_again_only_after_new_work_below(tmp_path
     first = await submit(ScriptedRunner().add("audit", failed("u-mid", ("m1",), ())))
     assert not first.passed
     # re-integrated with nothing new from below: the same work, no S3* call
-    again = await submit(ScriptedRunner(), "integrated again")
+    again = await submit(ScriptedRunner())
     assert again.summary.startswith("Resubmitted unchanged")
     # the kid delivered again (a rework): a real audit, even though the integrated files look the same
     h.add(ev.DeliverableSubmitted, "u-kid", summary="fixed", paths=["output/k.md"])

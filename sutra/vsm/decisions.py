@@ -25,20 +25,20 @@ class IntakeStart(IntakeQuestions):
 
 
 class FitAnalysis(S4Analysis):
-    """S4's analysis where one worker's fit is the question. The schema requires the axes and the fit; an answer
-    without them is still read (S3 then decides without an estimate)."""
+    """S4's analysis where one worker or a split is the question. The schema requires what decides it; an answer without
+    it is still read (`division.calls_for_split`)."""
 
-    model_config = {"json_schema_extra": {"required": ["activities", "axes", "fit"]}}
+    model_config = {"json_schema_extra": {"required": ["activities", "axes", "fit", "limits", "remedy", "alone"]}}
 
     def plain(self) -> S4Analysis:
         return S4Analysis.model_validate(self.model_dump(include=set(S4Analysis.model_fields)))
 
 
 class IntakeAnalysis(FitAnalysis):
-    """S4 at intake: when one worker fits, the contract comes in the same answer."""
+    """S4 at intake: when one worker does the job, the contract comes in the same answer."""
 
-    draft: ContractDraft | None = Field(default=None, description="Only when the fit is 80 or more: the contract for "
-                                        "the one unit that does it all")
+    draft: ContractDraft | None = Field(default=None, description="Always, unless the remedy is split: the contract "
+                                        "for the one unit that does it all")
 
 
 class FirstStructure(Model):
@@ -82,7 +82,8 @@ class ReworkPlan(Model):
     fix_here: bool = Field(description="True when the fault is in this level's integration")
     fix_here_reason: str = ""
     assignments: list[ReworkAssignment] = Field(default_factory=list)
-    agreed: str = Field(default="", description="Only when the units' parts don't fit together: the one thing they must all "
+    agreed: str = Field(default="", description="Only when the units' parts don't fit together, or what was agreed "
+                        "is wrong: the one thing they must all "
                         "do the same way now, exactly (the name, the format, the path). Sutra tells it to each of them. "
                         "Never mentions units")
 

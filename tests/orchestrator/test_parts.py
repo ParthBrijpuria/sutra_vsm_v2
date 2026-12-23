@@ -38,7 +38,7 @@ class Roles(ScriptedRunner):
         self.running += 1
         self.peak = max(self.peak, self.running)
         try:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.1)  # long enough that parts overlap on a busy computer too
             answer = self.reply(turn)
             if asyncio.iscoroutine(answer):
                 answer = await answer
@@ -256,6 +256,23 @@ async def test_a_unit_low_on_budget_is_not_offered_a_split(unit):
     assert runner.purposes() == ["audit"] and "split_job" not in runner.calls[0][1].json_schema["properties"]
 
 
+@pytest.mark.parametrize("budget, again", [(3.0, 3), (1.3, 1)])
+async def test_a_check_is_divided_again_only_while_each_part_can_be_paid(unit, budget, again):
+    def reply(turn):
+        if turn.purpose == "audit":
+            return BACK_FRONT if "split_job" in turn.json_schema["properties"] else audit(turn)
+        return AgentResult(ok=True, session_id="", structured=audit(turn, failed=asked(turn)), turns=1, cost_usd=0.35)
+
+    orch, runner = await unit(reply, budget=BudgetBundle(cost_usd=budget, turns=100, seconds=1200))
+    await orch.submit_app()
+    await orch.idle()
+    assert len(runner.calls) == 3
+    (Path(orch.state.project.workspace) / "units/root/u-app/output/app.html").write_text("y" * 20_000)
+    await orch.submit_app()  # with $1.30 there is $0.59 left: enough for one part, not for two
+    await orch.idle()
+    assert orch.errors == [] and len(runner.calls) == 3 + again and len(of(orch, e.AuditCompleted)) == 2
+
+
 async def test_cancel_and_pause_during_parts(unit):
     hold = asyncio.Event()
 
@@ -345,7 +362,7 @@ class Analyst(BaseDriver):
 
     async def handle(self, event, view, runner):
         found = await self.decide(runner, view, "split_analysis", d.S4Analysis, purpose="split analysis",
-                                  proposal="P" * 6000, contract="C" * 6000, shortfall="none")
+                                  proposal="P" * 6000, contract="C" * 6000, shortfall="none", estimating="")
         return [ev(e.AnalysisRecorded, view, analysis=found)]
 
 

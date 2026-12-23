@@ -22,7 +22,7 @@ from datetime import datetime
 
 from sutra.core import events as e
 from sutra.core.allocation import FLOOR_COST_SHARE
-from sutra.core.domain import BudgetBundle, UnitState
+from sutra.core.domain import BudgetBundle, Role, UnitState
 from sutra.orchestrator import ledger
 from sutra.store.projection import ProjectState
 
@@ -110,7 +110,8 @@ def over(state: ProjectState, uid: str) -> bool:
 
 def stuck(state: ProjectState, uid: str) -> bool:
     """Whether the unit has spent since its last top-up while nothing new was delivered, checked or reported, by it or
-    a unit below. A yes from its parent's S3 or from the human counts as a new start."""
+    a unit below. A yes from its parent's S3 or from the human counts as a new start. A check that ran as it should
+    isn't its spending; one that broke off is, or it could use up the project without ever ending."""
     spending = False
     for x in reversed(state.history):
         if isinstance(x, e.BudgetToppedUp) or (isinstance(x, e.BudgetRequestDecided) and x.unit_id == uid
@@ -123,7 +124,9 @@ def stuck(state: ProjectState, uid: str) -> bool:
         if isinstance(x, e.BudgetAllocated) and x.unit_id == uid:  # its first budget is no top-up
             return spending and any(isinstance(y, e.BudgetAllocated) and y.unit_id == uid and y.seq < x.seq
                                     for y in state.history)
-        spending = spending or (isinstance(x, e.BudgetConsumed) and x.unit_id == uid)
+        if x.unit_id == uid:
+            spending = spending or (isinstance(x, e.BudgetConsumed) and x.role != Role.S3_STAR) or (
+                isinstance(x, e.AgentCallFinished) and x.role == Role.S3_STAR and not x.ok and x.cost_usd > 0)
     return False
 
 

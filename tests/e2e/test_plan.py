@@ -12,7 +12,7 @@ from sutra.mcp.handlers import SutraToolHandlers
 from sutra.runner.fake import FakeRunner
 from sutra.vsm.drivers import default_drivers
 
-from .harness import ESTIMATE, ROOT_CRITERIA, audit, child_policy, criterion, identity, manifest, step, write_files
+from .harness import ESTIMATE, LIMIT, ROOT_CRITERIA, audit, child_policy, criterion, identity, manifest, step, weighed, write_files
 
 ROOT = "u-root"
 AC = [criterion("a1", "The guide reads well", "open output/guide.md")]
@@ -41,9 +41,10 @@ SCRIPT = [
                                                                     "acceptance": AC, "estimate": ESTIMATE})),
     step("leaf", ROOT, "start work", structured={"status": "split_proposed"}, tools=[("propose_split", {
         "reason": "Two readers pull the text apart", "driver": "audience", "order": "both at once", "own_work": ESTIMATE,
+        "limit": {"kind": "too_much_at_once", "evidence": "two readers' needs at once"},
         "children": [_child("pupils"), _child("teachers")]})]),
-    step("s4", ROOT, "split analysis", structured=_analysis(50)),
-    step("s3", ROOT, "judge split", structured={"verdict": "approve", "reason": "Two readers, two voices"}),
+    step("s4", ROOT, "split analysis", structured=_analysis(50, limits=[LIMIT], remedy="split", alone=ESTIMATE)),
+    step("s3", ROOT, "judge split", structured={"verdict": "approve", "reason": "Two readers, two voices"}), weighed(),
     step("s5", ROOT, "child identity", structured=child_policy(), repeat=True),
     *_work("u-pupils"), *_work("u-teachers"),
     step("s3", ROOT, "integrate", structured={"summary": "joined", "paths": ["output/guide.md"]}),

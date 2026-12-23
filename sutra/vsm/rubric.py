@@ -1,9 +1,8 @@
 """Split proposals and verdicts (Q8, Q25): normalising and checking what S3 and leaves return.
 
-The LLM judges; this module makes sure what it returns is usable: the verdict follows the fit (one
-worker at GOOD_FIT or more does the job alone), a counter-proposal present exactly when the verdict is counter, child keys and
-interfaces consistent, no dependency cycle, interface paths outside every child's folder
-(ADR 0002). Budgets are `core/allocation.py`'s.
+The LLM judges; this module makes sure what it returns is usable: a counter-proposal present exactly when the verdict is
+counter, child keys and interfaces consistent, no dependency cycle, interface paths outside every child's folder
+(ADR 0002). Whether to split at all is `division.py`'s; budgets are `core/allocation.py`'s.
 """
 
 from __future__ import annotations
@@ -12,8 +11,6 @@ import posixpath
 import re
 
 from sutra.core.documents import (
-    GOOD_FIT,
-    Fit,
     InterfaceSpec,
     Policy,
     PolicyLayerKind,
@@ -211,17 +208,6 @@ def queue_problems(proposal: SplitProposal) -> list[str]:
             "run side by side (independent repeats are the usual place), or say in order why that's impossible"]
 
 
-def fit_problems(fit: Fit | None, split: bool, axis: str = "") -> list[str]:
-    """Advice: a decision that goes against the fit."""
-    if fit is None or fit.alone != split:
-        return []
-    if split:
-        return [f"S4 gives one worker a {fit.chance}% chance of doing this well alone; at {GOOD_FIT}% or more one unit "
-                "does it. Don't split, unless you can say in the reason what S4 missed"]
-    return [f"S4 gives one worker only a {fit.chance}% chance of doing this well alone. Split it along the main axis"
-            + (f" ({axis})" if axis else "") + ", unless no split would raise that chance"]
-
-
 def joint_criteria_in(proposal: SplitProposal) -> list[str]:
     kids = [(c.key, c.title) for c in proposal.children]
     return [p for c in proposal.children
@@ -231,7 +217,8 @@ def joint_criteria_in(proposal: SplitProposal) -> list[str]:
 # ---------------------------------------------------------------- criteria about Sutra's own actions
 # The real s3 run 2: "propose_split is called once, with exactly two children" failed five audits. The auditor
 # sees the unit's files, not Sutra's records, and Sutra enforces how its tools are used anyway.
-_SUTRA_TOOLS = ("propose_split|submit_deliverable|report_progress|publish_interface|post_to_s2|raise_conflict|"
+_SUTRA_TOOLS = ("propose_split|report_limit|request_budget|submit_deliverable|"
+                "report_progress|publish_interface|post_to_s2|raise_conflict|"
                 "raise_signal|check_manifest|request_approval|read_contract|resolve_conflict")
 _PROCESS = [
     re.compile(rf"\b({_SUTRA_TOOLS})\b[^.;]{{0,30}}?\b(?:is|are|was|were|gets?|been)\s+(?:called|invoked|used|run)\b",
@@ -359,12 +346,7 @@ def check_verdict(verdict: RubricVerdict) -> list[str]:
     if not verdict.reason.strip():
         problems.append("the verdict needs a written reason")
     if verdict.verdict == Verdict.COUNTER:
-        if verdict.counter is None:
-            problems.append("a counter verdict must include the full counter-proposal")
-        else:
-            problems += [f"counter-proposal: {p}" for p in check_proposal(verdict.counter)]
-    elif verdict.counter is not None:
-        problems.append("only a counter verdict may include a counter-proposal")
+        problems.append("the unit writes its own plan: reject it with again true, and say in the reason what must change")
     return problems
 
 

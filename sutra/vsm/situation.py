@@ -13,7 +13,7 @@ from sutra.core.views import UnitView
 from sutra.core import events as ev
 from sutra.vsm import render
 from sutra.vsm.feasibility import money
-from sutra.vsm.history import intake_questions
+from sutra.vsm.history import Tree, intake_questions
 from sutra.vsm.report import write_atomic
 from sutra.vsm.requirements import above_text
 from sutra.vsm.s2 import ChildView, Coordinator
@@ -34,12 +34,18 @@ REQUEST_MAX, REQUEST_START = 8000, 3000  # characters
 
 
 def user_words(view: UnitView, *, whole: bool = False) -> str:
-    """What the user said, in their words: the request, their intake answers and notes, and every change since.
+    """What the user said, in their words: the request, their intake answers and notes, what they answered to this unit,
+    to one above it (which gave it its job) or to one below it (whose work it checks), and every change since.
     A very long text goes to a file in the workspace; the prompt then has its start and the path (`whole`: never)."""
     qs, notes = intake_questions(view.history), view.intake_notes
-    changes, asked = [], {}
+    changes, asked, answers, asker, me, tree = [], {}, [], {}, view.unit.id, Tree.from_history(view.history)
     for e in view.history:
         match e:
+            case ev.ApprovalRequested(kind=ev.ApprovalKind.ESCALATION):
+                asker[e.approval_id] = e.unit_id
+            case ev.ApprovalResolved(approved=True) if e.note.strip() and (who := asker.get(e.approval_id)):
+                if who in tree.ancestry(me) or me in tree.ancestry(who):
+                    answers.append(e.note)
             case ev.IntakeAnswered() if not notes:
                 notes = e.notes
             case ev.DesignDecided(approved=False) if e.edit_notes.strip():
@@ -53,6 +59,8 @@ def user_words(view: UnitView, *, whole: bool = False) -> str:
         parts.append("Sutra's questions and the user's answers:\n" + render.qa(qs, list(view.intake_answers)))
     if notes.strip():
         parts.append("The user's other notes:\n" + notes.strip())
+    if answers:
+        parts.append("What the user answered when the work couldn't go on:\n" + "\n".join(f"- {a.strip()}" for a in answers))
     if changes:
         parts.append("What the user changed later (the last one wins):\n" + "\n".join(f"- {c.strip()}" for c in changes))
     text = "\n\n".join(parts)

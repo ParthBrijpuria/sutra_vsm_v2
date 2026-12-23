@@ -3,6 +3,7 @@ import { unitLabel } from '@/model/unit-code'
 import { Check, CircleDashed, Pause, Play, Square, X } from 'lucide-react'
 import type { AuditResult, Role } from '@/contracts/types'
 import type { SutraState, UnitModel } from '@/model/state'
+import { awaitsDecision } from '@/model/fold'
 import { ROLE_LABEL, STATE_LABEL } from '@/model/labels'
 import { getStore, useProjectEntry } from '@/store/store'
 import type { TranscriptLine } from '@/source/types'
@@ -15,6 +16,7 @@ import { CallFailure, Chip, Empty, Mono, Section } from '@/components/common/bit
 import { ConfirmDialog } from '@/components/common/confirm-dialog'
 import { STATE_COLOR } from '@/components/graph/colors'
 import { Timeline } from './timeline'
+import { LimitReports } from '@/components/common/limits'
 import { HeldCard } from './held'
 import { UnitBudget } from './unit-budget'
 import { IdentityCard } from './identity-card'
@@ -41,7 +43,7 @@ export function UnitDetail({ state, projectId, unit, onClose }: { state: SutraSt
           <div className="min-w-0 flex-1">
             <div className="text-[11px] text-muted-foreground">
               {parent ? `${unitLabel(state, parent.id)} → ` : 'Root unit · '}
-              {unit.kind === 'viable' ? `viable system · ${unit.children.length} units` : 'leaf unit'}
+              {unit.kind === 'viable' ? `split into ${unit.children.length} units` : 'worker'}
             </div>
             <h2 className="mt-0.5 truncate text-[16px] font-semibold tracking-[-0.01em]">{unitLabel(state, unit.id)}</h2>
           </div>
@@ -52,7 +54,7 @@ export function UnitDetail({ state, projectId, unit, onClose }: { state: SutraSt
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-[11.5px] font-medium" style={{ color, background: `color-mix(in oklch, ${color} 12%, transparent)` }}>
             <span className="size-1.5 rounded-full bg-current" />
-            {unit.failed ? 'Failed' : unit.cancelled ? 'Cancelled' : unit.paused ? 'Paused' : STATE_LABEL[unit.state]}
+            {unit.failed ? 'Failed' : unit.cancelled ? 'Cancelled' : unit.paused ? 'Paused' : awaitsDecision(unit) ? 'Waiting for a decision' : STATE_LABEL[unit.state]}
           </span>
           <CheckRow unit={unit} />
           {canControl && (
@@ -134,6 +136,7 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
     <div className="space-y-6 p-4">
       <CallFailure unit={unit} projectId={projectId} />
       <HeldCard unit={unit} projectId={projectId} />
+      <LimitReports state={state} unit={unit} />
       <IdentityCard state={state} unit={unit} />
       {calls.length > 0 && (
         <Section title="Working now">
@@ -167,7 +170,7 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
                         {openReviewOf(unit, a.id) && <span className="ml-1.5 rounded bg-blocked/12 px-1 py-px text-[10.5px] font-medium text-blocked">Under review</span>}
                       </div>
                       {a.check ? <Mono>{a.check}</Mono> : <span className="text-[11px] text-faint">Judged by the Auditor</span>}
-                      {r && <HowChecked result={r} />}
+                      {r && <HowChecked result={r} units={state.units} />}
                       {r?.evidence && <div className="text-[11.5px] text-muted-foreground">{r.evidence}</div>}
                     </div>
                   </li>
@@ -190,7 +193,7 @@ function Overview({ state, unit, projectId }: { state: SutraState; unit: UnitMod
 
       <UnitBudget state={state} unit={unit} projectId={projectId} />
 
-      <Section title="Meta-system">
+      <Section title="Functions">
         <ul className="divide-y rounded-xl border">
           {META.filter((r) => r !== 'leaf' || unit.kind === 'leaf').map((r) => {
             const active = calls.some((x) => x.role === r)
@@ -287,7 +290,7 @@ function Outputs({ unit, state, projectId }: { unit: UnitModel; state: SutraStat
             {it.ts && <span className="text-faint"> · {clock(it.ts)}</span>}
           </div>
           {'audit' in it ? (
-            <AuditResultView result={it.audit as AuditResult} repeated={(it as { repeated?: boolean }).repeated} contract={state.units[(it.audit as AuditResult).unit_id]?.contract ?? null} />
+            <AuditResultView units={state.units} result={it.audit as AuditResult} repeated={(it as { repeated?: boolean }).repeated} contract={state.units[(it.audit as AuditResult).unit_id]?.contract ?? null} />
           ) : (
             <p className="mt-1 text-[12.5px] leading-relaxed">{it.body}</p>
           )}

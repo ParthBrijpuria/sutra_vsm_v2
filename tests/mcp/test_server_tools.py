@@ -13,7 +13,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError as McpToolError
 
 from sutra.core import events as ev
-from sutra.core.documents import Policy, PolicyLayerKind
+from sutra.core.documents import Policy, PolicyLayerKind, RubricVerdict, Verdict
 from sutra.core.domain import Role
 from sutra.mcp.handlers import SutraToolHandlers, ToolContext, ToolError
 from sutra.mcp.server import build_server
@@ -73,7 +73,9 @@ async def test_real_inputs_end_to_end_through_the_handlers():
 
     server = build_server(["propose_split"], Capture(relay))
     for inp in REAL:
-        await call(server, "propose_split", inp)
+        await call(server, "propose_split", {**inp, "limit": {"kind": "too_much_work", "evidence": "two whole jobs"}})
+        await store.append(ev.SplitDecided(ts=T, project_id=P, unit_id="u-practice", decided_by="u-root", verdict=RubricVerdict(
+            verdict=Verdict.REJECT, reason="r")))  # one at a time
     proposed = [e for e in store.all(P) if e.type == "split_proposed"]
     assert len(proposed) == len(REAL) and all(e.mid_work for e in proposed)
     assert [c.key for c in proposed[-1].proposal.children] == [c["key"] for c in REAL[-1]["children"]]

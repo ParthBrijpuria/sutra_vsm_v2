@@ -8,9 +8,10 @@ A plan the budget doesn't carry says so too, whoever made it, and so does one th
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 from sutra.core.allocation import Allocation
-from sutra.core.documents import DesignWarning, Fit, QuickFix, QuickFixKind, SplitProposal, UserStructure
+from sutra.core.documents import DesignWarning, Limit, QuickFix, QuickFixKind, SplitProposal, UserStructure
 from sutra.core.domain import BudgetBundle
 from sutra.core.events import Case
 
@@ -66,7 +67,9 @@ def replan(plan: Allocation, have: BudgetBundle) -> list[str]:
     if plan.feasible:
         return []
     return [f"{NOT_FEASIBLE}: even at its minimum it needs about {more(plan.short_minimum, have)} than there is. Find a "
-            "cheaper way to do it, another split, or fewer units. An estimate may change only because the plan changed"]
+            "cheaper way to do it, or fewer units. Less money doesn't change what stops one worker, so it's no reason to "
+            "switch between one worker and a split. If nothing cheaper is sound, keep the plan: the user then decides about "
+            "the money. An estimate may change only because the plan changed"]
 
 
 def _budget_warning(plan: Allocation, total: BudgetBundle, units: int, have: BudgetBundle, stated: bool) -> DesignWarning | None:
@@ -90,12 +93,12 @@ def _budget_warning(plan: Allocation, total: BudgetBundle, units: int, have: Bud
 
 def warnings(us: UserStructure | None, *, seconds_left: int, total: BudgetBundle, max_depth: int,
              differs: list[str] | None = None, plan: SplitProposal | None = None, places: int = 1,
-             low_fit: Fit | None = None, funded: Allocation | None = None, have: BudgetBundle | None = None
+             limits: Sequence[Limit] = (), funded: Allocation | None = None, have: BudgetBundle | None = None
              ) -> list[DesignWarning]:
     """Warnings for the design approval. `seconds_left`: until the deadline, `total` the project's budget (what a raise
     replaces), `differs` where S3's structure still departs from the user's after its repair turn,
-    `plan` the structure, `places` how many calls run at once, `low_fit` S4's estimate when one unit gets work it may
-    not do well, `funded` what each unit would get of what the root `have`s."""
+    `plan` the structure, `places` how many calls run at once, `limits` what S4 says may stop one worker when
+    one worker does it all, `funded` what each unit would get of what the root `have`s."""
     out: list[DesignWarning] = []
     stated = us is not None and us.stated
     if stated and us.split:
@@ -107,9 +110,9 @@ def warnings(us: UserStructure | None, *, seconds_left: int, total: BudgetBundle
         if us.sub_splits and max_depth < 2:
             out.append(DesignWarning(code="too_deep", text=f"The deeper splits go past the depth cap ({max_depth}).",
                                      fixes=[_decide()]))
-    if low_fit is not None:
-        out.append(DesignWarning(code="low_fit", text=f"One unit does it all, with about a {low_fit.chance}% chance of doing "
-                                 "it well."))
+    if limits:
+        out.append(DesignWarning(code="limit", text="One worker does it all, but something may stop it: "
+                                 + "; ".join(x.evidence.strip().rstrip(".") for x in limits) + "."))
     if stated and differs:
         out.append(DesignWarning(code="differs", text="Sutra's structure differs from yours: " + "; ".join(differs),
                                  fixes=[_decide()]))

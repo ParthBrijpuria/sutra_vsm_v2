@@ -17,6 +17,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from sutra.core import events as ev
+from sutra.core.documents import Limit
 from sutra.core.domain import BudgetBundle, ProjectStatus, UnitKind
 from sutra.vsm.costs import cost_lines
 from sutra.vsm.render import first_sentence
@@ -48,14 +49,16 @@ def run_report(history: Iterable[ev.EventBase], status: ProjectStatus | None = N
                f"Divided into {', '.join(c.title for c in s.children)} because: {s.reason} (driver: {s.driver}).",
                "Approved by the user with the design.", ""]
     for p, d in f.splits:
-        md.append(f"### {f.title(p.unit_id)}{' (mid-work)' if p.mid_work else ''}")
+        md.append(f"### {f.title(p.unit_id)}{' (while working)' if p.mid_work else ''}")
         md.append(f"Proposed {', '.join(c.title for c in p.proposal.children)} because: {p.proposal.reason} "
                   f"(axis: {p.proposal.driver}).")
         if d:
-            md.append(f"Verdict: **{d.verdict.verdict.value}**: {d.verdict.reason}")
+            md.append(f"Verdict: **{'sent back to be corrected' if d.verdict.again else d.verdict.verdict.value}**: {d.verdict.reason}")
             if d.verdict.fit:
                 md.append(f"One worker alone: {d.verdict.fit.chance}% chance. {d.verdict.fit.reason}")
         md.append("")
+    md += division_lines(f, history)
+    md += limit_lines(f, history)
     md += ["## Conflicts", ""]
     if not f.conflicts:
         md.append("None.")
@@ -68,7 +71,7 @@ def run_report(history: Iterable[ev.EventBase], status: ProjectStatus | None = N
         md.append("No audits recorded.")
     for a in f.audits:
         md.append(f"- {f.title(a.result.unit_id)} ({a.result.level}): {'passed' if a.result.passed else 'FAILED'}"
-                  f": {a.result.summary}")
+                  f": {a.result.summary}" + (f" The fault is in the plan: {a.result.plan_fault}" if a.result.plan_fault else ""))
     for r in f.reworks:
         md.append(f"- Rework {f.title(r.from_unit_id)} -> {f.title(r.to_unit_id)}: {r.reason}")
     md += requirement_lines(f, history)
@@ -102,13 +105,68 @@ def run_report(history: Iterable[ev.EventBase], status: ProjectStatus | None = N
     return "\n".join(md).rstrip() + "\n"
 
 
+def _limit(limit: Limit) -> str:
+    risk = f" (puts at risk: {', '.join(limit.threatens)})" if limit.threatens else ""
+    return f"**{limit.kind.value.replace('_', ' ')}**: {limit.evidence}{risk}"
+
+
+def _amount(b: BudgetBundle | None) -> str:
+    return f"${b.cost_usd:.2f}, {b.turns} turns, {round(b.seconds / 60)} min" if b else "not estimated"
+
+
+def division_lines(f: Facts, history: list[ev.EventBase]) -> list[str]:
+    """Every decision on dividing work: what stops one worker, the simplest remedy, and the split beside one worker."""
+    out: list[str] = []
+    settled: dict[str | None, str] = {}  # by unit, from its latest plan
+    if f.first_structure:  # weighed before the design that shows it
+        settled[f.first_structure.unit_id] = f.first_structure.settled
+    for i, e in enumerate(history):
+        # The analysis of a proposal is recorded on the unit that decides, right before its decision.
+        about = next((n.unit_id for n in history[i + 1:i + 3] if isinstance(n, (ev.SplitWeighed, ev.SplitDecided))
+                      and n.decided_by == e.unit_id), e.unit_id) if isinstance(e, ev.AnalysisRecorded) else e.unit_id
+        who = f"- {f.title(about)}: "
+        match e:
+            case ev.AnalysisRecorded(analysis=a) if a.limits or a.remedy:
+                out.append(who + ("what stops one worker: " + "; ".join(map(_limit, a.limits)) if a.limits
+                                  else "nothing stops one worker"))
+                if a.remedy:
+                    out.append(f"  - Simplest remedy: {a.remedy.value.replace('_', ' ')}")
+            case ev.SplitProposed(proposal=p):
+                settled[e.unit_id] = p.settled
+                if p.limit:
+                    out.append(f"{who}proposed a split. What stops one worker: {_limit(p.limit)}")
+            case ev.SplitWeighed(weighing=w):
+                out += [f"{who}**{'divide' if w.divide else 'one worker'}**: {w.reason}",
+                        f"  - One worker: {_amount(w.alone)}. Divided: {_amount(w.divided)}, "
+                        f"with {w.extra_calls} more management calls",
+                        *(f"  - {k}: {v}" for k, v in (("It buys", w.buys), ("Already settled", settled.get(e.unit_id)),
+                                                       ("Left to do", w.left)) if v)]
+    return ["## Decisions on dividing", "", *out, ""] if out else []
+
+
+def limit_lines(f: Facts, history: list[ev.EventBase]) -> list[str]:
+    """What workers said stops them, and what was done about each."""
+    decided = {e.report_id: e for e in history if isinstance(e, ev.LimitDecided)}
+    out: list[str] = []
+    for e in history:
+        if not isinstance(e, ev.LimitReported):
+            continue
+        d = decided.get(e.report_id)
+        out += [f"- {f.title(e.unit_id)}: {_limit(e.limit)}", f"  - Done: {e.done} Left: {e.left}",
+                *([f"  - Tried: {e.tried}"] if e.tried else []),
+                f"  - Decided by {f.title(d.decided_by)}: **{d.remedy.value.replace('_', ' ')}**: {d.reason}" if d
+                else "  - Not decided"]
+    return ["## Reported limits", "", *out, ""] if out else []
+
+
 def requirement_lines(f: Facts, history: list[ev.EventBase]) -> list[str]:
     """The criteria of every unit that split (or of the one unit there is): who answers for each and what the unit's
     own audit found."""
     units = list(f.tree.units.values())
     rows = [[f.title(u.id), r.criterion.title or first_sentence(r.criterion.description, 12), f.title(r.owner),
              ", ".join(dict.fromkeys(f.title(uid) for uid, _ in r.parts if uid != r.owner)),
-             (r.result.status + (f" ({r.result.how.replace('_', ' ')})" if r.result.how else "")) if r.result else "not checked",
+             (r.result.status + (f" (by the check of {', '.join(map(f.title, r.result.rests_on))})" if r.result.rests_on else
+                                 f" ({r.result.how.replace('_', ' ')})" if r.result.how else "")) if r.result else "not checked",
              first_sentence(r.result.evidence) if r.result else ""]
             for u in [u for u in units if u.kind == UnitKind.VIABLE] or units for r in trace(history, u.id)]
     return ["", "## Requirements", "", "| Unit | Requirement | Answers for it | Helps | Status | What the audit saw |",

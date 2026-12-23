@@ -3,6 +3,7 @@ Fakes only: no CLI calls."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,7 +13,7 @@ from sutra.core.events import parse_event
 from sutra.observer.documents import Answer, CallSummary, CaptionBatch, Evidence, LaneCard, StepCaption
 from sutra.observer.context import ThreadMessage
 from sutra.observer.service import Observer, ObserverCapped
-from sutra.observer.steps import build_steps, flow
+from sutra.observer.steps import build_steps, event_title, flow
 from sutra.observer.store import ObserverStore
 from sutra.observer.tools import ObserverTools, ToolError
 from sutra.store.projection import ProjectState
@@ -75,6 +76,31 @@ def test_trouble_is_forced_key_and_links_are_proven_only():
     assert {"rework", "unblock", "signal", "approval", "contract"} <= kinds
     visible = {x.step_id for x in f.steps}
     assert all(ln.from_step in visible and ln.to_step in visible for ln in f.links)
+
+
+def test_a_weighed_split_and_a_reported_limit_have_their_own_titled_key_steps():
+    s = split_state()
+    last = s.history[-1]
+    uid = next(u.id for u in s.units.values() if u.parent_id)
+    base = {"ts": last.ts.isoformat(), "project_id": last.project_id}
+    limit = {"kind": "missing_tool", "evidence": "no browser"}
+    new = [
+        {"type": "split_weighed", "unit_id": uid, "decided_by": "x", "weighing": {"divide": False, "left": "", "reason": "small"}},
+        {"type": "limit_reported", "unit_id": uid, "report_id": "r1", "limit": limit, "done": "", "left": ""},
+        {"type": "agent_call_started", "unit_id": uid, "call_id": "judge", "role": "s3", "session_id": "s", "model": "m", "purpose": "judge limit"},
+        {"type": "limit_decided", "unit_id": uid, "report_id": "r1", "remedy": "fresh_worker", "reason": "", "decided_by": "x"},
+    ]
+    events = [*s.history, *(parse_event(json.dumps({**base, **e, "seq": last.seq + i})) for i, e in enumerate(new, 1))]
+    state = ProjectState.from_events(events)
+    title = state.units[uid].title
+    assert [event_title(state, e) for e in events if e.type in ("split_weighed", "limit_reported", "limit_decided")] == [
+        f"Split of {title} compared with one worker: one worker", f"{title} reported a limit: missing tool",
+        f"Limit of {title}: fresh worker"]
+    steps = build_steps(state)
+    holding = {q: x for x in steps for q in x.event_seqs}
+    assert all(holding[last.seq + i].importance == "key" for i in (1, 2, 4))
+    links = [(ln.from_step, ln.to_step) for ln in flow(state, uid).links if ln.kind == "limit"]
+    assert links == [(holding[last.seq + 2].step_id, "call:judge")]
 
 
 # ---------------------------------------------------------------- store

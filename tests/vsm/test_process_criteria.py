@@ -28,7 +28,7 @@ from sutra.vsm.facts import NONE, sutra_facts
 from sutra.vsm.rubric import process_criteria
 from sutra.vsm.structured import answer_of, salvage_leaked
 
-from vsm_helpers import FIXED_TS, History, ScriptedRunner, budget, make_view, unit
+from vsm_helpers import FIXED_TS, TOO_MUCH, History, ScriptedRunner, budget, make_view, unit
 
 ROOT = unit("u-root", title="Root", kind=UnitKind.VIABLE)
 PRACTICE = unit("u-practice", parent="u-root", depth=1, title="Practice", kind=UnitKind.VIABLE)
@@ -66,11 +66,12 @@ def test_process_criteria_flags_sutra_actions_not_file_outcomes():
         c("x1", "The unit reports progress once the deck is done"),
         c("x2", "Quiz publishes the questions via publish_interface"),
         c("x3", "The parent's approval of the split is recorded"),
+        c("x4", "report_limit is called when the material is too much"),
         P2,  # a file written before the split: an outcome
         c("ok1", "flashcards.csv still has its 30 rows after the split", "python -c ..."),
         c("ok2", "The deck's progress report in progress.md gives the row count"),
     ])
-    assert [p.split()[2] for p in flagged] == ["'P3'", "'x1'", "'x2'", "'x3'"]
+    assert [p.split()[2] for p in flagged] == ["'P3'", "'x1'", "'x2'", "'x3'", "'x4'"]
     assert "'propose_split is called'" in flagged[0] and "never Sutra's records" in flagged[0]
 
 
@@ -84,9 +85,9 @@ async def test_first_structure_with_a_process_criterion_gets_a_repair_turn():
     good = [P2, c("P3", "output/practice/flashcards.csv still has its rows after the split", "wc -l")]
     r = ScriptedRunner().add("first structure", fs([P2, P3])).add("first structure (repair)", fs(good))
     view = make_view(unit("u-root", title="Root"), status=ProjectStatus.INTAKE)
-    (out,) = await d(S3IntakeDriver).handle(ev.AnalysisRecorded(ts=FIXED_TS, project_id="p1", unit_id="u-root",
-                                                                analysis={"activities": [], "drivers": []}), view, r)
-    assert r.purposes() == ["first structure", "first structure (repair)"]
+    (_, out) = await d(S3IntakeDriver).handle(ev.AnalysisRecorded(ts=FIXED_TS, project_id="p1", unit_id="u-root",
+                                                                analysis={"activities": [], "limits": [TOO_MUCH]}), view, r)
+    assert r.purposes() == ["first structure", "first structure (repair)", "weigh split"]
     assert "'practice' criterion 'P3' checks a Sutra action" in r.calls[1].turn.prompt
     assert [a.id for a in out.structure.children[1].acceptance] == ["P2", "P3"]
     assert "propose_split" not in out.structure.children[1].acceptance[1].description
@@ -121,7 +122,7 @@ def test_sutra_facts_list_the_split_children_interfaces_and_progress():
     assert "the split was judged by Root" in facts and "approve" in facts
     assert "child units created: Quiz [u-quiz], Answer key [u-key]" in facts
     assert "interface 'questions-json' registered" in facts and "provider Quiz" in facts
-    assert "report_progress" in facts and "Deck complete: 58 rows" in facts and "Leaf's report" not in facts
+    assert "report_progress" in facts and "Deck complete: 58 rows" in facts and "s report" not in facts
     assert sutra_facts(practice_history().events, "u-key") == NONE  # a consumer, with no actions of its own
 
 

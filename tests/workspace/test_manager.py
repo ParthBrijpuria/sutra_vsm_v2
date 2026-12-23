@@ -44,11 +44,13 @@ async def test_snapshot_diff_rollback_new_repo(mgr):
     (root / ".sutra" / "sutra.db").write_text("db")
     (root / "units" / "root" / "node_modules").mkdir()
     (root / "units" / "root" / "node_modules" / "big.js").write_text("x")
+    (root / "units" / "root" / "scratch").mkdir()
+    (root / "units" / "root" / "scratch" / "browser-profile").write_text("x")
     c1 = await mgr.snapshot("intake approved")
     assert await mgr.snapshot("no change") == c1  # unchanged tree → same commit
 
     files = git(root, "ls-tree", "-r", "--name-only", c1).splitlines()
-    assert files == ["output/report.md"]  # .sutra and node_modules are excluded
+    assert files == ["output/report.md"]  # .sutra, node_modules and scratch are excluded
 
     (root / "output" / "report.md").write_text("v2\n")
     (root / "output" / "extra.md").write_text("new\n")

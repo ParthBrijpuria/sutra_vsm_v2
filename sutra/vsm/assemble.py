@@ -119,6 +119,10 @@ def assemble(folder: Path, unit_path: str, steps: Iterable[CopyStep], before: di
         gone = folder / target
         if gone.is_file() and digest(gone) == before[target]:
             gone.unlink()
+            for d in gone.relative_to(folder).parents:  # and the folders this leaves empty: the manager can't remove one
+                if len(d.parts) < 2 or any((folder / d).iterdir()):
+                    break
+                (folder / d).rmdir()
     return out
 
 

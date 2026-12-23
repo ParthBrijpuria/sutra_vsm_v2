@@ -31,6 +31,13 @@ describe('scrubber marks', () => {
     for (const a of resolved) expect(vsm[a.end! - 1].type).toBe('approval_resolved')
   })
 
+  it('a question Sutra closed itself is not called declined', () => {
+    const events = vsm.map((e) => (e.type === 'approval_resolved' ? { ...e, approved: false, choice: 'closed' } : e))
+    const labels = scrubberMarks(events, foldEvents(events, 'p-vsm')).filter((m) => m.kind === 'approval').map((m) => m.label)
+    expect(labels.join()).toContain('closed, no answer needed')
+    expect(labels.join()).not.toContain('declined')
+  })
+
   it('audits show pass or fail and select the Auditor; rework selects the Manager that routed it', () => {
     const audits = ofKind('audit')
     expect(audits.some((a) => a.ok) && audits.some((a) => a.ok === false)).toBe(true)

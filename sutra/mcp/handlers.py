@@ -21,10 +21,11 @@ from typing import Any
 from pydantic import ValidationError
 
 from sutra.core import events as ev
+from sutra.core import limits
 from sutra.core.accounts import Accounts
 from sutra.core.allocation import request_terms
-from sutra.core.documents import BoardDecision, Conflict, SplitProposal
-from sutra.core.domain import Role
+from sutra.core.documents import SPLITTABLE, BoardDecision, Conflict, SplitProposal
+from sutra.core.domain import Role, UnitState
 from sutra.core.events import ApprovalKind
 from sutra.core.protocols import EventStore
 from sutra.core.tools import PERMISSION_TOOL, ROLE_TOOLS, TOOL_INPUTS
@@ -74,7 +75,7 @@ class SutraToolHandlers:
 
             interface_validator = vsm_interface_validator(store)
         self.interface_validator = interface_validator
-        self._estimates_returned: set[tuple[str, str]] = set()  # units whose split went back once for its estimates
+        self._returned: set[tuple[str, str, str]] = set()  # units whose split went back once, and what for
 
     # ------------------------------------------------------------ public
     @staticmethod
@@ -126,7 +127,40 @@ class SutraToolHandlers:
         await self._append(ev.ProgressReported(**self._base(ctx), text=data.text))
         return {"ok": True}
 
+    async def _none_open(self, ctx: ToolContext, *only: str) -> list[Any]:
+        """The history, when the worker waits for no answer (of `only` these); else it is told to end its turn."""
+        history = await self.store.read(ctx.project_id)
+        if (what := limits.waits_for(history, ctx.unit_id)) and (not only or what in only):
+            raise ToolError(f"{what[0].upper()}{what[1:]} isn't decided yet. End this turn: you continue once it is")
+        return history
+
+    def _not_submitted(self, history: list[Any], ctx: ToolContext) -> None:
+        """Work handed in is checked first: a passed check could end the project while a limit or a split is still decided."""
+        last = next((e for e in reversed(history) if e.unit_id == ctx.unit_id and (
+            isinstance(e, ev.DeliverableSubmitted)
+            or isinstance(e, ev.AgentCallStarted) and e.role == Role.LEAF and not e.purpose.startswith("improve"))), None)
+        if isinstance(last, ev.DeliverableSubmitted):
+            raise ToolError("You submitted your work, so its check comes first. End this turn: if something is missing, you "
+                            "continue after the check")
+        state = next((e.state for e in reversed(history) if isinstance(e, ev.UnitStateChanged) and e.unit_id == ctx.unit_id), None)
+        if state not in (None, UnitState.WORKING):
+            raise ToolError("Your work passed its check, so nothing stops it. If what came in changes your files, change them "
+                            "and submit again; otherwise end this turn")
+
+    async def _t_report_limit(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        history = await self._none_open(ctx)
+        self._not_submitted(history, ctx)
+        workspace = next((e.workspace for e in history if e.type == "project_created"), None)
+        folder = next((e.path for e in history if e.type == "unit_created" and e.unit_id == ctx.unit_id), None)
+        output = Path(workspace) / folder / "output" if workspace and folder else None
+        files = await asyncio.to_thread(lambda: sum(p.is_file() for p in output.rglob("*"))) if output else 0
+        await self._append(ev.LimitReported(
+            **self._base(ctx), report_id=short_id("lr"), limit=data.limit, done=data.done, left=data.left, tried=data.tried,
+            facts=limits.facts(history, ctx.unit_id, data.limit.kind, files)))
+        return {"ok": True, "status": "sent to your parent's S3; end this turn: you continue once it has decided"}
+
     async def _t_propose_split(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        self._not_submitted(await self._none_open(ctx), ctx)
         try:
             proposal = SplitProposal(
                 unit_id=ctx.unit_id,
@@ -139,12 +173,19 @@ class SutraToolHandlers:
                 kept=data.kept,
                 join=data.join,
                 own_work=data.own_work,
+                limit=data.limit,
+                settled=data.settled,
             )
         except ValidationError as exc:
             raise ToolError(f"Invalid split proposal: {_short_errors(exc)}") from exc
-        if (wrong := proposal.estimate_problems()) and (ctx.project_id, ctx.unit_id) not in self._estimates_returned:
-            self._estimates_returned.add((ctx.project_id, ctx.unit_id))
-            raise ToolError("Fix the estimates and propose the split again:\n" + "\n".join(f"- {p}" for p in wrong))
+        no_reason = [] if data.limit is not None and data.limit.kind in SPLITTABLE else [NO_LIMIT]
+        wrong = []
+        for what, problems in (("estimates", proposal.estimate_problems()), ("limit", no_reason)):
+            if problems and (key := (ctx.project_id, ctx.unit_id, what)) not in self._returned:
+                self._returned.add(key)
+                wrong += problems
+        if wrong:
+            raise ToolError("Fix this and propose the split again:\n" + "\n".join(f"- {p}" for p in wrong))
         proposal = proposal.usable()  # still wrong: the split counts, and says why those have no estimate
         mid_work = await self._has_done_work(ctx, proposal.keep_completed_work)
         await self._append(ev.SplitProposed(**self._base(ctx), proposal=proposal, mid_work=mid_work))
@@ -153,7 +194,7 @@ class SutraToolHandlers:
     async def _t_request_budget(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
         if wrong := data.estimate.problems():
             raise ToolError("Fix the estimate and ask again:\n" + "\n".join(f"- {p}" for p in wrong))
-        history = await self.store.read(ctx.project_id)
+        history = await self._none_open(ctx, limits.REPORT)
         terms = request_terms(Accounts.of(history).budgets[ctx.unit_id], data.estimate)
         await self._append(ev.EstimateRecorded(
             **self._base(ctx), estimate=data.estimate, by_unit_id=ctx.unit_id, by_role=ctx.role, reason=data.reason,
@@ -197,6 +238,7 @@ class SutraToolHandlers:
         return {"ok": not problems, "problems": list(problems)}
 
     async def _t_submit_deliverable(self, ctx: ToolContext, data: Any) -> dict[str, Any]:
+        await self._none_open(ctx, limits.REPORT, "your split proposal")  # a budget request doesn't hold finished work
         await self._append(ev.DeliverableSubmitted(**self._base(ctx), summary=data.summary, paths=data.paths))
         return {"ok": True, "status": "submitted for audit"}
 
@@ -276,6 +318,9 @@ class SutraToolHandlers:
         return {"ok": True, "approval_id": approval_id, "status": "pending: the decision arrives in a later turn"}
 
 
+NO_LIMIT = (f"limit: name what stops one worker, with evidence. Only {', '.join(sorted(SPLITTABLE))} can be a reason to split. "
+            "If something else stops you, call report_limit; if nothing does, do the job yourself. If the user asked for this "
+            "split, say so in reason and send it again")
 WORK_EVENTS = ("progress_reported", "deliverable_submitted", "interface_published", "s2_message_posted")
 
 

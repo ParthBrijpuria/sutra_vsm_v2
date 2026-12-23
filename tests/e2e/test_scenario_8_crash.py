@@ -17,6 +17,7 @@ import time
 from sutra.core import events as e
 from sutra.core.domain import ProjectStatus, Role, UnitState
 
+from .harness import LIMIT, weighed
 from .live import Approver, live, manifest, step, write_files  # noqa: F401  (live is the fixture)
 
 ROOT, POEM, FACTS = "u-root", "u-poem", "u-facts"
@@ -52,11 +53,12 @@ def fake_script() -> list[dict]:
             "statement": "Turns the topic of rivers into a poem and a fact page."}),
         step("s4", ROOT, "activities", structured={
             "activities": [{"name": "Poem", "description": "verse"}, {"name": "Facts", "description": "prose"}],
-            "drivers": ["technology"], "notes": ""}),
+            "drivers": ["technology"], "limits": [LIMIT], "notes": ""}),
         step("s3", ROOT, "first structure", structured={
             "root_goal": "A poem and a fact page about rivers", "root_acceptance": AC, "split": True,
             "structure": {"unit_id": "?", "reason": "two different kinds of writing", "driver": "technology", "kept": ["a1"],
                           "children": [child("poem", "Poem"), child("facts", "Facts")], "interfaces": []}}),
+        weighed(),
         step("s5", ROOT, "child identity", structured={"kind": "child_identity", "rules": ["Stay in scope"]},
              repeat=True),
         step("leaf", POEM, "start work", tools=[("submit_deliverable", {"summary": "poem", "paths": ["poem.md"]})]),

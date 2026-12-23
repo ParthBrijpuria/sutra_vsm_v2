@@ -33,10 +33,13 @@ from sutra.core.documents import (
     IntakeQuestions,
     InterfaceSpec,
     JobSplit,
+    Limit,
     Policy,
+    Remedy,
     RubricVerdict,
     S4Analysis,
     SplitProposal,
+    SplitWeighing,
     StructureEdit,
 )
 from sutra.core.domain import BudgetBundle, CheckLevel, Model, ProjectStatus, Role, UnitKind, UnitState
@@ -271,6 +274,48 @@ class SplitProposed(EventBase):
     mid_work: bool = False
 
 
+class SplitWeighed(EventBase):
+    """A split was compared with one worker after its plan was made (unit_id = the unit that would split)."""
+    type: Literal["split_weighed"] = "split_weighed"
+    weighing: SplitWeighing
+    limit: Limit | None = Field(default=None, description="The limit the split answers: the plan's own, or else S4's")
+    decided_by: str
+
+
+class LimitFacts(Model):
+    """What the log says about a worker when it reports a limit. Counted by Sutra, never by the worker."""
+    context_used: int = 0  # tokens, the most in one call so far
+    context_window: int = 0
+    turns: int = 0
+    spent: BudgetBundle = Field(default_factory=BudgetBundle.zero)
+    expected: BudgetBundle | None = None
+    failed_checks: int = 0  # in a row
+    same_failure: list[str] = Field(default_factory=list)  # criteria that failed in the last two checks both
+    files: int = 0  # in the unit's output
+    refused_before: int = 0  # reports of the same kind that led to go_on
+
+
+class LimitReported(EventBase):
+    """A worker says what stops it, not what structure it wants. It waits until its parent decides (the root: itself)."""
+    type: Literal["limit_reported"] = "limit_reported"
+    report_id: str
+    limit: Limit
+    done: str
+    left: str
+    tried: str = Field(default="", description="What the worker already tried against it")
+    facts: LimitFacts = Field(default_factory=LimitFacts)
+
+
+class LimitDecided(EventBase):
+    """What is done about a reported limit (unit_id = the worker)."""
+    type: Literal["limit_decided"] = "limit_decided"
+    report_id: str
+    remedy: Remedy
+    reason: str
+    guidance: str = ""  # for guide and fresh_worker: what the worker reads
+    decided_by: str = Field(description="The unit whose S3 decided, or \"sutra\" when code did")
+
+
 class BudgetRequested(EventBase):
     """A worker asks its parent for more budget without splitting: the job is fine for one agent, the budget too small.
     The worker waits until it is decided."""
@@ -393,6 +438,7 @@ class ReworkRouted(EventBase):
     to_unit_id: str
     reason: str
     fix_here: str = Field(default="", description="What the sending unit must fix itself when it assembles again")
+    agreed: str = Field(default="", description="What the sending unit decided for all its parts; it stands above what its plan settled")
 
 
 class IntegrationCompleted(EventBase):
@@ -556,7 +602,7 @@ class AgentCallStarted(EventBase):
     purpose: str
     parent_call_id: str = Field(default="", description="The call whose job this call does a part of, or joins")
     part: str = Field(default="", description="The part's title; empty on the call that joins the parts")
-    handles: list[int] = Field(default_factory=list, description="The routed changes (seq of each change_routed) this turn takes up")
+    handles: list[int] = Field(default_factory=list, description="The routed changes and limit decisions (their seq) this turn takes up")
     acting_unit_id: str | None = Field(
         default=None, description="The unit whose function ran the call: a worker "
         "has no S2-S5 of its own, so an S2, S3, S3*, S4 or S5 call on a worker is its parent's. None (logs from before "
@@ -722,7 +768,8 @@ Event = Annotated[
     Union[
         ProjectCreated, ProjectStatusChanged, ProjectPaused, ProjectResumed, ProjectCancelled,
         IntakeQuestionsAsked, IntakeAnswered, AttachmentsAdded, IdentityProposed, DesignProposed, DesignDecided, StructureWritten,
-        UnitCreated, ChildIdentityWritten, UnitKindChanged, ContractSigned, ContractReviewRequested, ContractReviewed, UnitHeld, UnitReleased, AnalysisRecorded, SplitProposed, SplitDecided,
+        UnitCreated, ChildIdentityWritten, UnitKindChanged, ContractSigned, ContractReviewRequested, ContractReviewed, UnitHeld, UnitReleased, AnalysisRecorded, SplitProposed, SplitWeighed, SplitDecided,
+        LimitReported, LimitDecided,
         BudgetRequested, BudgetRequestDecided,
         UnitStateChanged, CheckRecorded,
         InterfaceRegistered, InterfacePublished, UnitBlocked, UnitUnblocked, BoardDecisionPosted,

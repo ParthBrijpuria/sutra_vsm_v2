@@ -188,10 +188,11 @@ export function ResultIcon({ result }: { result: CriterionResult }) {
 }
 
 /** How a criterion was checked, or that it wasn't. Nothing for old logs and for a plain failure. */
-export function HowChecked({ result: r }: { result: CriterionResult }) {
+export function HowChecked({ result: r, units }: { result: CriterionResult; units?: SutraState['units'] }) {
   const status = criterionStatus(r)
   if (status === 'unverified') return <div className="text-[11.5px] font-medium text-blocked">Couldn't be checked</div>
   if (status === 'accepted') return <div className="text-[11.5px] font-medium">Accepted by you, not checked</div>
+  if (r.rests_on?.length) return <div className="text-[11.5px] text-final">Rests on the check of {r.rests_on.map((id) => units?.[id]?.title ?? 'the unit that made it').join(', ')}</div>
   if (status === 'failed' || !r.how) return null
   return <div className="text-[11.5px] text-final">{r.how === 'ran' ? 'Checked by running it' : 'Checked by reading only, not run'}</div>
 }
@@ -200,7 +201,7 @@ export function HowChecked({ result: r }: { result: CriterionResult }) {
  * An audit result, short first (decision 12): "✓ 6/6" or "✗ failed: <criterion title>", opening to
  * each criterion's verdict and evidence, then the auditor's summary.
  */
-export function AuditResultView({ result, repeated, contract, className }: { result: AuditResult; repeated?: boolean; contract: Contract | null; className?: string }) {
+export function AuditResultView({ result, repeated, contract, units, className }: { units?: SutraState['units']; result: AuditResult; repeated?: boolean; contract: Contract | null; className?: string }) {
   const criteria = contract?.acceptance ?? []
   const line = auditLine(result, criteria)
   const title = (id: string) => {
@@ -221,12 +222,13 @@ export function AuditResultView({ result, repeated, contract, className }: { res
             <ResultIcon result={r} />
             <span className="min-w-0">
               <span className="font-medium">{title(r.criterion_id)}</span>
-              <HowChecked result={r} />
+              <HowChecked result={r} units={units} />
               {r.evidence && <span className="block text-muted-foreground">{r.evidence}</span>}
             </span>
           </li>
         ))}
       </ul>
+      {result.plan_fault && <p className="mt-1.5"><span className="font-medium">The fault is in the plan:</span> {result.plan_fault}</p>}
       {(result.summary || repeated) && <AuditBody summary={result.summary} repeated={repeated} />}
       {!!result.could_be_better?.length && (
         <div data-testid="could-be-better">

@@ -20,11 +20,11 @@ import {
 } from '@/components/ui/dropdown-menu'
 
 const ROLES: { key: string; label: string; hint: string }[] = [
-  { key: 's5', label: 'S5 Identity', hint: 'Identity, escalations, follow-up classification' },
-  { key: 's4', label: 'S4 Intelligence', hint: 'Activities, complexity, impact' },
-  { key: 's3', label: 'S3 Control', hint: 'Contracts, splits, integration' },
-  { key: 's3*', label: 'S3* Audit', hint: 'Checks deliverables' },
-  { key: 'leaf', label: 'Leaf units', hint: 'Do the work' },
+  { key: 's5', label: 'Policy (S5)', hint: 'Identity, escalations, follow-up classification' },
+  { key: 's4', label: 'Strategist (S4)', hint: 'Activities, complexity, impact' },
+  { key: 's3', label: 'Manager (S3)', hint: 'Contracts, splits, integration' },
+  { key: 's3*', label: 'Auditor (S3*)', hint: 'Checks deliverables' },
+  { key: 'leaf', label: 'Workers', hint: 'Do the work' },
   { key: 's2', label: 'S2 checks', hint: 'Conflicts in meaning' },
 ]
 const MODELS = ['opus', 'sonnet', 'haiku']
@@ -129,6 +129,24 @@ export function SettingsView() {
             <NumberField label="Kept when an estimate is missing" suffix="%" hint="What a unit that splits keeps of its budget; with estimates, Sutra works it out" value={Math.round((s.reserve_fraction ?? 0.15) * 100)} min={0} max={99} onChange={(v) => setS({ ...s, reserve_fraction: num(v, 15) / 100 })} />
             <NumberField label="Retries per failed CLI call" value={s.call_retries ?? 2} min={0} onChange={(v) => setS({ ...s, call_retries: num(v, 2) })} />
             <NumberField label="Improve rounds before the audit" hint="At most this many, while it still finds something to change; 0 turns it off" value={s.improve_rounds ?? 2} min={0} max={5} onChange={(v) => setS({ ...s, improve_rounds: num(v, 2) })} />
+            <NumberField label="Problem reports per worker" hint="How often a worker may say that something stops it, before you are asked" value={s.limit_reports ?? 3} min={1} onChange={(v) => setS({ ...s, limit_reports: num(v, 3) })} />
+          </div>
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border px-4 py-2.5">
+            <div className="min-w-48 flex-1">
+              <div className="text-[13px] font-medium">Final check of split work</div>
+              <div className="text-[11.5px] text-muted-foreground">
+                {s.parent_check === 'focused' ? "Checks what the parts' own checks don't show, and whether the parts fit together. Quicker and cheaper." : 'Checks every requirement again, also what was checked in the parts. The most careful.'}
+              </div>
+            </div>
+            <Select value={s.parent_check ?? 'full'} onValueChange={(v) => setS({ ...s, parent_check: v as Settings['parent_check'] })}>
+              <SelectTrigger size="sm" className="w-44" aria-label="Final check of split work">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="full">Everything again</SelectItem>
+                <SelectItem value="focused">Only what is new</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </Group>
 
@@ -182,7 +200,7 @@ export function SettingsView() {
           </div>
         </Group>
 
-        <Group title="Connectors" description="Which of your Claude connectors leaf units may use. None are on by default: each one adds to the cost of every call.">
+        <Group title="Connectors" description="Which of your Claude connectors workers may use. None are on by default: each one adds to the cost of every call.">
           <div className="space-y-2" data-testid="connectors">
             {allowed.length === 0 ? (
               <div className="rounded-xl border border-dashed px-4 py-4 text-[12.5px] text-muted-foreground">No connectors. Units work with files and the web only.</div>

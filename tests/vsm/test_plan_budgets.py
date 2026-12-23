@@ -93,7 +93,7 @@ async def test_a_design_over_budget_shows_the_grants_and_keeps_the_estimates(cos
     r = ScriptedRunner().add("first structure", fs).add("first structure (replan)", fs)
     out = (await driver(S3IntakeDriver).handle(ev.AnalysisRecorded(**at(unit_id="u-root"), analysis=INTAKE_ANALYSIS),
                                                intake_view(identity=IDENTITY), r))[-1]
-    assert r.purposes() == calls and [w.code for w in out.warnings] == [code]
+    assert r.purposes() == [*calls, "weigh split"] and [w.code for w in out.warnings] == [code]
     assert [c.budget.cost_usd for c in out.structure.children] == [u.grant.cost_usd for u in out.plan.units] == [grant, grant]
     assert all(c.estimate.expected.cost_usd == cost for c in out.structure.children) and all(u.reason for u in out.plan.units)
 
@@ -101,9 +101,9 @@ async def test_a_design_over_budget_shows_the_grants_and_keeps_the_estimates(cos
 async def test_a_first_structure_over_time_keeps_its_numbers_and_warns_on_the_design():
     r = ScriptedRunner().add("first structure", first_structure_split())  # Frontend waits for Backend: 2000 s
     view = intake_view(identity=IDENTITY).model_copy(update={"seconds_left": 1500})
-    (out,) = await driver(S3IntakeDriver).handle(ev.AnalysisRecorded(**at(unit_id="u-root"), analysis=INTAKE_ANALYSIS),
+    (_, out) = await driver(S3IntakeDriver).handle(ev.AnalysisRecorded(**at(unit_id="u-root"), analysis=INTAKE_ANALYSIS),
                                                  view, r)
-    assert r.purposes() == ["first structure"]
+    assert r.purposes() == ["first structure", "weigh split"]
     assert [c.budget.seconds for c in out.structure.children] == [1000, 1000]
     assert [w.code for w in out.warnings] == ["time"]
 
@@ -116,9 +116,9 @@ async def test_a_split_short_only_of_time_is_judged_and_can_be_approved(level):
     p = plan(budget(0.7, 50, 600), budget(0.7, 50, 600), waits={0: [1]}).model_copy(update={"unit_id": uid})
     r = ScriptedRunner().add("split analysis", ANALYSIS).add("judge split", verdict())
     out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id=uid), proposal=p), view, r)
-    for call in r.calls:
+    for call in r.calls[:2]:
         assert "Budget shortfall: none" in call.turn.prompt and "20 min" in call.turn.prompt and "11 min" in call.turn.prompt
-    assert out[1].verdict.verdict == Verdict.APPROVE
+    assert out[-1].verdict.verdict == Verdict.APPROVE
 
 
 @pytest.mark.parametrize("level", [1, 2])

@@ -42,10 +42,11 @@ class Always(ScriptedRunner):
 async def test_a_plan_that_is_not_feasible_goes_back_once_without_the_budget():
     r = Always(BIG)
     out = await design(r)
-    assert len(r.calls) == 2 and "isn't feasible" in r.calls[1].turn.prompt
+    assert len(r.calls) == 3 and "isn't feasible" in r.calls[1].turn.prompt
     assert r.calls[1].turn.purpose.endswith("(replan)")  # its cost counts towards the share for replanning
     for number in ("43.21", "787", "60.50", "17."):  # what there is, and what is missing
         assert all(number not in c.system + c.turn.prompt for c in r.calls), number
+    assert "no reason to switch between one worker and a split" in r.calls[1].turn.prompt  # the user decides about the money
     assert warned(out) and out.structure.children[0].estimate == estimate(60, 100)  # never cut to fit
 
 

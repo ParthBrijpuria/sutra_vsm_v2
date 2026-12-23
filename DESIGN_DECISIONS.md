@@ -52,11 +52,11 @@ Living log of the design interview. Each entry has the question, the options off
 ### Q8: What goes in a split proposal, and how does S3 judge it?
 - **Decision: accepted as recommended.** A proposal contains:
   - the child units, each with its own goal
-  - the reason for the split (which complexity driver justifies it)
+  - the reason for the split (which complexity driver justifies it; v0.2: the limit that stops one worker, and what the parts share, settled)
   - a budget request per child (v0.2: an estimate per child and of the unit's own work)
   - the commitments each child will deliver
   - the interfaces between children (S2 contracts)
-- The parent S3 can **approve, reject or counter** (for example, "two children, not four").
+- The parent S3 can **approve, reject or counter** (for example, "two children, not four"). *Updated in v0.2: instead of writing its own plan, it sends the plan back with what must change, at most twice in a row, and the unit proposes again.*
 
 ### Q9: How is recursion kept from running away?
 - _Re-asked in round 3. The first wording wasn't clear._
@@ -94,6 +94,7 @@ Living log of the design interview. Each entry has the question, the options off
 
 ### Q15: Fresh CLI call per turn, or a persistent session per agent?
 - **Decision: (a) a persistent CLI session per agent** (`--resume <session-id>`). The SQLite database stays the source of truth, so a broken session can be rebuilt from state.
+- **Updated in v0.2:** a worker that lost the thread can be replaced by a fresh one: a new session for the same unit, with a handover.
 
 ### Q16: What is each role allowed to do in the CLI?
 - **S2–S5:** mostly read-only tools. Write tools can be added where useful; that's fine for now.
@@ -113,6 +114,7 @@ Living log of the design interview. Each entry has the question, the options off
 
 ### Q20: When does an S1 decide its task is too big?
 - **Decision: on intake and mid-work, at the S1's own discretion.** If an S1 finds hidden complexity partway through, it can pause, keep what it has finished, and propose a split of the remaining work.
+- **Updated in v0.2:** one worker is the default, and difficulty is no reason to split. A worker that something stops says what (`report_limit`); its parent's S3 picks the simplest remedy, and a split is only one of them. It may still propose a split directly when it has a sound plan.
 
 ### Q21: What counts as an algedonic signal in v1?
 - **Decision: these five, with thresholds configurable in the organisation policy:**
@@ -141,6 +143,7 @@ Living log of the design interview. Each entry has the question, the options off
 
 ### Q25: How does S3 decide on a split proposal?
 - **Decision: (a), an LLM judgement against a fixed rubric**, with a score per factor, a verdict (approve, reject or counter) and a written reason, all logged.
+- **Updated in v0.2:** the rubric and its scores are gone. A split needs a limit that a split can solve (too much work, too much to see at once, too slow for what the user asked), no simpler remedy, and a sound plan. S3 then weighs the plan against one worker once more, with facts counted by code; no number decides. The first structure follows the same rule. A structure the user asked for is binding and isn't weighed.
 
 ### Q26: How does the organisation start?
 - **Decision: (a), top-down design first.** Identity is formed at the core (root S5: TASCOI and an identity statement). The root S4 lists activities and complexity drivers, the root S3 proposes the first S1 units, and contracts are signed. S1s then propose further splits bottom-up.
@@ -151,6 +154,7 @@ Living log of the design interview. Each entry has the question, the options off
 
 ### Q28: How do children's results become the parent's deliverable?
 - **Decision: accepted.** The parent's S3 integrates the children's outputs, the parent's S3* audits the result against the parent's contract, and gaps are sent back to the child responsible.
+- **Updated in v0.2:** the children's own checks are evidence for the parent's S3*, never a verdict. It checks everything again, or with the setting `parent_check: focused` in full only what those checks don't show and what crosses the parts. A fault in the plan itself goes to whoever decided it.
 
 ### Q29: What can the human do mid-run from the UI?
 - **Decision: (a) for v1.** Pause, resume or cancel the whole run or a single unit; approve or deny escalations; read any unit's contract, events and outputs.
@@ -309,6 +313,8 @@ An LLM is used only for conflicts in meaning.
   - 15% reserve per unit (v0.2: only when an estimate is missing, see Q31)
   - algedonic thresholds: budget below 10%, 3 audit failures in a row
   - outbound actions: ask, with "allow for this run" available
+  - v0.2: 3 reports of a limit per worker before the user is asked (`limit_reports`)
+  - v0.2: the check of a unit that split is full (`parent_check`: full or focused)
   - an editable organisation-policy text section
   - budget presets Small, Medium and Large
 - **The user must be able to change the default model for each role.**
@@ -381,7 +387,7 @@ Every branch of the design tree has been visited, and the design interview is co
   - **Start:** top-down. Intake questions, then the root S5 forms identity (TASCOI), the root S4 analyses activities, the root S3 proposes the first units, and the human approves.
   - **Every unit has the full S2–S5.** S2 is mostly code (dependency graph, interface registry, locks, decision board, publish/subscribe), with a Haiku check for conflicts in meaning.
   - **Leaves don't know their siblings exist**; they see only their contract, policy, inputs and expected outputs.
-- **Splitting:** an S1 proposes a split on intake or mid-work. Its parent S3 judges it against a fixed rubric (approve, reject or counter). Limits: maximum depth 3, cost and turns carved from the parent by estimate, beside what the parent protects (Q31), and one deadline for the whole project.
+- **Splitting:** an S1 proposes a split on intake or mid-work. Its parent S3 approves or rejects it, or sends the plan back to be corrected: only for a limit that a split can solve, and weighed against one worker (Q25). Limits: maximum depth 3, cost and turns carved from the parent by estimate, beside what the parent protects (Q31), and one deadline for the whole project.
 - **Quality:** acceptance criteria are fixed at contract time; S3* audits at every level. States are Working → Delivered → Accepted → Final, rejections travel down one level at a time, and rework is paid from leftovers and then the parent's shared contingency.
 - **Safety:** policy in three layers (organisation, goal, child), where a child can only narrow its parent's policy. The workspace is sandboxed by a hook. Outbound actions need approval (once, for this unit, or for this run). Five algedonic signals escalate to the human.
 - **UI** (Vite, React, Tailwind, shadcn/ui, React Flow):

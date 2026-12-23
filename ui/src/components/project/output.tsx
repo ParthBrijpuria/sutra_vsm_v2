@@ -497,7 +497,7 @@ export function DiffView({ text }: { text: string }) {
 
 function RunReport({ state, projectId }: { state: SutraState; projectId: string }) {
   const units = Object.values(state.units)
-  const splits = units.flatMap((u) => u.splits.map((s) => ({ u, s })))
+  const splits = units.flatMap((u) => u.splits.filter((s) => s.verdict && s.verdict.verdict !== 'reject').map((s) => ({ u, s })))
   const conflicts = Object.values(state.conflicts)
   const rework = state.rework
   const root = state.project.rootUnitId ? state.units[state.project.rootUnitId] : null
@@ -573,7 +573,6 @@ function RunReport({ state, projectId }: { state: SutraState; projectId: string 
                 <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-working" />
                 <span>
                   <span className="font-medium">{u.title}</span> split into {s.proposal.children.map((c) => c.title).join(', ')}: {firstSentence(s.proposal.reason)}
-                  {s.verdict && <span className="text-muted-foreground"> ({s.verdict.verdict})</span>}
                 </span>
               </li>
             ))}

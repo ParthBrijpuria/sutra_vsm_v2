@@ -17,7 +17,7 @@ import pytest
 
 from sutra.core.documents import (
     AcceptanceCriterion, Activity, ComplexityDriver, IdentityStatement, IntakeQuestion, IntakeQuestions,
-    InterfaceSpec, Policy, PolicyLayerKind, ProposedChild, S4Analysis, SplitProposal, Tascoi,
+    InterfaceSpec, Limit, Policy, PolicyLayerKind, ProposedChild, S4Analysis, SplitProposal, Tascoi,
 )
 from sutra.core.domain import BudgetBundle, ProjectStatus, UnitKind, UnitState
 from sutra.core.settings import Settings
@@ -43,7 +43,8 @@ IDENTITY = IdentityStatement(
 )
 ANALYSIS = S4Analysis(activities=[Activity(name="Backend", description="API"),
                                   Activity(name="Frontend", description="UI")],
-                      drivers=[ComplexityDriver.TECHNOLOGY], notes="The UI depends on the API")
+                      drivers=[ComplexityDriver.TECHNOLOGY], notes="The UI depends on the API",
+                      limits=[Limit(kind="too_much_work", evidence="Two systems to build")])
 DESIGN = FirstStructure(
     root_goal="A working expense app", root_acceptance=AC, split=True,
     structure=SplitProposal(
@@ -79,6 +80,7 @@ INTAKE_AND_DESIGN = [
     step("s5", ROOT, "identity", structured=j(IDENTITY)),
     step("s4", ROOT, "activities", structured=j(ANALYSIS)),
     step("s3", ROOT, "first structure", structured=j(DESIGN)),
+    step("s3", ROOT, "weigh split", structured={"divide": True, "left": "nearly all of it", "reason": "Little is shared"}),
 ]
 CHILD_IDENTITIES = [
     step("s5", ROOT, "child identity", structured=j(CHILD_POLICY)),

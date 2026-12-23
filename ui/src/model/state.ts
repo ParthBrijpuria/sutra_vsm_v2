@@ -19,6 +19,8 @@ import type {
   FollowUpClassification,
   IdentityStatement,
   IntakeQuestion,
+  LimitReported,
+  LimitDecided,
   InterfaceSpec,
   Policy,
   ProjectStatus,
@@ -26,6 +28,7 @@ import type {
   RubricVerdict,
   S4Analysis,
   SplitProposal,
+  SplitWeighing,
   UnitKind,
   UnitState,
 } from '@/contracts/types'
@@ -59,6 +62,12 @@ export interface BudgetRequestModel {
   event: BudgetRequested
   spent: Bundle
   decision: { granted: boolean; reason: string } | null
+}
+
+/** A worker saying what stops it. It waits until its parent (the root: itself) has decided. */
+export interface LimitReportModel {
+  event: LimitReported
+  decision: LimitDecided | null
 }
 
 export interface ActiveCall {
@@ -127,6 +136,8 @@ export interface UnitModel {
   estimates: { seq: number; estimate: ResourceEstimate; ownWork: boolean; spentBefore: Bundle }[]
   /** Its latest request for more budget. */
   request: BudgetRequestModel | null
+  /** What it reported as stopping it, oldest first. */
+  limitReports: LimitReportModel[]
   activeCalls: Record<string, ActiveCall>
   /** The unit's most recent failed call, until a later call of the same role succeeds. */
   lastFailure: { role: Role; purpose: string; error: string; seq: number; ts: string } | null
@@ -149,7 +160,7 @@ export interface UnitModel {
   /** Consecutive failed audits of this unit's deliverable. */
   failedAuditStreak: number
   reworkCount: number
-  splits: { seq: number; proposal: SplitProposal; midWork: boolean; verdict?: RubricVerdict; decidedBy?: string }[]
+  splits: { seq: number; proposal: SplitProposal; midWork: boolean; verdict?: RubricVerdict; decidedBy?: string; weighing?: SplitWeighing }[]
   integrations: { seq: number; summary: string }[]
   /** Every event that names this unit (seq list, for the unit's event timeline). */
   eventSeqs: number[]
@@ -287,6 +298,8 @@ export interface IntakeModel {
   contract: Contract | null
   /** Root S3's first structure; null when the root does the work itself. */
   structure: SplitProposal | null
+  /** One worker compared with that structure; null in old logs and when there was nothing to compare. */
+  weighing: SplitWeighing | null
   /** Who gets what if it is approved unchanged; null in old logs and without an estimate. */
   plan: DesignPlan | null
   designSeq: number | null
@@ -363,6 +376,7 @@ export function emptyState(projectId = ''): SutraState {
       analysis: null,
       contract: null,
       structure: null,
+      weighing: null,
       plan: null,
       designSeq: null,
       warnings: null,

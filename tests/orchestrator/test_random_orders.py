@@ -14,7 +14,7 @@ from sutra.core import events as e
 from sutra.core.documents import Conflict
 from sutra.core.domain import ProjectStatus, Role
 from sutra.core.protocols import AgentResult
-from sutra.mcp.handlers import ToolContext
+from sutra.mcp.handlers import ToolContext, ToolError
 from sutra.orchestrator.demo import DemoRunner
 
 from .test_steering import ONE, TWO, Run, Steered, until
@@ -41,8 +41,12 @@ class Shaky(Steered):
             return AgentResult(ok=False, session_id=spec.session_id, error="cancelled")
         if (spec.unit_id, turn.purpose) == (ONE, "start work"):
             kid = {"goal": "g", "acceptance": [{"id": "a1", "description": "d"}]}
-            await self.tools.call(ToolContext(project_id="p", unit_id=ONE, role=Role.LEAF), "propose_split", {
-                "reason": "two jobs", "driver": "kind", "children": [{**kid, "title": "Left"}, {**kid, "title": "Right"}]})
+            try:
+                await self.tools.call(ToolContext(project_id="p", unit_id=ONE, role=Role.LEAF), "propose_split", {
+                    "limit": {"kind": "too_much_work", "evidence": "two jobs"}, "reason": "two jobs", "driver": "kind",
+                    "children": [{**kid, "title": "Left"}, {**kid, "title": "Right"}]})
+            except ToolError:  # a restart ran its first turn again after its work had passed: it ends the turn, as told
+                return AgentResult(ok=True, session_id=spec.session_id, structured={"status": "submitted", "note": ""})
             return AgentResult(ok=True, session_id=spec.session_id, structured={"status": "split_proposed", "note": ""})
         result = await DemoRunner.run_turn(self, spec, turn, resume=resume)
         match turn.purpose.removesuffix(" (repair)"):

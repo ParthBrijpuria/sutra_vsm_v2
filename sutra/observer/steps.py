@@ -43,12 +43,13 @@ OWN_STEP_TYPES = S2_TYPES | YOU_TYPES | {
     "rate_limit_paused", "rate_limit_resumed", "policy_violation_blocked"}
 MERGEABLE = {"unit_state_changed", "s2_message_posted", "interface_registered"}  # bursts on one unit merge
 NOISE = {"budget_consumed", "agent_call_started", "agent_call_finished"}  # never a code step on their own
-KEY_TYPES = {"split_proposed", "split_decided", "structure_written", "design_proposed", "design_decided",
+KEY_TYPES = {"split_proposed", "split_weighed", "split_decided", "limit_reported", "limit_decided",
+             "structure_written", "design_proposed", "design_decided",
              "deliverable_submitted", "audit_completed", "integration_completed", "rework_routed",
              "change_request_queued", "change_request_started", "follow_up_received", "intake_answered",
              "project_status_changed", "run_report_written", "failure_analysed", "deliverable_manifest_written"}
-DECISION_TYPES = {"split_decided", "rework_routed", "contract_signed", "audit_completed", "board_decision_posted",
-                  "conflict_resolved", "design_proposed", "identity_proposed", "analysis_recorded",
+DECISION_TYPES = {"split_weighed", "split_decided", "limit_decided", "rework_routed", "contract_signed", "audit_completed",
+                  "board_decision_posted", "conflict_resolved", "design_proposed", "identity_proposed", "analysis_recorded",
                   "follow_up_classified", "change_routed", "contract_reviewed", "child_identity_written"}
 
 
@@ -150,7 +151,13 @@ def event_title(state: ProjectState, ev: e.EventBase) -> str:
         case e.SplitProposed(proposal=p):
             return f"{t} proposed a split into {len(p.children)}"
         case e.SplitDecided(verdict=v):
-            return f"Split of {t}: {v.verdict.value}"
+            return f"Split of {t}: {'sent back to be corrected' if v.again else v.verdict.value}"
+        case e.SplitWeighed(weighing=w):
+            return f"Split of {t} compared with one worker: {'split' if w.divide else 'one worker'}"
+        case e.LimitReported(limit=limit):
+            return f"{t} reported a limit: {limit.kind.value.replace('_', ' ')}"
+        case e.LimitDecided(remedy=remedy):
+            return f"Limit of {t}: {remedy.value.replace('_', ' ')}"
         case e.StructureWritten(structure=p):
             return f"Structure written: {len(p.children)} units"
         case e.AuditCompleted(result=r):
@@ -328,7 +335,7 @@ def lane_of(state: ProjectState, step: Step, events: list[e.EventBase], level: s
         return "s4"
     if t in ("identity_proposed", "intake_questions_asked", "project_created"):
         return "s5"
-    if t in ("deliverable_submitted", "progress_reported", "deliverable_manifest_written"):
+    if t in ("deliverable_submitted", "progress_reported", "limit_reported", "deliverable_manifest_written"):
         return "work"
     return "s3"
 
@@ -461,6 +468,7 @@ def build_links(state: ProjectState, steps: Iterable[Step]) -> list[Link]:
     approvals: dict[str, int] = {}
     signals: dict[str, int] = {}
     proposals: dict[str, int] = {}
+    limits: dict[str, int] = {}
     review_requests: dict[int, int] = {}
     chains: dict[tuple[str, str], int] = {}  # (id kind, id) -> seq of the latest event with it
 
@@ -486,6 +494,10 @@ def build_links(state: ProjectState, steps: Iterable[Step]) -> list[Link]:
             case e.SplitDecided():
                 if (p := proposals.pop(ev.unit_id or "", None)) is not None:
                     link(p, str(q), "split")
+            case e.LimitReported(report_id=rid):
+                limits[rid] = q
+            case e.LimitDecided(report_id=rid):
+                link(limits.get(rid), str(q), "limit")
             case e.AlgedonicSignalRaised(signal_id=sid):
                 signals[sid] = q
             case e.ApprovalRequested(approval_id=aid, signal_id=sid):

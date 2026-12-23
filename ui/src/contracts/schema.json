@@ -243,7 +243,7 @@
           "type": "string"
         },
         "handles": {
-          "description": "The routed changes (seq of each change_routed) this turn takes up",
+          "description": "The routed changes and limit decisions (their seq) this turn takes up",
           "items": {
             "type": "integer"
           },
@@ -1006,6 +1006,12 @@
           },
           "title": "Rework For",
           "type": "array"
+        },
+        "plan_fault": {
+          "default": "",
+          "description": "On failure, only when the work follows what was planned or agreed (the contract, the split, a shared agreement, a decision) and that itself is wrong: what it says, and what the original requirement or the user says instead",
+          "title": "Plan Fault",
+          "type": "string"
         },
         "could_be_better": {
           "description": "Up to three changes that would most improve the result for its reader, the most valuable first, even when it passes. Each is one line the user could send as a request",
@@ -2728,6 +2734,16 @@
           "not_asked": true,
           "title": "Accepted",
           "type": "boolean"
+        },
+        "rests_on": {
+          "description": "Only in a focused check, for a criterion you didn't check yourself: the operational units whose own check it rests on",
+          "items": {
+            "description": "Stable unit id, e.g. 'u-root' or 'u-3f2a'",
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Rests On",
+          "type": "array"
         }
       },
       "required": [
@@ -3369,7 +3385,7 @@
       "description": "A user structure that can't be done as stated (decision 11), with its quick fixes.",
       "properties": {
         "code": {
-          "description": "too_few_units | too_deep | low_fit | differs | not_feasible | underfunded | time (old: scaled, budget_per_unit)",
+          "description": "too_few_units | too_deep | limit | differs | not_feasible | underfunded | time (old: low_fit, scaled, budget_per_unit)",
           "title": "Code",
           "type": "string"
         },
@@ -4574,6 +4590,252 @@
       "title": "JobSplit",
       "type": "object"
     },
+    "Limit": {
+      "additionalProperties": false,
+      "description": "What stops one worker from doing a job well. Difficulty, the number of requirements and how many of them are tied\ntogether are no limits by themselves.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/LimitKind"
+        },
+        "evidence": {
+          "description": "What in this job, or in the work so far, shows it: facts someone else can check, never a feeling or the budget",
+          "title": "Evidence",
+          "type": "string"
+        },
+        "threatens": {
+          "description": "Ids of the criteria it puts at risk; before there are ids, the requirement in a few words",
+          "items": {
+            "type": "string"
+          },
+          "title": "Threatens",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "evidence"
+      ],
+      "title": "Limit",
+      "type": "object"
+    },
+    "LimitDecided": {
+      "additionalProperties": false,
+      "description": "What is done about a reported limit (unit_id = the worker).",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "limit_decided",
+          "default": "limit_decided",
+          "title": "Type",
+          "type": "string"
+        },
+        "report_id": {
+          "title": "Report Id",
+          "type": "string"
+        },
+        "remedy": {
+          "$ref": "#/$defs/Remedy"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "guidance": {
+          "default": "",
+          "title": "Guidance",
+          "type": "string"
+        },
+        "decided_by": {
+          "description": "The unit whose S3 decided, or \"sutra\" when code did",
+          "title": "Decided By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "report_id",
+        "remedy",
+        "reason",
+        "decided_by"
+      ],
+      "title": "LimitDecided",
+      "type": "object"
+    },
+    "LimitFacts": {
+      "additionalProperties": false,
+      "description": "What the log says about a worker when it reports a limit. Counted by Sutra, never by the worker.",
+      "properties": {
+        "context_used": {
+          "default": 0,
+          "title": "Context Used",
+          "type": "integer"
+        },
+        "context_window": {
+          "default": 0,
+          "title": "Context Window",
+          "type": "integer"
+        },
+        "turns": {
+          "default": 0,
+          "title": "Turns",
+          "type": "integer"
+        },
+        "spent": {
+          "$ref": "#/$defs/BudgetBundle"
+        },
+        "expected": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BudgetBundle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "failed_checks": {
+          "default": 0,
+          "title": "Failed Checks",
+          "type": "integer"
+        },
+        "same_failure": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Same Failure",
+          "type": "array"
+        },
+        "files": {
+          "default": 0,
+          "title": "Files",
+          "type": "integer"
+        },
+        "refused_before": {
+          "default": 0,
+          "title": "Refused Before",
+          "type": "integer"
+        }
+      },
+      "title": "LimitFacts",
+      "type": "object"
+    },
+    "LimitKind": {
+      "description": "What stops one worker. Only the first three can be a reason to split.",
+      "enum": [
+        "too_much_work",
+        "too_much_at_once",
+        "too_slow",
+        "missing_information",
+        "missing_tool",
+        "wrong_requirement",
+        "short_budget",
+        "repeated_failure",
+        "lost_thread"
+      ],
+      "title": "LimitKind",
+      "type": "string"
+    },
+    "LimitReported": {
+      "additionalProperties": false,
+      "description": "A worker says what stops it, not what structure it wants. It waits until its parent decides (the root: itself).",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "limit_reported",
+          "default": "limit_reported",
+          "title": "Type",
+          "type": "string"
+        },
+        "report_id": {
+          "title": "Report Id",
+          "type": "string"
+        },
+        "limit": {
+          "$ref": "#/$defs/Limit"
+        },
+        "done": {
+          "title": "Done",
+          "type": "string"
+        },
+        "left": {
+          "title": "Left",
+          "type": "string"
+        },
+        "tried": {
+          "default": "",
+          "description": "What the worker already tried against it",
+          "title": "Tried",
+          "type": "string"
+        },
+        "facts": {
+          "$ref": "#/$defs/LimitFacts"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "report_id",
+        "limit",
+        "done",
+        "left"
+      ],
+      "title": "LimitReported",
+      "type": "object"
+    },
     "NewProjectRequest": {
       "additionalProperties": false,
       "properties": {
@@ -5441,6 +5703,20 @@
       "title": "ReclassifyRequest",
       "type": "object"
     },
+    "Remedy": {
+      "description": "What to do about a limit, the simplest first.",
+      "enum": [
+        "go_on",
+        "guide",
+        "fresh_worker",
+        "budget",
+        "review_contract",
+        "ask_user",
+        "split"
+      ],
+      "title": "Remedy",
+      "type": "string"
+    },
     "ReserveDrawn": {
       "additionalProperties": false,
       "properties": {
@@ -5678,6 +5954,12 @@
           "description": "What the sending unit must fix itself when it assembles again",
           "title": "Fix Here",
           "type": "string"
+        },
+        "agreed": {
+          "default": "",
+          "description": "What the sending unit decided for all its parts; it stands above what its plan settled",
+          "title": "Agreed",
+          "type": "string"
         }
       },
       "required": [
@@ -5790,8 +6072,15 @@
           "$ref": "#/$defs/Verdict"
         },
         "reason": {
+          "description": "A short explanation in plain words; in a reject also what the unit does instead",
           "title": "Reason",
           "type": "string"
+        },
+        "again": {
+          "default": false,
+          "description": "Only in a reject: the split is right but its plan isn't. The unit corrects the plan as the reason says and proposes again",
+          "title": "Again",
+          "type": "boolean"
         },
         "counter": {
           "anyOf": [
@@ -5803,7 +6092,7 @@
             }
           ],
           "default": null,
-          "description": "Required when verdict is counter"
+          "not_asked": true
         },
         "top_up": {
           "anyOf": [
@@ -6026,6 +6315,38 @@
           ],
           "default": null
         },
+        "limits": {
+          "description": "What stops one worker from doing the job well. Empty when nothing does: the normal case",
+          "items": {
+            "$ref": "#/$defs/Limit"
+          },
+          "title": "Limits",
+          "type": "array"
+        },
+        "remedy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Remedy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The simplest thing that deals with the limits; go_on when there are none"
+        },
+        "alone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceEstimate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What one worker needs for the whole job, or for what is left of it, also when you advise a split"
+        },
         "notes": {
           "default": "",
           "title": "Notes",
@@ -6126,6 +6447,23 @@
           "maximum": 5,
           "minimum": 0,
           "title": "Improve Rounds",
+          "type": "integer"
+        },
+        "parent_check": {
+          "default": "full",
+          "description": "How a unit that split is checked against its own criteria: everything again from the evidence, or in full only what its parts' checks don't show and what crosses between them",
+          "enum": [
+            "full",
+            "focused"
+          ],
+          "title": "Parent Check",
+          "type": "string"
+        },
+        "limit_reports": {
+          "default": 3,
+          "description": "Reports of a limit one worker may make before a person is asked",
+          "minimum": 1,
+          "title": "Limit Reports",
           "type": "integer"
         },
         "observer_cap_usd": {
@@ -6300,6 +6638,24 @@
           "title": "Order",
           "type": "string"
         },
+        "limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Limit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What stops one worker: the reason to split at all"
+        },
+        "settled": {
+          "default": "",
+          "description": "The decisions several parts share, made now and written out (the exact names, formats, rules, choices), not that they were made: this text goes into every part's contract. Empty when they share nothing",
+          "title": "Settled",
+          "type": "string"
+        },
         "children": {
           "items": {
             "$ref": "#/$defs/ProposedChild"
@@ -6418,6 +6774,136 @@
       "title": "SplitProposed",
       "type": "object"
     },
+    "SplitWeighed": {
+      "additionalProperties": false,
+      "description": "A split was compared with one worker after its plan was made (unit_id = the unit that would split).",
+      "properties": {
+        "seq": {
+          "default": 0,
+          "description": "Assigned by the event store on append",
+          "title": "Seq",
+          "type": "integer"
+        },
+        "ts": {
+          "format": "date-time",
+          "title": "Ts",
+          "type": "string"
+        },
+        "project_id": {
+          "title": "Project Id",
+          "type": "string"
+        },
+        "unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit Id"
+        },
+        "type": {
+          "const": "split_weighed",
+          "default": "split_weighed",
+          "title": "Type",
+          "type": "string"
+        },
+        "weighing": {
+          "$ref": "#/$defs/SplitWeighing"
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Limit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The limit the split answers: the plan's own, or else S4's"
+        },
+        "decided_by": {
+          "title": "Decided By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ts",
+        "project_id",
+        "weighing",
+        "decided_by"
+      ],
+      "title": "SplitWeighed",
+      "type": "object"
+    },
+    "SplitWeighing": {
+      "additionalProperties": false,
+      "description": "A split looked at again once its plan exists: is what the plan leaves open still worth dividing?",
+      "properties": {
+        "divide": {
+          "description": "False when settling what the parts share already did most of the job, or when what the split buys isn't worth what it adds",
+          "title": "Divide",
+          "type": "boolean"
+        },
+        "left": {
+          "description": "One line: what is still to be done once the shared decisions are made, and how much of the job that is",
+          "title": "Left",
+          "type": "string"
+        },
+        "buys": {
+          "default": "",
+          "description": "One line: what the user gets for what the split costs more",
+          "title": "Buys",
+          "type": "string"
+        },
+        "reason": {
+          "description": "One plain line a person reads",
+          "title": "Reason",
+          "type": "string"
+        },
+        "alone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BudgetBundle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "not_asked": true
+        },
+        "divided": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BudgetBundle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "not_asked": true
+        },
+        "extra_calls": {
+          "default": 0,
+          "not_asked": true,
+          "title": "Extra Calls",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "divide",
+        "left",
+        "reason"
+      ],
+      "title": "SplitWeighing",
+      "type": "object"
+    },
     "StreamMessage": {
       "additionalProperties": false,
       "properties": {
@@ -6484,6 +6970,8 @@
                   "integration_completed": "#/$defs/IntegrationCompleted",
                   "interface_published": "#/$defs/InterfacePublished",
                   "interface_registered": "#/$defs/InterfaceRegistered",
+                  "limit_decided": "#/$defs/LimitDecided",
+                  "limit_reported": "#/$defs/LimitReported",
                   "policy_violation_blocked": "#/$defs/PolicyViolationBlocked",
                   "progress_reported": "#/$defs/ProgressReported",
                   "project_cancelled": "#/$defs/ProjectCancelled",
@@ -6502,6 +6990,7 @@
                   "shortage_accepted": "#/$defs/ShortageAccepted",
                   "split_decided": "#/$defs/SplitDecided",
                   "split_proposed": "#/$defs/SplitProposed",
+                  "split_weighed": "#/$defs/SplitWeighed",
                   "structure_written": "#/$defs/StructureWritten",
                   "unit_blocked": "#/$defs/UnitBlocked",
                   "unit_created": "#/$defs/UnitCreated",
@@ -6583,7 +7072,16 @@
                   "$ref": "#/$defs/SplitProposed"
                 },
                 {
+                  "$ref": "#/$defs/SplitWeighed"
+                },
+                {
                   "$ref": "#/$defs/SplitDecided"
+                },
+                {
+                  "$ref": "#/$defs/LimitReported"
+                },
+                {
+                  "$ref": "#/$defs/LimitDecided"
                 },
                 {
                   "$ref": "#/$defs/BudgetRequested"
@@ -7608,6 +8106,8 @@
           "integration_completed": "#/$defs/IntegrationCompleted",
           "interface_published": "#/$defs/InterfacePublished",
           "interface_registered": "#/$defs/InterfaceRegistered",
+          "limit_decided": "#/$defs/LimitDecided",
+          "limit_reported": "#/$defs/LimitReported",
           "policy_violation_blocked": "#/$defs/PolicyViolationBlocked",
           "progress_reported": "#/$defs/ProgressReported",
           "project_cancelled": "#/$defs/ProjectCancelled",
@@ -7626,6 +8126,7 @@
           "shortage_accepted": "#/$defs/ShortageAccepted",
           "split_decided": "#/$defs/SplitDecided",
           "split_proposed": "#/$defs/SplitProposed",
+          "split_weighed": "#/$defs/SplitWeighed",
           "structure_written": "#/$defs/StructureWritten",
           "unit_blocked": "#/$defs/UnitBlocked",
           "unit_created": "#/$defs/UnitCreated",
@@ -7707,7 +8208,16 @@
           "$ref": "#/$defs/SplitProposed"
         },
         {
+          "$ref": "#/$defs/SplitWeighed"
+        },
+        {
           "$ref": "#/$defs/SplitDecided"
+        },
+        {
+          "$ref": "#/$defs/LimitReported"
+        },
+        {
+          "$ref": "#/$defs/LimitDecided"
         },
         {
           "$ref": "#/$defs/BudgetRequested"

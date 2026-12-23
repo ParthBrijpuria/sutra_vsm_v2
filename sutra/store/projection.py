@@ -19,6 +19,7 @@ from sutra.core.accounts import Accounts
 from sutra.store.session_ids import session_id
 from sutra.core.documents import (
     MessageAttachments,
+    Remedy,
     BoardDecision,
     ChangeRoute,
     Conflict,
@@ -163,6 +164,8 @@ class ProjectState:
         self.analyses: dict[str, S4Analysis] = {}
         self.pending_splits: dict[str, e.SplitProposed] = {}
         self.budget_requests: dict[str, e.BudgetRequested] = {}  # pending, by the worker that asked
+        self.limit_reports: dict[str, e.LimitReported] = {}  # pending, by the worker that reported
+        self.fresh_workers: dict[str, int] = {}  # how many times a new session took over a worker's job
         self.split_verdicts: dict[str, RubricVerdict] = {}
         self.cancelled_units: set[str] = set()
 
@@ -283,6 +286,10 @@ class ProjectState:
         if unit is None or role == Role.LEAF or unit.kind == UnitKind.VIABLE or unit.parent_id is None:
             return unit_id
         return unit.parent_id
+
+    def session_of(self, unit_id: str, role: Role | str) -> str:
+        """The CLI session this function of the unit works in now."""
+        return session_id(self._project().id, unit_id, role, self.fresh_workers.get(unit_id, 0) if role == Role.LEAF else 0)
 
     def awaiting_identity(self, unit_id: str) -> bool:
         """A child unit can't take its first leaf turn until its parent's S5 has written its identity."""
@@ -495,6 +502,18 @@ class ProjectState:
         if uid in self.budget_requests and self.budget_requests[uid].request_id == ev.request_id:
             del self.budget_requests[uid]
 
+    def _on_limit_reported(self, ev: e.LimitReported) -> None:
+        self.limit_reports[self._unit_id(ev)] = ev
+
+    def _on_limit_decided(self, ev: e.LimitDecided) -> None:
+        uid = self._unit_id(ev)
+        if uid not in self.limit_reports or self.limit_reports[uid].report_id != ev.report_id:
+            return
+        del self.limit_reports[uid]
+        if ev.remedy == Remedy.FRESH_WORKER:
+            self.fresh_workers[uid] = self.fresh_workers.get(uid, 0) + 1
+            self.sessions.discard((uid, str(Role.LEAF)))
+
     def _on_split_decided(self, ev: e.SplitDecided) -> None:
         uid = self._unit_id(ev)
         self.pending_splits.pop(uid, None)
@@ -626,8 +645,8 @@ class ProjectState:
 
     def _on_agent_call_finished(self, ev: e.AgentCallFinished) -> None:
         started = self.calls_in_flight.pop(ev.call_id, None)
-        if started is not None and started.session_id != session_id(ev.project_id, ev.unit_id or "", ev.role):
-            return  # a one-off session (AgentTurn.ephemeral): never the (unit, role) session, never resumed
+        if started is not None and started.session_id != self.session_of(ev.unit_id or "", ev.role):
+            return  # a one-off session (AgentTurn.ephemeral) or the one a fresh worker replaced: never resumed
         # The CLI creates the session as soon as a turn runs; a call cut off by a restart may have created it too.
         if ev.unit_id and (ev.ok or ev.turns > 0 or (started and ev.error.startswith("interrupted"))):
             self.sessions.add((ev.unit_id, str(ev.role)))

@@ -260,6 +260,8 @@ const DEFAULT_SETTINGS: Settings = {
   question_budget: { cost_usd: 0.5, turns: 20, seconds: 300 },
   call_retries: 2,
   improve_rounds: 2,
+  parent_check: 'full',
+  limit_reports: 3,
 }
 
 /** Files the server won't open in the default app, because opening them would run them. */

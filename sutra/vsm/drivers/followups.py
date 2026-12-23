@@ -42,7 +42,7 @@ from sutra.vsm.drivers.base import BaseDriver
 from sutra.vsm.history import Tree, unit_budget
 from sutra.vsm.lifecycle import all_in, basefn, waits_for_stopped
 from sutra.vsm.report import write_run_report
-from sutra.vsm.requirements import unknown_ids
+from sutra.vsm.requirements import settled_text, unknown_ids
 from sutra.vsm.rubric import joint_criteria, process_criteria, slug, titled
 from sutra.vsm.summary import collect, project_summary
 
@@ -211,7 +211,7 @@ class ChangeDriver(BaseDriver):
         plan = await self.decide(runner, view, "route_change", ChangePlan, purpose="route change", check=check,
                                  advise=advise,
                                  change_request=change, analysis=render.doc(analysis), children=children, unit_id=me,
-                                 contract=render.contract(view.contract))
+                                 contract=render.contract(view.contract) + settled_text(view.history, me))
         extra = part_budgets(plan, tree, view.history, view.budget.available,
                              {k: c.budget for k, c in view.child_contracts.items()})
         out: list = [ev.AnalysisRecorded(**base(me), analysis=analysis.model_copy(

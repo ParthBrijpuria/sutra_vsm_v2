@@ -7,6 +7,7 @@ import type { Role } from '@/contracts/types'
 import { FRESH_EVENTS, ROLE_INFO, ROLE_ORDER, ancestry, pendingCount, roleView, type RoleView, type Tone } from '@/model/vsm'
 import type { ApprovalModel, SutraState } from '@/model/state'
 import { FileChip } from '@/components/common/file-chip'
+import { awaitsDecision } from '@/model/fold'
 import { STATE_LABEL } from '@/model/labels'
 import { cn } from '@/lib/utils'
 import { SplitBadge } from '@/components/project/split-card'
@@ -339,11 +340,11 @@ export const BandNode = memo(function BandNode({ data }: NodeProps<BandNodeT>) {
 
 // ------------------------------------------------------------------ the Workers frame and the Environment strip
 
-/** "2 workers", or "3 units, 1 viable" once some have split. */
+/** "2 workers", or "3 units, 1 split further" once some have split. */
 export function workersLabel(count: number, viable: number): string {
   if (!count) return 'this unit does the work itself'
   if (!viable) return `${count} ${count === 1 ? 'worker' : 'workers'}`
-  return `${count} ${count === 1 ? 'unit' : 'units'}, ${viable} viable`
+  return `${count} ${count === 1 ? 'unit' : 'units'}, ${viable} split further`
 }
 
 export const FrameNode = memo(function FrameNode({ data }: NodeProps<FrameNodeT>) {
@@ -447,7 +448,7 @@ export const ChildNode = memo(function ChildNode({ data }: NodeProps<ChildNodeT>
   const color = failed ? 'var(--state-failed)' : waiting ? 'var(--state-blocked)' : STATE_COLOR[u.state]
   const below = u.children.length
   const code = unitCode(state, u.id)
-  const stateText = preview ? 'Planned' : failed ? 'Failed' : u.cancelled ? 'Cancelled' : u.held ? 'Needs your note' : waiting ? 'Waiting on you' : u.blockedOn ? 'Waiting for another unit' : STATE_LABEL[u.state]
+  const stateText = preview ? 'Planned' : failed ? 'Failed' : u.cancelled ? 'Cancelled' : u.held ? 'Needs your note' : waiting ? 'Waiting on you' : u.blockedOn ? 'Waiting for another unit' : awaitsDecision(u) ? 'Waiting for a decision' : STATE_LABEL[u.state]
   return (
     <motion.div
       className="relative flex flex-col items-center"

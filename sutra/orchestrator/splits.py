@@ -70,11 +70,12 @@ def child_events(state: ProjectState, parent_id: str, children: list[ProposedChi
                  taken: set[str], interfaces: list[InterfaceSpec] | None = None,
                  planned: list[tuple[ProposedChild, str]] | None = None, *, by: tuple[str, Role], reason: str,
                  fallback: float, extra: BudgetBundle | None = None, own_work: ResourceEstimate | None = None,
+                 notes: str = "",
                  ) -> tuple[list[e.EventBase], dict[str, str]]:
     """BudgetPlanned, then UnitCreated + EstimateRecorded (when it has one: `by` a unit's role, for `reason`) +
     BudgetAllocated + ContractSigned per child. Returns the events and the names map (see `plan_children`).
     `interfaces`, already naming unit ids, fill in each contract's provides and consumes. `extra`: what the parent gets
-    for this first. Without its own estimate it keeps `fallback` of what it has."""
+    for this first. Without its own estimate it keeps `fallback` of what it has. `notes` go into every contract."""
     pid = state.project.id
     parent = state.units[parent_id]
     names: dict[str, str] = {}
@@ -108,8 +109,13 @@ def child_events(state: ProjectState, parent_id: str, children: list[ProposedChi
                                      reserve=BudgetBundle.zero()))
         out.append(e.ContractSigned(ts=ts, project_id=pid, unit_id=uid, contract=Contract(
             id=f"k-{uid}", unit_id=uid, goal=child.goal, reader=child.reader, acceptance=child.acceptance, budget=budget,
-            provides=list(child.provides), consumes=list(child.consumes), inputs=list(child.inputs))))
+            provides=list(child.provides), consumes=list(child.consumes), inputs=list(child.inputs), notes=notes)))
     return out, names
+
+
+def first_notes(state: ProjectState, unit_id: str) -> str:
+    """What the plans above a unit settled, as its first contract has it. That holds for its own parts too."""
+    return next((x.contract.notes for x in state.history if isinstance(x, e.ContractSigned) and x.unit_id == unit_id), "")
 
 
 def split_events(state: ProjectState, proposal: SplitProposal, ts: datetime, by: tuple[str, Role] | None = None, *,
@@ -126,7 +132,7 @@ def split_events(state: ProjectState, proposal: SplitProposal, ts: datetime, by:
     interfaces = [_rewrite(spec, names, parent_path) for spec in proposal.interfaces]
     created, _ = child_events(state, parent_id, list(proposal.children), ts, taken, interfaces, planned,
                               by=by, reason=proposal.reason, fallback=fallback, extra=extra,
-                              own_work=proposal.own_work)
+                              own_work=proposal.own_work, notes="\n\n".join(filter(None, [first_notes(state, parent_id), proposal.handed_on()])))
     if proposal.own_work is not None:
         out.append(e.EstimateRecorded(ts=ts, project_id=state.project.id, unit_id=parent_id, estimate=proposal.own_work,
                                       own_work=True, by_unit_id=by[0], by_role=by[1], reason=proposal.reason,

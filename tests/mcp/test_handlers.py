@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from sutra.core import events as ev
-from sutra.core.documents import Policy, PolicyLayerKind
+from sutra.core.documents import Policy, PolicyLayerKind, RubricVerdict, Verdict
 from sutra.core.domain import Role
 from sutra.core.tools import ROLE_TOOLS, TOOL_INPUTS
 from sutra.mcp.handlers import SutraToolHandlers, ToolContext, ToolError
@@ -78,26 +78,40 @@ def child(title):
             "budget": {"cost_usd": 0.5, "turns": 10, "seconds": 60}}
 
 
+LIMIT = {"kind": "too_much_work", "evidence": "two whole jobs"}
+
+
 async def test_propose_split(env):
     store, h = env
-    await h.call(ctx(), "propose_split", {"reason": "big", "driver": "technology", "children": [child("x"), child("y")]})
+
+    async def decided():
+        await store.append(ev.SplitDecided(ts=T, project_id=P, unit_id="u-a", decided_by="u-root", verdict=RubricVerdict(
+            verdict=Verdict.REJECT, reason="r")))
+
+    await h.call(ctx(), "propose_split", {"limit": LIMIT, "reason": "big", "driver": "technology", "children": [child("x"), child("y")]})
     e = store.all(P)[-1]
     assert e.type == "split_proposed" and e.proposal.unit_id == "u-a" and not e.mid_work
+    with pytest.raises(ToolError, match="Your split proposal isn't decided yet"):  # else both would be carried out
+        await h.call(ctx(), "propose_split", {"limit": LIMIT, "reason": "big", "driver": "technology", "children": [child("x"), child("y")]})
+    await decided()
     await h.call(ctx(), "report_progress", {"text": "started"})
-    await h.call(ctx(), "propose_split", {"reason": "big", "driver": "market", "children": [child("x"), child("y")]})
+    await h.call(ctx(), "propose_split", {"limit": LIMIT, "reason": "big", "driver": "market", "children": [child("x"), child("y")]})
     assert store.all(P)[-1].mid_work
+    await decided()
     iface = {"id": "i-api", "name": "API", "description": "d", "path": "units/root/_interfaces/i-api/api.json",
              "provider": "be", "consumers": ["fe"]}
     if "interfaces" in TOOL_INPUTS["propose_split"].model_fields:
-        await h.call(ctx(), "propose_split", {"reason": "big", "driver": "market", "children": [child("x"), child("y")],
-                                              "interfaces": [iface]})
+        await h.call(ctx(), "propose_split", {"limit": LIMIT, "reason": "big", "driver": "market",
+                                              "children": [child("x"), child("y")], "interfaces": [iface]})
         assert store.all(P)[-1].proposal.interfaces[0].id == "i-api"
+        await decided()
     # v0.2: the axis is an open name, not one of four
-    await h.call(ctx(), "propose_split", {"reason": "big", "driver": "reading level", "order": "both at once",
+    await h.call(ctx(), "propose_split", {"limit": LIMIT, "reason": "big", "driver": "reading level", "order": "both at once",
                                           "children": [child("x"), child("y")]})
     assert store.all(P)[-1].proposal.driver == "reading level" and store.all(P)[-1].proposal.order == "both at once"
+    await decided()
     with pytest.raises(ToolError):
-        await h.call(ctx(), "propose_split", {"reason": "big", "driver": "market", "children": [child("x")]})
+        await h.call(ctx(), "propose_split", {"limit": LIMIT, "reason": "big", "driver": "market", "children": [child("x")]})
 
 
 async def test_post_to_s2_with_decision_goes_to_parent_board(env):
@@ -242,7 +256,7 @@ async def _project_with_workspace(store, ws):
         goal_brief=Policy(kind=PolicyLayerKind.GOAL_BRIEF), organisation_policy=Policy(kind=PolicyLayerKind.ORGANISATION)))
 
 
-SPLIT = {"reason": "big", "driver": "technology", "children": [child("x"), child("y")]}
+SPLIT = {"limit": LIMIT, "reason": "big", "driver": "technology", "children": [child("x"), child("y")]}
 
 
 @pytest.mark.parametrize("setup,expected", [
@@ -310,3 +324,49 @@ async def test_a_budget_request_is_worked_out_from_the_new_estimate(env, low, ex
     [e] = request
     assert (e.amount.cost_usd, e.amount.turns) == asked and (e.least.cost_usd, e.least.turns) == least
     assert e.done == "two of five" and e.if_refused == "three are missing" and e.estimate == recorded.estimate
+
+
+async def test_a_reported_limit_gets_its_facts_from_the_log_and_is_answered_first(env, tmp_path):
+    store, h = env
+    await _project_with_workspace(store, tmp_path)
+    out = tmp_path / "units" / "root" / "a" / "output"
+    out.mkdir(parents=True)
+    (out / "x.md").write_text("x")
+    await store.append(ev.AgentCallFinished(ts=T, project_id=P, unit_id="u-a", call_id="c", role=Role.LEAF, ok=True, cost_usd=1,
+                                            turns=7, duration_ms=1, context_tokens=150_000, context_window=200_000))
+    said = {"limit": LIMIT, "done": "one", "left": "nine"}
+    await h.call(ctx(), "report_limit", said)
+    e = store.all(P)[-1]
+    assert (e.type, e.unit_id, e.done, e.left, e.limit.kind) == ("limit_reported", "u-a", "one", "nine", "too_much_work")
+    assert (e.facts.files, e.facts.turns, e.facts.context_used) == (1, 7, 150_000)
+    with pytest.raises(ToolError, match="facts"):  # never what the worker says
+        await h.call(ctx(), "report_limit", {**said, "facts": {"turns": 99}})
+    for tool, args in (("report_limit", said), ("propose_split", SPLIT)):
+        with pytest.raises(ToolError, match="End this turn"):
+            await h.call(ctx(), tool, args)
+    await store.append(ev.LimitDecided(ts=T, project_id=P, unit_id="u-a", report_id=e.report_id, remedy="split", reason="r", decided_by="u-root"))
+    await h.call(ctx(), "propose_split", {**SPLIT, "settled": "tabs"})
+    assert store.all(P)[-1].proposal.settled == "tabs"
+
+
+@pytest.mark.parametrize("limit", [None, {"kind": "short_budget", "evidence": "$1 left"}])
+async def test_a_split_without_a_reason_to_split_goes_back_once(env, limit):
+    store, h = env
+    with pytest.raises(ToolError, match="name what stops one worker"):
+        await h.call(ctx(), "propose_split", {**SPLIT, "limit": limit})
+    assert not store.all(P) or store.all(P)[-1].type != "split_proposed"
+    await h.call(ctx(), "propose_split", {**SPLIT, "limit": limit})
+    assert store.all(P)[-1].type == "split_proposed"
+
+
+async def test_work_that_passed_its_check_reports_no_limit(env):
+    """A notice can start a turn after the check: a report or a split then would open finished work again."""
+    store, h = env
+    at = {"ts": T, "project_id": P, "unit_id": "u-a"}
+    await store.append(ev.UnitStateChanged(**at, state="delivered"))
+    said = {"limit": LIMIT, "done": "all", "left": "nothing"}
+    for tool, args in (("report_limit", said), ("propose_split", SPLIT)):
+        with pytest.raises(ToolError, match="passed its check"):
+            await h.call(ctx(), tool, args)
+    await store.append(ev.UnitStateChanged(**at, state="working"))
+    await h.call(ctx(), "report_limit", said)

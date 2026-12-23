@@ -2,7 +2,7 @@
 
 A leaf works through its tools, and its driver can't see what a turn did: the view is a snapshot
 from before the turn. So the judgement runs after the turn's events are in. Every leaf turn ends
-with a marker event (`ProgressReported` "Leaf's report: [status] words", written by the job that
+with a marker event (`ProgressReported` "Worker's report: [status] words", written by the job that
 ran the turn). `LeafWatchDriver` wakes on that marker: an event is applied before the jobs it
 triggers are dispatched, so its view holds everything the turn did (tool events come before) and
 everything the leaf job returned with the marker (an escalation). It asks whether the unit still
@@ -11,7 +11,7 @@ owes a deliverable and is waiting on nothing:
 - it submitted a deliverable since its latest assignment (start, rework, change, rejected split,
   or a human's answer to an escalation): fine;
 - it only had to look at an input that changed after it delivered: Sutra submits its files again for it;
-- a split proposal is pending, S2 blocks it on an input, an approval it asked for is pending, or its
+- a split proposal, a budget request or a reported limit is pending, S2 blocks it on an input, an approval it asked for is pending, or its
   parent is reviewing its contract: fine, something will wake it;
 - otherwise it gets a `continue` turn that says plainly what's missing, up to LEAF_CONTINUES in a
   row; after that, or as soon as the leaf reports it is blocked, its parent's S3 reviews its contract
@@ -31,6 +31,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from sutra.core import events as ev
+from sutra.core import limits
 from sutra.core.changes import Changes
 from sutra.core.documents import Verdict
 from sutra.core.domain import ProjectStatus, Role, UnitKind, UnitState
@@ -39,7 +40,7 @@ from sutra.core.views import UnitRunner, UnitView
 from sutra.vsm.decisions import LeafOutcome, LeafStatus
 from sutra.vsm import attachments
 from sutra.vsm.drivers.base import BaseDriver
-from sutra.vsm.drivers.escalation import OPTIONS, STUCK_PREFIX, WORDS_PREFIX, escalate, is_marker, marker_words
+from sutra.vsm.drivers.escalation import DELIVER, OPTIONS, STUCK_PREFIX, WORDS_PREFIX, escalate, is_marker, marker_words
 from sutra.vsm.drivers.review import request_review, review_pending
 from sutra.vsm.history import Tree
 from sutra.vsm.manifest import manifest_help
@@ -74,7 +75,7 @@ def words_of(result: AgentResult, outcome: LeafOutcome | None) -> str:
     return " ".join(text.split())[:600] or "(it said nothing)"
 
 
-def after_turn(driver: BaseDriver, view: UnitView, result: AgentResult) -> list:
+def after_turn(driver: BaseDriver, view: UnitView, result: AgentResult, runner: UnitRunner) -> list:
     """Events after a leaf turn: the escalation at once when it says it is blocked, then always the
     turn-ended marker with the leaf's status and own words (what LeafWatchDriver wakes on)."""
     outcome = outcome_of(result)
@@ -84,6 +85,8 @@ def after_turn(driver: BaseDriver, view: UnitView, result: AgentResult) -> list:
     if outcome is not None and outcome.status == LeafStatus.BLOCKED:
         if awaiting_approval(words) and approval_corrections(view.history, view.unit.id) == 0:
             pass  # a misunderstanding, not a block: LeafWatch corrects it on the marker below
+        elif _reported(runner, view.unit.id):
+            pass  # what blocks it is what it reported: that is decided already
         elif platform_fault(words):  # a Sutra tool failed: a fault in Sutra, not in the contract
             out += escalate(driver, view, "This is a fault in Sutra, not a problem with the unit's contract: one of "
                                           f"Sutra's tools failed. What the unit reported: {words}",
@@ -94,12 +97,20 @@ def after_turn(driver: BaseDriver, view: UnitView, result: AgentResult) -> list:
     return out
 
 
+def _reported(runner: UnitRunner, me: str) -> bool:
+    """Whether the turn that just ended reported a limit (the driver's view is from before it)."""
+    now = getattr(runner, "view", None)  # the engine's runner only
+    last = next((e for e in reversed(now().history if now else []) if e.unit_id == me and (
+        isinstance(e, ev.LimitReported) or isinstance(e, ev.AgentCallStarted) and e.role == Role.LEAF)), None)
+    return isinstance(last, ev.LimitReported)
+
+
 # ------------------------------------------------------------ no tight loops (real s3 run 1)
 # A blocked unit's escalation, answered "continue" with no note, led to a review that escalated again, which
 # was answered the same way: 580 approval pairs in 3 minutes. An empty answer may move things on once; given
 # again with nothing changed since, the unit is held until a human gives a note or stops it.
 PLATFORM_TITLE = ": a Sutra tool failed"
-_TOOLS = ("propose_split", "submit_deliverable", "publish_interface", "post_to_s2", "raise_conflict",
+_TOOLS = ("report_limit", "request_budget", "propose_split", "submit_deliverable", "publish_interface", "post_to_s2", "raise_conflict",
           "report_progress", "check_manifest", "read_contract", "raise_signal", "request_approval")
 _FAULT = re.compile(r"\b(?:" + "|".join(_TOOLS) + r")\b[^.]{0,120}?\b(?:error|errors|errored|exception|failed|fails|"
                     r"crash(?:ed|es)?|traceback|broken)\b|\b(?:sutra|mcp) tool\b[^.]{0,60}?\b(?:error|failed|fails|"
@@ -131,7 +142,7 @@ async def correct_approval_wait(driver: BaseDriver, view: UnitView, runner: Unit
     result = await driver.act(runner, view, "approval", purpose=APPROVAL_PURPOSE, schema=OUTCOME_SCHEMA,
                               left=words or "(you didn't say)", outbound_rule=OUTBOUND_RULE,
                               situation=leaf_situation(view))
-    return after_turn(driver, view, result)
+    return after_turn(driver, view, result, runner)
 
 
 def platform_fault(words: str) -> bool:
@@ -145,6 +156,8 @@ def _changes(e, me: str) -> bool:
         case ev.DeliverableSubmitted() | ev.ContractSigned() | ev.UnitUnblocked() | ev.SplitDecided() \
                 | ev.BudgetRequestDecided() \
                 | ev.ChildIdentityWritten() | ev.UnitCreated() if e.unit_id == me:
+            return True
+        case ev.LimitDecided() if e.unit_id == me and e.decided_by != "sutra" and e.remedy not in limits.ELSEWHERE:
             return True
         case ev.UnitReleased() if e.unit_id == me and e.by == "note":
             return True
@@ -229,7 +242,8 @@ def _assignment(history, me: str, is_root: bool):
         elif isinstance(e, ev.ChangeRouted) and e.route.to_existing_child == me:
             latest, what = e, f"a change was routed to you:\n{e.route.reason}"
         elif isinstance(e, ev.SplitDecided) and e.unit_id == me and e.verdict.verdict == Verdict.REJECT:
-            latest, what = e, "your split proposal was rejected and you continue as one unit"
+            latest, what = e, ("your split plan was sent back to be corrected" if e.verdict.again
+                               else "your split proposal was rejected and you continue as one unit")
         elif isinstance(e, ev.UnitReleased) and e.unit_id == me and e.by == "note":
             latest, what = e, f"a human sent you a note: {e.note}"
         elif isinstance(e, ev.ApprovalResolved) and e.approval_id.startswith(f"{STUCK_PREFIX}{me}-") and e.approved:
@@ -254,6 +268,10 @@ def waiting_on(history, me: str, since: int) -> str | None:
     answered = max((e.seq for e in history if isinstance(e, ev.BudgetRequestDecided) and e.unit_id == me), default=0)
     if asked_for > answered:
         return "budget request pending"
+    if limits.waits_for(history, me) == limits.REPORT:
+        return "reported limit pending"
+    limit_answered = max((e.seq for e in history if isinstance(e, ev.LimitDecided) and e.unit_id == me
+                          and e.remedy not in limits.ELSEWHERE), default=0)
     blocked = max((e.seq for e in history if isinstance(e, ev.UnitBlocked) and e.unit_id == me), default=0)
     unblocked = max((e.seq for e in history if isinstance(e, ev.UnitUnblocked) and e.unit_id == me), default=0)
     if blocked > unblocked:
@@ -262,7 +280,7 @@ def waiting_on(history, me: str, since: int) -> str | None:
                 default=0)
     human = max((e.seq for e in history if isinstance(e, ev.ApprovalResolved) and e.approved
                  and e.approval_id.startswith(f"{STUCK_PREFIX}{me}-")), default=0)
-    if began < max(proposed and decided, asked_for and answered, blocked and unblocked, human):
+    if began < max(proposed and decided, asked_for and answered, limit_answered, blocked and unblocked, human):
         return "its next turn is due"  # the answer came before this turn's end was looked at, and starts one itself
     # a signal has already held this unit at the engine's gate, or lets it go on; its answer wakes nobody
     asked = {e.approval_id for e in history if isinstance(e, ev.ApprovalRequested) and e.unit_id == me
@@ -303,10 +321,10 @@ class LeafWatchDriver(BaseDriver):
             result = await self.act(runner, view, "guidance", purpose="human guidance", schema=OUTCOME_SCHEMA,
                                     note=event.note, situation=leaf_situation(view),
                                     attached=attachments.for_message(view.history, [], event.seq, held))
-            return after_turn(self, view, result)
+            return after_turn(self, view, result, runner)
         if isinstance(event, ev.ApprovalResolved):
-            if not event.approved or not event.approval_id.startswith(f"{STUCK_PREFIX}{me}-"):
-                return []  # "stop this unit": the human decided; nothing more from Sutra
+            if not event.approved or event.choice == DELIVER or not event.approval_id.startswith(f"{STUCK_PREFIX}{me}-"):
+                return []  # "stop this unit", or the files as they are: the human decided; nothing more from Sutra
             if not (event.note or "").strip():
                 request = next((e for e in view.history if isinstance(e, ev.ApprovalRequested)
                                 and e.approval_id == event.approval_id), None)
@@ -329,7 +347,7 @@ class LeafWatchDriver(BaseDriver):
                                     note=event.note or "(no note: try again)", situation=leaf_situation(view),
                                     attached=attachments.for_message(view.history, [event.approval_id], event.seq,
                                                                      asked))
-            return after_turn(self, view, result)
+            return after_turn(self, view, result, runner)
         if not (is_marker(event) and event.unit_id == me):
             return []
         if any(is_marker(e) and e.unit_id == me and e.seq > event.seq for e in view.history):
@@ -368,7 +386,7 @@ class LeafWatchDriver(BaseDriver):
             runner, view, "continue", purpose=CONTINUE_PURPOSE, schema=OUTCOME_SCHEMA,
             missing=f"You haven't called submit_deliverable since {what}",
             left=last_words or "(you didn't say)", tries_left=LEAF_CONTINUES - len(continues) - 1)
-        return after_turn(self, view, result)
+        return after_turn(self, view, result, runner)
 
 
 __all__ = ["HoldReleaseDriver", "hold", "is_held", "OPTIONS", "STUCK_PREFIX", "WORDS_PREFIX", "is_marker", "LEAF_CONTINUES", "LeafWatchDriver", "OUTCOME_SCHEMA", "after_turn", "escalate", "leaf_situation",

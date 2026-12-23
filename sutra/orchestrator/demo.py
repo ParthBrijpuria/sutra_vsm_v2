@@ -2,8 +2,8 @@
 
 Unlike Runtime's `FakeRunner`, which replays a fixed script, it answers each turn from its role
 and purpose and the project's event log, so whatever goal is typed in the UI runs to Ready:
-intake (one question, an identity, two activities), a first structure that splits the root into
-two children joined by one interface, child identities, leaf work, audits, integration and the
+intake (one question, an identity, two activities, what stops one worker), a first structure that splits the root into
+two children joined by one interface and is weighed against one worker, child identities, leaf work, audits, integration and the
 deliverable manifest, plus questions, change requests, rework and failure analysis.
 
 - Decision turns get a schema-valid answer. The turns VSM checks (audit, first structure, route
@@ -43,6 +43,8 @@ INTERFACE_ID = "i-notes"
 CHILD_SHARE = 0.3  # of the root's allocation, per child (two children fit in the 85% outside the reserve)
 
 
+LIMIT = {"kind": "too_much_work", "threatens": ["a1"],
+         "evidence": "Demo: the sources to gather and the result to write are each a whole job"}
 OUTPUT_DIR = "output"
 TICKER = f"{OUTPUT_DIR}/ticker.py"
 TICKER_CODE = "import time; [(print('tick', i, flush=True), time.sleep(0.25)) for i in range(40)]"
@@ -132,7 +134,8 @@ class DemoRunner:
                 return {"activities": [{"name": "Groundwork", "description": "Gather and outline"},
                                        {"name": "Deliverable", "description": "Write the result"}],
                         "axes": [{"name": "kind of work", "evidence": "Gathering and writing need different skills"}],
-                        "fit": {"chance": 60, "reason": "Demo: the research alone would fill one worker's attention"},
+                        "fit": {"chance": 60, "reason": "Demo: gathering and writing pull in different directions"},
+                        "limits": [LIMIT], "remedy": "split", "alone": f.alone(),
                         "notes": "Demo analysis.",
                         "affected_unit_ids": [c for c in f.children(f.unit_id)][:1]}
             case "first structure":
@@ -141,7 +144,8 @@ class DemoRunner:
                           else {"cost_usd": 0.5, "turns": 20, "seconds": 600})
                 return {"root_goal": goal, "root_acceptance": ac, "split": True, "structure": {
                     "unit_id": f.unit_id, "reason": "Groundwork and the deliverable are separate work",
-                    "driver": "technology", "kept": [a["id"] for a in ac], "interfaces": [{
+                    "driver": "kind of work", "limit": LIMIT, "settled": "The notes are JSON with one list, called notes",
+                    "kept": [a["id"] for a in ac], "interfaces": [{
                         "id": INTERFACE_ID, "name": "Notes", "description": "Outline for the deliverable",
                         "path": "notes.json", "provider": "groundwork", "consumers": ["deliverable"]}],
                     "children": [
@@ -175,6 +179,9 @@ class DemoRunner:
                         "suggestions": [{"title": "Try again smaller", "change_request": "Finish with a shorter result"}]}
             case "decision check":
                 return {"conflicts": False, "conflicting_ids": [], "description": "", "proposed_fix": ""}
+            case "weigh split":
+                return {"divide": True, "left": "Demo: all the gathering and all the writing",
+                        "buys": "Demo: each part gets a worker's full attention", "reason": "Demo: the parts share only the notes"}
             case "judge split":
                 return {"scores": [{"factor": x.value, "score": 3, "note": "demo"} for x in RubricFactor],
                         "verdict": "reject", "reason": "Demo: keep working as one unit"}
@@ -283,6 +290,12 @@ class Facts:
 
     def allocation(self, unit_id: str):
         return self.allocations.get(unit_id)
+
+    def alone(self) -> dict | None:
+        """One worker's estimate for the whole job: made up, like the children's."""
+        share = self.allocations.get(self.unit_id)
+        part = share.scaled(1.5 * CHILD_SHARE).model_dump(mode="json") if share is not None else None
+        return part and {"minimum": part, "expected": part, "high": part, "activities": [], "basis": "fallback"}
 
     def criteria(self, unit_id: str) -> list[str]:
         c = self.contracts.get(unit_id)

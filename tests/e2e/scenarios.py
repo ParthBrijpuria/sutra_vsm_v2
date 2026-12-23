@@ -20,7 +20,8 @@ from sutra.core.documents import RubricFactor
 from sutra.core.domain import BudgetBundle, ProjectStatus, UnitKind, UnitState
 
 from .harness import (
-    ESTIMATE, ROOT_CRITERIA, Scenario, audit, bundle, calls, child_policy, criterion, identity, manifest, purposes, step,
+    ESTIMATE, LIMIT, ROOT_CRITERIA, Scenario, audit, bundle, calls, child_policy, criterion, identity, manifest, purposes, step,
+    weighed,
 )
 
 ROOT = "u-root"
@@ -31,8 +32,9 @@ def _intake(question: str, ident: dict, activities: list[tuple[str, str]], drive
         step("s5", ROOT, "intake questions", structured={"questions": [{"question": question, "why": "scope"}]}),
         step("s5", ROOT, "identity", structured=ident),
         step("s4", ROOT, "activities", structured={
-            "activities": [{"name": n, "description": d} for n, d in activities], "drivers": drivers, "notes": ""}),
-        step("s3", ROOT, "first structure", structured=structure),
+            "activities": [{"name": n, "description": d} for n, d in activities], "drivers": drivers,
+            "limits": [LIMIT] if structure["split"] else [], "notes": ""}),
+        step("s3", ROOT, "first structure", structured=structure), *([weighed()] if structure["split"] else []),
     ]
 
 
@@ -267,6 +269,7 @@ S3_STRUCTURE = {
 QUIZ_AC = [S3_AC[2]]
 KEY_AC = [S3_AC[3]]
 MID_SPLIT = {
+    "limit": {"kind": "too_much_work", "evidence": "The deck alone filled a turn; two jobs of that size are left"},
     "reason": "The deck is done; the quiz and its answer key are separate jobs a fresh unit each does better",
     "driver": "technology",
     "keep_completed_work": "output/flashcards.csv is finished and stays as it is",
@@ -357,8 +360,8 @@ Ready.""",
         ]),
         step("s4", ROOT, "split analysis", structured={
             "activities": [{"name": "Quiz", "description": "q"}, {"name": "Answer key", "description": "a"}],
-            "drivers": ["technology"], "notes": "The key depends on the quiz questions"}),
-        step("s3", ROOT, "judge split", structured=APPROVE),
+            "drivers": ["technology"], "limits": [LIMIT], "notes": "The key depends on the quiz questions"}),
+        step("s3", ROOT, "judge split", structured=APPROVE), weighed(),
         step("s5", PRACTICE, "child identity", structured=child_policy("Keep the finished deck")),
         step("s5", PRACTICE, "child identity", structured=child_policy("Keep the finished deck")),
         step("leaf", QUIZ, "start work", tools=[

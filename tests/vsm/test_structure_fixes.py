@@ -10,7 +10,7 @@ from sutra.vsm.decisions import FirstStructure
 from sutra.vsm.drivers.intake import S3IntakeDriver
 from sutra.vsm.rubric import check_proposal, normalise_proposal
 
-from vsm_helpers import FIXED_TS, ScriptedRunner, make_view, unit
+from vsm_helpers import FIXED_TS, TOO_MUCH, ScriptedRunner, make_view, unit
 
 
 def c(cid, text):
@@ -63,10 +63,10 @@ async def test_the_s8_first_structure_needs_no_repair_for_its_slips():
     r = ScriptedRunner().add("first structure", fs)
     view = make_view(unit("u-root", title="Root"), status=ProjectStatus.INTAKE,
                      allocated=BudgetBundle(cost_usd=1.2, turns=120, seconds=2400))
-    analysis = S4Analysis(activities=[], drivers=[], notes="two files")
-    (out,) = await S3IntakeDriver(now=lambda: FIXED_TS).handle(
+    analysis = S4Analysis(activities=[], limits=[TOO_MUCH], notes="two files")
+    (_, out) = await S3IntakeDriver(now=lambda: FIXED_TS).handle(
         ev.AnalysisRecorded(ts=FIXED_TS, project_id="p1", unit_id="u-root", analysis=analysis), view, r)
-    assert r.purposes() == ["first structure"]
+    assert r.purposes() == ["first structure", "weigh split"]
     assert isinstance(out, ev.DesignProposed) and out.structure.interfaces == []
     assert [k.key for k in out.structure.children] == ["poem", "facts"]
     assert out.analysis.notes.startswith("two files") and "'facts-file' had no consumers" in out.analysis.notes

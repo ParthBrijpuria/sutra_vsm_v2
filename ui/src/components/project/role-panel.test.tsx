@@ -41,6 +41,14 @@ describe('RolePanel', () => {
     expect(calls[1]).toHaveTextContent(/9s · 5 turns · \$0\.04/)
   })
 
+  it('shows the limit a worker reported, only in the panel of the worker', async () => {
+    const { view } = await panel('u-quiz', 'leaf')
+    expect(screen.getByTestId('limit-report')).toHaveTextContent('Decision:')
+    view.unmount()
+    await panel('u-quiz', 's3*')
+    expect(screen.queryByTestId('limit-report')).toBeNull()
+  })
+
   it('Steps: the streamed steps of a call, tools with their results', async () => {
     await panel('u-notes', 'leaf')
     const call = await openCall(1)

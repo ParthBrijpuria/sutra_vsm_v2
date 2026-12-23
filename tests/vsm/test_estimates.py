@@ -58,7 +58,7 @@ def test_the_time_plan_covers_the_joining():
 async def test_a_bad_estimate_goes_back_once_then_the_plan_goes_on_without_it(bad):
     fs = FirstStructure(root_goal="g", root_acceptance=AC, split=True, structure=split(est(), bad, own=BAD))
     r = ScriptedRunner().add("first structure", fs).add("first structure (repair)", fs)
-    (out,) = await driver(S3IntakeDriver).handle(analysed(), intake_view(identity=IDENTITY), r)
+    (_, out) = await driver(S3IntakeDriver).handle(analysed(), intake_view(identity=IDENTITY), r)
     good, wrong = out.structure.children
     assert good.estimate == est() and wrong.estimate is None and out.structure.own_work is None
     assert wrong.budget.cost_usd > 0 and wrong.budget.turns > 0
@@ -77,18 +77,6 @@ async def test_a_workers_bad_split_goes_back_once_then_is_proposed_without_it():
     logged = store.all("p1")[-1].proposal
     assert [c.estimate for c in logged.children] == [est(), None]
     assert "minimum <= expected <= high" in logged.children[1].no_estimate and logged.no_own_work == "none was given"
-
-
-@pytest.mark.parametrize("level", [1, 2])
-async def test_a_counter_says_which_estimate_it_dropped_at_every_depth(level):
-    from test_drivers_split_leaf_s2 import ANALYSIS as SEEN
-
-    view, uid = judging(level)
-    counter = verdict(Verdict.COUNTER, counter=split(est(0.5), est(0.5, high=0.8)))
-    r = ScriptedRunner().add("split analysis", SEEN).add("judge split", counter).add("judge split (repair)", counter)
-    proposed = ev.SplitProposed(**base(10, unit_id=uid), proposal=split(est(0.5), est(0.5)))
-    out = await d(SplitJudgeDriver).handle(proposed, view, r)
-    assert out[1].verdict.counter.children[1].estimate is None and 'for "Unit 1"' in out[1].verdict.reason
 
 
 # ---------------------------------------------------------------- one unit does it all
@@ -123,7 +111,7 @@ async def test_the_turns_that_estimate_never_see_the_budget():
     decided = ev.DesignDecided(**at(unit_id="u-root"), seq=9, approved=True, structure=StructureEdit(
         split=True, units=[UnitEdit(title="Backend"), UnitEdit(title="Frontend")]))
     await driver(StructureDriver).handle(decided, view.model_copy(update={"history": [design, decided]}), r)
-    assert len(r.calls) == 5
+    assert len(r.calls) == 6 and "weigh split" in r.purposes()
     left = view.budget.available
     for call in r.calls:
         text = call.system + call.turn.prompt

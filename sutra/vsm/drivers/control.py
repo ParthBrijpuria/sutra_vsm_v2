@@ -79,7 +79,9 @@ def _keep_parent_request(history, me: str) -> str:
 def _failure_text(result) -> str:
     failed = [f"- [{r.criterion_id}] " + ("(couldn't be checked; not a fault to fix) " if r.status == "unverified" else "")
               + r.evidence for r in sorted(result.results, key=lambda r: r.status == "unverified") if not r.passed]
-    return result.summary + ("\n" + "\n".join(failed) if failed else "")
+    return result.summary + ("\n" + "\n".join(failed) if failed else "") + (
+        "\nThe fault is in what was planned or agreed, not in how it was followed. Whoever decided it must correct it: "
+        + result.plan_fault if result.plan_fault else "")
 
 
 class IntegrationDriver(BaseDriver):
@@ -322,6 +324,11 @@ class ReworkDriver(BaseDriver):
                         return request_review(self, view, f"Its integrated deliverable failed again on identical "
                                                           f"work. Latest audit: {text}", "repeated_failure",
                                               criterion_id=stuck)
+                if (result.plan_fault and not view.children and view.parent_id is not None
+                        and reviews_of(view.history, me) < MAX_REVIEWS):  # a worker can't correct what its parent decided
+                    return request_review(self, view, f"Its work follows what was agreed, and that is wrong. Latest audit: {text}",
+                                          "repeated_failure",
+                                          criterion_id=next((r.criterion_id for r in result.results if not r.passed), ""))
                 if not view.children:
                     stuck = repeated_criterion(view.history, me) if view.parent_id is not None else None
                     if stuck is not None:  # the same criterion failed twice: its parent reviews the contract
@@ -383,7 +390,7 @@ class ReworkDriver(BaseDriver):
             reason = f"{a.title.strip()}\n\n{a.reason}" if a.title.strip() else a.reason
             if plan.agreed.strip():  # the same words to each, so that the parts fit
                 reason += f"\n\nAgreed for everyone whose work this touches: {plan.agreed.strip()}"
-            out += rework_events(tree, me, a.unit_id, reason, base)
+            out += rework_events(tree, me, a.unit_id, reason, base, plan.agreed.strip())
         if plan.assignments and plan.fix_here:  # this level's own part waits until the units have delivered again
             i = next(i for i, e in enumerate(out) if isinstance(e, ev.ReworkRouted))
             out[i] = out[i].model_copy(update={"fix_here": plan.fix_here_reason or problem})

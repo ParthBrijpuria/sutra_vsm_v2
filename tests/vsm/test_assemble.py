@@ -79,6 +79,20 @@ def test_different_files_for_one_place_clash_and_identical_ones_dont(tmp_path):
     assert "both go to" in join(tmp_path, *both).problems[0]
 
 
+def test_a_folder_that_copying_again_leaves_empty_goes_too(tmp_path):
+    put(tmp_path, {"u-a/output/x/old/1.md": "1", "u-a/output/x/2.md": "2", "u-a/output/y/3.md": "3", "u-a/output/z.md": "z",
+                   "output/y/mine.md": "m"})
+    one = ("u-a/output/", "output/")
+    first = join(tmp_path, one)
+    for gone in ("x/old/1.md", "y/3.md"):
+        (tmp_path / "u-a/output" / gone).unlink()
+    assert join(tmp_path, one, before=first.copied).problems == []
+    assert not (tmp_path / "output/x/old").exists() and (tmp_path / "output/x/2.md").exists() and (tmp_path / "output/y/mine.md").exists()
+    (tmp_path / "u-a/output/x/2.md").unlink()
+    join(tmp_path, one, before={"output/x/2.md": first.copied["output/x/2.md"]})
+    assert not (tmp_path / "output/x").exists() and (tmp_path / "output").is_dir()
+
+
 def test_copying_again_updates_removes_and_never_overwrites_an_edit(tmp_path):
     put(tmp_path, {"u-a/output/a.md": "1", "u-a/output/b.md": "1", "u-a/output/c.md": "1"})
     one = ("u-a/output/", "output/")

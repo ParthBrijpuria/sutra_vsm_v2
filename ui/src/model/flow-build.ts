@@ -26,7 +26,12 @@ const CODE_TYPES = new Set([
   'rework_routed',
   'audit_completed',
   'split_decided',
+  'split_weighed',
+  'limit_reported',
+  'limit_decided',
 ])
+
+const KEY_TYPES = new Set(['split_decided', 'split_weighed', 'limit_reported', 'limit_decided', 'audit_completed'])
 
 function trouble(e: E): 'red' | 'amber' | null {
   switch (e.type) {
@@ -146,7 +151,7 @@ export function buildFlow(events: readonly SutraEvent[], s: SutraState, levelIn:
     else if (b !== level) lane = `unit:${b}`
     else if (S2_TYPES.has(e.type)) lane = 's2'
     else if (e.type === 'audit_completed') lane = 's3*'
-    else if (e.type === 'split_decided') lane = 's3'
+    else if (e.type === 'split_decided' || e.type === 'split_weighed') lane = 's3'
     else lane = children.length ? 's3' : 'work'
     if (!lane) continue
     const t = trouble(e)
@@ -171,7 +176,7 @@ export function buildFlow(events: readonly SutraEvent[], s: SutraState, levelIn:
       ts_end: null,
       title: e.type === 'unit_state_changed' ? `State: ${d.text}` : d.text,
       caption: null,
-      importance: t || YOU_TYPES.has(e.type) || e.type === 'split_decided' || e.type === 'audit_completed' ? 'key' : 'detail',
+      importance: t || YOU_TYPES.has(e.type) || KEY_TYPES.has(e.type) ? 'key' : 'detail',
       trouble: t,
       is_split: e.type === 'split_decided',
       event_seqs: [e.seq],

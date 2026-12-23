@@ -21,7 +21,7 @@ from sutra.runner.fake import FakeRunner
 from sutra.store.projection import ProjectState
 from sutra.vsm.drivers import default_drivers
 
-from .harness import ROOT_CRITERIA, audit, bundle, calls, child_policy, criterion, identity, step
+from .harness import LIMIT, ROOT_CRITERIA, audit, bundle, calls, child_policy, criterion, identity, step, weighed
 
 ROOT, GUIDE, DATA, APP, COLLECT, CLEAN = "u-root", "u-guide", "u-data", "u-app", "u-collect", "u-clean"
 AC = [criterion("a1", "It is complete", "open it")]
@@ -59,21 +59,23 @@ SCRIPT = [
     paid(0.02, "s5", ROOT, "intake questions", structured={"questions": [], "identity": identity("notes", "A guide")}),
     paid(0.04, "s4", ROOT, "activities", structured={
         "activities": [{"name": "All", "description": "Three skills"}], "axes": [{"name": "skill", "evidence": "they differ"}],
-        "fit": {"chance": 40, "reason": "Three skills"}}),
+        "fit": {"chance": 40, "reason": "Three skills"}, "limits": [LIMIT], "remedy": "split", "alone": est(4, 6, 8)}),
     paid(0.04, "s3", ROOT, "first structure", structured={
         "root_goal": "A guide with its data and an app", "root_acceptance": AC, "split": True, "structure": {
             "unit_id": "?", "reason": "Three skills", "driver": "skill", "own_work": est(0.5, 1, 1.2), "kept": ["a1"], "interfaces": [],
             "children": [unit(GUIDE, 0.6, 1.2, 1.6), unit(DATA, 2, 3, 4), unit(APP, 1, 2, 3)]}}),
+    weighed(),
     paid(0.02, "s5", ROOT, "child identity", structured=child_policy(), repeat=True),
     paid(0.3, "leaf", GUIDE, "start work", **submit(GUIDE)), checked(GUIDE),
     # Data finds two jobs in its own
     paid(0.3, "leaf", DATA, "start work", structured={"status": "split_proposed"}, tools=[("propose_split", {
         "reason": "Two jobs", "driver": "skill", "order": "both at once", "own_work": est(0.1, 0.3, 0.3),
+        "limit": {"kind": "too_much_work", "evidence": "two whole jobs"},
         "children": [unit(COLLECT, 0.5, 1, 1.3), unit(CLEAN, 0.4, 0.8, 1)]})]),
     paid(0.04, "s4", ROOT, "split analysis", structured={
         "activities": [{"name": "Data", "description": "Two jobs"}], "axes": [{"name": "skill", "evidence": "they differ"}],
-        "fit": {"chance": 50, "reason": "Two jobs"}}),
-    paid(0.04, "s3", ROOT, "judge split", structured={"verdict": "approve", "reason": "Two jobs"}),
+        "fit": {"chance": 50, "reason": "Two jobs"}, "limits": [LIMIT], "remedy": "split"}),
+    paid(0.04, "s3", ROOT, "judge split", structured={"verdict": "approve", "reason": "Two jobs"}), weighed(),
     paid(0.02, "s5", DATA, "child identity", structured=child_policy(), repeat=True),
     paid(0.8, "leaf", COLLECT, "start work", **submit(COLLECT)), checked(COLLECT),
     paid(0.7, "leaf", CLEAN, "start work", **submit(CLEAN)), checked(CLEAN),

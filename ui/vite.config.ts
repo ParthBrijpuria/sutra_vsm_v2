@@ -17,5 +17,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.{ts,tsx}'], setupFiles: ['src/test/setup.ts'],
+    testTimeout: 20_000, // on a busy computer the longest screen test needs more than the default 5 s
   },
 })

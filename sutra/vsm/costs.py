@@ -16,6 +16,7 @@ from sutra.core.domain import Role
 WORK, REWORK, JOINING, OTHER = "work", "rework", "joining", "other"
 KINDS = {
     "planning the split": ("activities", "first structure", "write structure", "split analysis", "judge split",
+                           "weigh split",
                            "split or do it", "change impact", "route change"),
     "forming units": ("identity", "child identity"),
     WORK: (),  # the worker's own calls, except those named below

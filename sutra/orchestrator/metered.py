@@ -59,16 +59,17 @@ class MeteredRunner:
     async def run_turn(self, spec: AgentSessionSpec, turn: AgentTurn, *, resume: bool) -> AgentResult:
         o, engine = self.orch, self.orch.engine
         uid = spec.unit_id
-        key = (uid, str(spec.role))
         attempts = 0
         fixed_start = False
         one_off = turn.ephemeral  # a fresh session per attempt, never resumed or recorded; budget stays the unit's
         if one_off:
             spec, resume = one_off_spec(spec), False
         while True:
-            if not await o.wait_gate(uid, any_time=self.any_time, job=self.job):
+            if not await o.wait_gate(uid, any_time=self.any_time, job=self.job, role=spec.role):
                 return AgentResult(ok=False, session_id=spec.session_id, error_kind=RunErrorKind.CRASH,
                                    error="cancelled by the user")
+            if not one_off and (now := o.state.session_of(uid, spec.role)) != spec.session_id:
+                spec, resume = spec.model_copy(update={"session_id": now}), False  # a fresh worker took over at the gate
             if not self.any_time:
                 await o.let_look(uid, job=self.job)
             # One call at a time per unit, except any-time calls: a unit's calls are budget-checked against
@@ -76,7 +77,7 @@ class MeteredRunner:
             # changing its files (real s6b: the S3* audit started while the leaf call that submitted was
             # still running, so neither call saw the other's turns and the unit overspent 25 of 15).
             async with o.unit_call_slot(uid, any_time=self.any_time or self.share is not None, job=self.job):
-                if o.blocked_reason(uid, any_time=self.any_time) is not None:
+                if o.blocked_reason(uid, any_time=self.any_time, role=spec.role) is not None:
                     continue  # paused, cancelled or a signal opened while it waited for the unit: the gate again
                 why = None if self.any_time else await o.ensure_budget(uid)
                 if why is None:
@@ -124,7 +125,7 @@ class MeteredRunner:
                                     result = await self.inner.run_turn(spec, capped, resume=resume)
                             except asyncio.CancelledError:
                                 if not one_off:
-                                    o.started_sessions.add(key)  # it may have been created: resume it (or start if not)
+                                    o.started_sessions.add(spec.session_id)  # it may have been created: resume it (or start if not)
                                 why = "interrupted: Sutra stopped" if o.closed else "cancelled"
                                 await o.append(self._finished(spec, call_id, AgentResult(
                                     ok=False, session_id=spec.session_id, error=why), 0))
@@ -140,7 +141,7 @@ class MeteredRunner:
                                           duration_ms=duration, ts=engine.clock.now()),
                         )
                         if (result.ok or result.turns > 0) and not one_off:
-                            o.started_sessions.add(key)
+                            o.started_sessions.add(spec.session_id)
                         await o.wait_applied(charged[-1].seq)  # the next call on this unit sees this one charged
                     finally:
                         del o.held[uid, call_id]
@@ -150,7 +151,7 @@ class MeteredRunner:
             if why is not None:
                 if await o.wait_for_money(uid, job=self.job):
                     continue
-                await o.ask_for_budget(uid)
+                await o.ask_for_budget(uid, spec.role)
                 continue  # the gate waits for the human's decision
 
             if result.ok:
@@ -180,7 +181,7 @@ class MeteredRunner:
                 spec = one_off_spec(spec)  # never resume a one-off session: a retry starts another
                 continue
             if not resume and not fixed_start and "already in use" in (result.error or "").lower():
-                o.started_sessions.add(key)  # the session exists after all: resume it, at once
+                o.started_sessions.add(spec.session_id)  # the session exists after all: resume it, at once
                 resume = fixed_start = True
                 continue
             attempts += 1
@@ -190,7 +191,7 @@ class MeteredRunner:
             if result.turns > 0:
                 resume = True  # the session exists now
             elif resume and "session" in result.error.lower() and "already in use" not in result.error.lower():
-                o.started_sessions.discard(key)
+                o.started_sessions.discard(spec.session_id)
                 resume = False  # the session we meant to resume was never created: start it
 
     async def _record_prompt(self, spec: AgentSessionSpec, turn: AgentTurn, call_id: str, resume: bool) -> None:

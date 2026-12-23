@@ -60,7 +60,7 @@ function approveDesign(projectId: string, { structure, edited, budget }: Approva
 /** Problems the editor can see by itself, before the engine's feasibility check. */
 function localWarnings(s: StructureEdit): DesignWarning[] {
   const out: DesignWarning[] = []
-  if (s.split && s.units.length < 2) out.push({ text: 'A split needs at least 2 units.', fixes: [{ label: 'Do it itself', kind: 'itself' }, { label: 'Use 2 units', kind: 'use_units', units: 2 }] })
+  if (s.split && s.units.length < 2) out.push({ text: 'A split needs at least 2 units.', fixes: [{ label: 'One worker', kind: 'itself' }, { label: 'Use 2 units', kind: 'use_units', units: 2 }] })
   if (s.split && s.units.some((u) => !u.title.trim())) out.push({ text: 'Every unit needs a name.', fixes: [] })
   return out
 }
@@ -203,7 +203,7 @@ function ModeSwitch({ draft, disabled }: { draft: Draft; disabled?: boolean }) {
   return (
     <div className="flex rounded-lg bg-subtle p-0.5" role="radiogroup" aria-label="How the work is organised">
       <button type="button" role="radio" aria-checked={!split} disabled={disabled} className={seg(!split)} onClick={() => draft.edit((s) => ({ ...s, split: false }))}>
-        Do it itself
+        One worker
       </button>
       <button
         type="button"
@@ -259,7 +259,7 @@ function StructureEditor({ draft, proposal, disabled }: { draft: Draft; proposal
   if (!s.split)
     return (
       <div className="rounded-xl border border-dashed px-4 py-3 text-[13px] text-muted-foreground" data-testid="structure-itself">
-        One unit does the work itself, with no sub-units.
+        One worker does the whole job, and the Auditor checks it.
       </div>
     )
   const set = (i: number, patch: Partial<{ title: string; goal: string }>) => draft.edit((x) => ({ ...x, units: x.units.map((u, j) => (j === i ? { ...u, ...patch } : u)) }))

@@ -14,6 +14,7 @@ import { callEvents, cursorOf, mergeSteps, shownAt, stepKey, toolLabel, type Cur
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Empty } from '@/components/common/bits'
+import { LimitReports } from '@/components/common/limits'
 import { TONE_DOT } from './timeline'
 import { useObserverUi, setObserverUi } from '@/model/observer-ui'
 import { Markdown } from '@/lib/mini-md'
@@ -82,6 +83,7 @@ export function RolePanel({
         {cursor.replaying && <p className="text-[11px] text-faint" data-testid="role-panel-replay">Replaying: showing the calls as of {clock(cursor.ts)}.</p>}
       </header>
       <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
+        {role === 'leaf' && !!unit?.limitReports.length && <div className="px-4 pt-4"><LimitReports state={state} unit={unit} /></div>}
         {calls.length === 0 ? (
           <Empty>{info.name} hasn't made any calls in {unit ? unitLabel(state, unitId) : 'this unit'} yet.</Empty>
         ) : (

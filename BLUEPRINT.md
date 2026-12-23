@@ -86,7 +86,7 @@ Anything that turns out impossible is written down with the fallback chosen, and
 
 ### 0.3 Contracts in `sutra/core/` (pydantic models; the source of truth)
 - **Domain:** `Project`, `Unit` (id, parent_id, depth, state, goal, identity, checks per level), `UnitState` (Working, Delivered, Accepted, Final), project status (Intake, Running, Ready, Failed), `BudgetBundle` (cost_usd, turns, seconds: an estimate against the project's deadline).
-- **Documents:** `IdentityStatement` + `Tascoi`, `Contract`, `AcceptanceCriterion`, `SplitProposal`, `RubricVerdict` (score per factor, verdict approve/reject/counter, reason, counter-proposal), `InterfaceSpec`, `BoardDecision`, `AuditResult`, `DeliverableManifest`, `FollowUp` (question or change request), `ChangeRequest`, `PolicyLayer` (organisation, goal brief, child identity) with a `narrows(parent)` check.
+- **Documents:** `IdentityStatement` + `Tascoi`, `Contract`, `AcceptanceCriterion`, `SplitProposal`, `RubricVerdict` (score per factor, verdict approve/reject, with "again" when the plan goes back to be corrected, and reason), `InterfaceSpec`, `BoardDecision`, `AuditResult`, `DeliverableManifest`, `FollowUp` (question or change request), `ChangeRequest`, `PolicyLayer` (organisation, goal brief, child identity) with a `narrows(parent)` check.
 - **Event catalog:** one typed event per fact, for example `ProjectCreated`, `IntakeQuestionAsked`, `IdentityProposed`, `IdentityApproved`, `UnitCreated`, `ContractSigned`, `SplitProposed`, `SplitDecided`, `UnitStateChanged`, `InterfacePublished`, `BoardDecisionPosted`, `ConflictRaised`, `ConflictResolved`, `AuditCompleted`, `ReworkRouted`, `BudgetConsumed`, `BudgetReturned`, `AlgedonicSignalRaised`, `ApprovalRequested`, `ApprovalResolved`, `PermissionRequested`, `PermissionResolved`, `AgentCallStarted`, `AgentCallFinished`, `RateLimitPaused`, `RateLimitResumed`, `FollowUpReceived`, `FollowUpClassified`, `ChangeRequestQueued`, `WorkspaceSnapshotted`, `DeliverableManifestWritten`, `ProjectStatusChanged`. Each event carries `project_id`, `unit_id?`, `seq`, `ts`, `payload`.
 - **Protocols:**
   - `AgentRunner`: start or resume a role session, send a turn, and get back the text, cost, usage and session ID. Swappable (ADR 0001).
@@ -99,14 +99,14 @@ Anything that turns out impossible is written down with the fallback chosen, and
 |---|---|---|---|---|---|---|
 | `read_contract` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `report_progress` | ✓ | | | | | |
-| `propose_split` | ✓ | | | | | |
+| `propose_split` / `report_limit` | ✓ | | | | | |
 | `submit_deliverable` | ✓ | | ✓ (integrated) | | | |
 | `post_to_s2` / `raise_conflict` | ✓ | | | | | |
 | `publish_interface` | ✓ | | | | | |
 | `resolve_conflict` | | ✓ | | | | |
 | `sign_contracts` / `decide_split` / `route_rework` / `route_change` | | | ✓ | | | |
 | `record_audit` | | | | ✓ | | |
-| `record_analysis` (activities, drivers, impact) | | | | | ✓ | |
+| `record_analysis` (activities, axes, limits, impact) | | | | | ✓ | |
 | `set_identity` / `settle_escalation` / `classify_follow_up` | | | | | | ✓ |
 | `raise_signal` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `request_approval` | | | ✓ | | | ✓ |
@@ -157,10 +157,10 @@ Anything that turns out impossible is written down with the fallback chosen, and
 
 ### Thread 3: VSM logic (`sutra/vsm`, `prompts/`)
 - **Role drivers** for S5, S4, S3, S3*, the leaf, and S2-LLM. Each one builds its prompt from a template, calls the `AgentRunner`, and turns the result (MCP tool calls) into commands.
-- **Intake:** root S5 asks 0–5 clarifying questions, then the identity statement and TASCOI. Root S4 lists activities and complexity drivers, root S3 proposes the first operational units and contracts, and the whole design goes to the user for approval (Q26, Q42, Q55).
-- **Splits:** the leaf proposes on intake or mid-work (Q20). The parent S3 scores the proposal against the fixed rubric (complexity, independence, environment difference, decision frequency, specialisation, parallelism, coordination overhead, budget) and decides approve, reject or counter (Q8, Q25). When a split is approved, the unit becomes a viable system with its own S2–S5 (Q10, ADR 0003). Child identity is generated and checked with `narrows()` (Q11).
+- **Intake:** root S5 asks 0–5 clarifying questions, then the identity statement and TASCOI. Root S4 lists activities, axes and what stops one worker. Unless a split is called for, one worker does the job; otherwise root S3 proposes the first operational units and contracts and weighs them against one worker. The whole design then goes to the user for approval (Q26, Q42, Q55).
+- **Splits:** the leaf proposes on intake or mid-work (Q20). The parent S3 approves, rejects or sends the plan back to be corrected (at most twice in a row): a split needs a limit that a split can solve, no simpler remedy and a sound plan, and is then weighed against one worker (Q8, Q25). A worker that something stops can also report it (`report_limit`), and S3 picks the simplest remedy. When a split is approved, the unit becomes a viable system with its own S2–S5 (Q10, ADR 0003). Child identity is generated and checked with `narrows()` (Q11).
 - **S2 as code** (Q37): dependency graph (block and release, cycle detection), interface registry (shape checks, change notices), file ownership, decision board, publish/subscribe. A Haiku check on posts tagged `decision`. S2 proposes fixes and S3 decides when a contract would change. **Siblings are never revealed** (Q41, ADR 0002).
-- **Audit and integration:** acceptance criteria fixed at contract time; S3* checks with tools first and an LLM judge otherwise (Q7). The parent S3 integrates the children's outputs and the parent S3* audits the result (Q28). States move Working → Delivered → Accepted → Final, and rejections route down one level at a time (Q30, Q32).
+- **Audit and integration:** acceptance criteria fixed at contract time; S3* checks with tools first and an LLM judge otherwise (Q7). The parent S3 integrates the children's outputs and the parent S3* audits the result, with the children's checks as evidence (Q28). States move Working → Delivered → Accepted → Final, and rejections route down one level at a time (Q30, Q32).
 - **Follow-ups:** S5 classifies each one as a question or a change request (Q57). Questions are answered from state and history. A change request gets an identity check, an S4 impact analysis, then routing one level at a time to an existing operational unit or a new one, so only units on that path wake up (Q58, Q64).
 - **Failure analysis:** what failed, where and why, plus suggested fixes for the failure view (Q63).
 - **Run report** and **deliverable manifest** requirements written into the root contract (Q45, Q50).

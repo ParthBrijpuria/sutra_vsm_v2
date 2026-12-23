@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from sutra.core import events as ev
 from sutra.core.documents import (
-    AcceptanceCriterion, Axis, Contract, ContractDraft, Fit, IntakeQuestion, IntakeQuestions, UserStructure,
+    AcceptanceCriterion, Axis, Contract, ContractDraft, Fit, IntakeQuestion, IntakeQuestions, Remedy, UserStructure,
 )
 from sutra.core.domain import ProjectStatus, Role, UnitKind
 from sutra.vsm.decisions import FirstStructure, IntakeAnalysis, IntakeStart
@@ -15,9 +15,9 @@ from sutra.vsm.drivers.leaf import LeafDriver
 from sutra.vsm.situation import REQUEST_MAX, user_words
 from sutra.vsm.structured import schema_of
 
-from test_drivers_audit_control import audit
+from test_drivers_audit_control import BE, FE, audit, org
 from test_drivers_intake import IDENTITY, first_structure_split
-from vsm_helpers import FIXED_TS, ROOT_POLICY, History, ScriptedRunner, budget, estimate, make_view, unit
+from vsm_helpers import FIXED_TS, ROOT_POLICY, TOO_MUCH, History, ScriptedRunner, budget, estimate, make_view, unit
 
 GOAL = 'Build a booking page. POST /api/slots takes {"day": "2026-01-05", "name": "Asha"}.'
 ROOT = unit("u-root", title="Root")
@@ -29,9 +29,9 @@ def d(cls):
     return cls(now=lambda: FIXED_TS)
 
 
-def small(chance: int = 92, draft: ContractDraft | None = DRAFT) -> IntakeAnalysis:
+def small(chance: int = 92, draft: ContractDraft | None = DRAFT, **kw) -> IntakeAnalysis:
     return IntakeAnalysis(activities=[], axes=[Axis(name="skill", evidence="one page, one language")],
-                          fit=Fit(chance=chance, reason="One small page"), draft=draft)
+                          fit=Fit(chance=chance, reason="One small page"), draft=draft, **kw)
 
 
 def answered() -> History:
@@ -74,6 +74,16 @@ def test_the_users_later_changes_are_part_of_their_words():
     h.add(ev.ChangeRequestStarted, None, change_request_id="cr0")
     words = user_words(make_view(ROOT, history=h.events, goal=GOAL))
     assert "- Make it green" in words and "blue" not in words and "map" not in words  # that one hasn't started
+
+
+def test_what_the_user_answered_reaches_the_unit_that_asked_and_who_checks_it_but_not_its_siblings():
+    h = org()
+    for i, (unit, note) in enumerate((("u-be", "Adults pay 12 euros"), ("u-root", "Print it in blue"), ("u-be", " "))):
+        h.add(ev.ApprovalRequested, unit, approval_id=f"ap{i}", kind=ev.ApprovalKind.ESCALATION, title="t", detail="d", options=["go"])
+        h.add(ev.ApprovalResolved, None, approval_id=f"ap{i}", approved=True, choice="go", note=note)
+    said = {u.id: user_words(make_view(u, history=h.events, goal=GOAL)) for u in (ROOT, BE, FE)}
+    assert "- Adults pay 12 euros" in said["u-root"] and "- Adults pay 12 euros" in said["u-be"] and "euros" not in said["u-fe"]
+    assert all("- Print it in blue" in x and "\n-  " not in x for x in said.values())
 
 
 def test_a_very_long_request_is_kept_whole_in_a_file(tmp_path):
@@ -125,14 +135,23 @@ async def test_s3_writes_the_contract_when_the_draft_is_unsound_or_the_user_want
     assert len(design.structure.children) == 2
 
 
-async def test_a_low_fit_is_split_by_s3_even_when_s4_sent_a_draft():
-    r = ScriptedRunner().add("first structure", FirstStructure(root_goal="g", root_acceptance=AC, split=False, estimate=estimate())) \
-        .add("first structure (repair)", first_structure_split())
-    *_, recorded, design = await plan(IntakeStart(questions=[], identity=IDENTITY), small(chance=40), r)
-    assert recorded.draft is None and "only a 40% chance" in r.calls[-1].turn.prompt
-    assert design.structure is not None
+async def test_a_limit_calls_for_a_split_and_a_low_fit_does_not():
+    *_, recorded, design = await plan(IntakeStart(questions=[], identity=IDENTITY), small(chance=40), r := ScriptedRunner())
+    assert len(r.calls) == 2 and design.structure is None and recorded.analysis.fit.chance == 40
+
+    r = ScriptedRunner().add("first structure", first_structure_split())
+    *_, recorded, design = await plan(IntakeStart(questions=[], identity=IDENTITY),
+                                      small(limits=[TOO_MUCH], remedy=Remedy.SPLIT), r)
+    assert recorded.draft is None and r.purposes()[2:] == ["first structure", "weigh split"]
+    assert design.structure.limit == TOO_MUCH and design.warnings == []
+
+    # a simpler remedy: one worker, and the user hears what may stop it
+    *_, design = await plan(IntakeStart(questions=[], identity=IDENTITY), small(limits=[TOO_MUCH], remedy=Remedy.GUIDE),
+                            r := ScriptedRunner())
+    assert len(r.calls) == 2 and design.structure is None
+    assert [w.code for w in design.warnings] == ["limit"] and TOO_MUCH.evidence in design.warnings[0].text
 
 
-def test_the_schema_asks_s4_for_the_axes_and_the_fit():
+def test_the_schema_asks_s4_for_what_decides():
     schema = schema_of(IntakeAnalysis)
-    assert schema["required"] == ["activities", "axes", "fit"] and "draft" in schema["properties"]
+    assert schema["required"] == ["activities", "axes", "fit", "limits", "remedy", "alone"] and "draft" in schema["properties"]

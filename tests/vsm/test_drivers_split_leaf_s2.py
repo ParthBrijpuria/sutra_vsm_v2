@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from sutra.core import events as ev
@@ -12,7 +14,7 @@ from sutra.vsm.drivers.leaf import LeafDriver
 from sutra.vsm.drivers.s2 import RESOLUTION_TAG, S2Driver
 from sutra.vsm.drivers.splits import SplitJudgeDriver
 
-from vsm_helpers import FIXED_TS, ROOT_POLICY, FakeState, ScriptedRunner, budget, estimate, make_view, unit
+from vsm_helpers import FIXED_TS, ROOT_POLICY, TOO_MUCH, FakeState, ScriptedRunner, budget, estimate, make_view, unit
 
 AC = [AcceptanceCriterion(id="c1", description="works")]
 ROOT = unit("u-root", kind=UnitKind.VIABLE, title="Root")
@@ -64,7 +66,7 @@ def split_view(**kw):
     return make_view(ROOT, children=[BE, FE], child_contracts={"u-be": contract}, history=backend_history(), **kw)
 
 
-ANALYSIS = S4Analysis(activities=[], axes=[Axis(name="skill")], notes="fine")
+ANALYSIS = S4Analysis(activities=[], axes=[Axis(name="skill")], notes="fine", limits=[TOO_MUCH])
 
 
 # ------------------------------------------------------------------ split judgement
@@ -72,10 +74,11 @@ async def test_split_is_analysed_then_judged():
     r = ScriptedRunner().add("split analysis", ANALYSIS).add("judge split", verdict())
     proposed = ev.SplitProposed(**base(10, unit_id="u-be"), proposal=be_proposal(), mid_work=True)
     out = await d(SplitJudgeDriver).handle(proposed, split_view(), r)
-    assert [type(e) for e in out] == [ev.AnalysisRecorded, ev.SplitDecided]
+    assert [type(e) for e in out] == [ev.AnalysisRecorded, ev.SplitWeighed, ev.SplitDecided]
+    assert out[1].limit == TOO_MUCH  # what the split answers, for the screens
     assert out[0].unit_id == "u-root" and out[0].analysis.affected_unit_ids == ["u-be"]
-    assert out[1].unit_id == "u-be" and out[1].decided_by == "u-root" and out[1].verdict.verdict == Verdict.APPROVE
-    assert [c.role for c in r.calls] == [Role.S4, Role.S3]
+    assert out[1].unit_id == out[2].unit_id == "u-be" and out[2].decided_by == "u-root" and out[2].verdict.verdict == Verdict.APPROVE
+    assert [c.role for c in r.calls] == [Role.S4, Role.S3, Role.S3]
     judge = r.calls[1].turn.prompt
     assert "units/root/u-be/_interfaces/i-settle/s.py" in judge  # normalised before judging
     assert "Mid-work split: yes" in judge and "depth 2 (cap 3)" in judge
@@ -91,14 +94,14 @@ async def test_depth_cap_refuses_without_calls():
     assert decided.verdict.verdict == Verdict.REJECT and "safety limit" in decided.verdict.reason
 
 
-async def test_a_split_is_questioned_when_one_worker_fits_and_the_verdict_keeps_the_fit():
-    fits = ANALYSIS.model_copy(update={"axes": [Axis(name="skill", evidence="two languages")],
+async def test_a_split_without_a_limit_is_questioned_and_the_verdict_keeps_the_fit():
+    fits = ANALYSIS.model_copy(update={"limits": [], "axes": [Axis(name="skill", evidence="two languages")],
                                        "fit": Fit(chance=90, reason="one small API")})
     r = ScriptedRunner().add("split analysis", fits).add("judge split", verdict()) \
         .add("judge split (repair)", verdict(Verdict.REJECT))
     out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id="u-be"), proposal=be_proposal()),
                                            split_view(), r)
-    assert "90% chance" in r.calls[2].turn.prompt
+    assert "a split needs a limit" in r.calls[2].turn.prompt
     v = out[1].verdict
     assert v.verdict == Verdict.REJECT and v.fit.chance == 90 and v.axis == "skill" and v.scores == []
     assert "Build an expense-sharing web app" in r.calls[1].turn.prompt  # the user's words, for the contracts
@@ -113,7 +116,7 @@ async def test_the_root_judges_its_own_split_unless_the_user_asked_for_one_unit(
                                                    amount=budget(), reserve=budget(1.5, 90, 1000))]
     r = ScriptedRunner().add("split analysis", ANALYSIS).add("judge split", verdict())
     out = await d(SplitJudgeDriver).handle(asked, make_view(root, history=history), r)
-    assert out[1].unit_id == out[1].decided_by == "u-root" and out[1].verdict.verdict == Verdict.APPROVE
+    assert out[-1].unit_id == out[-1].decided_by == "u-root" and out[-1].verdict.verdict == Verdict.APPROVE
 
     one = IdentityStatement(tascoi=Tascoi(transformation="t", actors=[], suppliers=[], customers=[], owners=[],
                                           interveners=[]), statement="s", user_structure=UserStructure(stated=True, split=False))
@@ -121,24 +124,39 @@ async def test_the_root_judges_its_own_split_unless_the_user_asked_for_one_unit(
     assert out.verdict.verdict == Verdict.REJECT and "one unit" in out.verdict.reason
 
 
-async def test_approving_an_unusable_proposal_becomes_a_reject():
+async def test_approving_an_unusable_proposal_sends_it_back():
     unusable = be_proposal()
     unusable.children[0].acceptance = []
     r = ScriptedRunner().add("split analysis", ANALYSIS).add("judge split", verdict())
     out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id="u-be"), proposal=unusable), split_view(), r)
     v = out[1].verdict
-    assert v.verdict == Verdict.REJECT and "Rejected by Sutra" in v.reason
+    assert v.verdict == Verdict.REJECT and v.again and "not usable as it stands" in v.reason
 
 
-async def test_counter_is_normalised_and_checked():
-    counter = be_proposal().model_copy(update={"unit_id": "junk"})
-    counter = counter.model_copy(update={"children": [k.model_copy(update={"budget": budget(1, 50, 600)})
-                                                      for k in counter.children]})  # at the floor: no advice
-    r = ScriptedRunner().add("split analysis", ANALYSIS).add("judge split", verdict(Verdict.COUNTER, counter=counter))
-    out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id="u-be"), proposal=be_proposal()),
-                                           split_view(), r)
-    c = out[1].verdict.counter
-    assert c.unit_id == "u-be" and c.interfaces[0].path.startswith("units/root/u-be/_interfaces/")
+@pytest.mark.parametrize("before, usable, end", [(0, True, "again"), (1, True, "again"), (1, False, "again"), (2, True, "approve"),
+                                                 (2, False, "reject")])
+async def test_a_faulty_plan_goes_back_to_its_unit_at_most_twice_in_a_row(before, usable, end):
+    said = verdict(Verdict.REJECT).model_copy(update={"again": True})
+    view, plan = split_view(), be_proposal()
+    if not usable:
+        plan.children[0].acceptance = []
+    past = [e for i in range(before) for e in (
+        ev.SplitProposed(**base(4 + 2 * i, unit_id="u-be"), proposal=plan),
+        ev.SplitDecided(**base(5 + 2 * i, unit_id="u-be"), verdict=said, decided_by="u-root"))]
+    view = view.model_copy(update={"history": [*view.history, *past]})
+    r = ScriptedRunner().add("split analysis", ANALYSIS).add("judge split", said)
+    out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id="u-be"), proposal=plan), view, r)
+    v = out[-1].verdict  # judged each time, never refused as the same split
+    assert ("again" if v.again else v.verdict.value) == end and ("weigh split" in r.purposes()) == (end == "approve")
+    assert ("Don't send it back again" in r.calls[1].turn.prompt) == (before == 2)
+
+
+@pytest.mark.parametrize("again, words", [(True, "call propose_split again"), (False, "as one unit within your contract")])
+async def test_the_unit_is_told_to_correct_its_plan_or_go_on_alone(again, words):
+    said = verdict(Verdict.REJECT).model_copy(update={"again": again})
+    wake = d(LeafDriver)._wake(ev.SplitDecided(**base(11, unit_id="u-be"), verdict=said, decided_by="u-root"),
+                               SimpleNamespace(unit=SimpleNamespace(id="u-be")))
+    assert wake.turn == "split_decided" and said.reason in wake.values["reason"] and words in wake.values["reason"]
 
 
 def test_judge_targets_the_proposers_parent():
@@ -169,7 +187,7 @@ async def test_leaf_start_prompt_never_reveals_siblings():
     r = ScriptedRunner().add("start work", "ok")
     out = await d(LeafDriver).handle(ev.ChildIdentityWritten(**base(5, unit_id="u-fe"), policy=ROOT_POLICY,
                                                              written_by="u-root"), fe_view(), r)
-    assert [e.text for e in out] == ["Leaf's report: [no report] ok"]  # the turn-ended marker
+    assert [e.text for e in out] == ["Worker's report: [no report] ok"]  # the turn-ended marker
     call = r.calls[0]
     assert call.role == Role.LEAF and call.turn.json_schema["properties"]["status"]["enum"][0] == "submitted"
     prompt = call.turn.prompt
@@ -370,7 +388,7 @@ async def test_the_judging_turns_hear_what_the_split_gets(level, cost, said, cal
     p.children = [c.model_copy(update={"estimate": estimate(cost)}) for c in p.children]
     r = ScriptedRunner().add("split analysis", ANALYSIS).add("judge split", verdict()).add("judge split (replan)", verdict())
     out = await d(SplitJudgeDriver).handle(ev.SplitProposed(**base(10, unit_id=uid), proposal=p), view, r)
-    assert r.purposes() == calls and all(said in c.turn.prompt for c in r.calls[:2])
-    assert out[1].verdict.verdict == Verdict.APPROVE and out[1].decided_by == view.unit.id
+    assert r.purposes() == [*calls, "weigh split"] and all(said in c.turn.prompt for c in r.calls[:2])
+    assert out[-1].verdict.verdict == Verdict.APPROVE and out[-1].decided_by == view.unit.id
 
 

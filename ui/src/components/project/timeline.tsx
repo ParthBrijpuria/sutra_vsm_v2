@@ -126,7 +126,7 @@ function shortForm(e: SutraEvent, state: SutraState): { text: string; detail?: R
     const contract = state.units[e.result.unit_id]?.contract ?? null
     return {
       text: `${name(e.unit_id)}'s Auditor on ${name(e.result.unit_id)}: ${auditLine(e.result, contract?.acceptance ?? [])}`,
-      detail: <AuditResultView result={e.result} repeated={e.repeated} contract={contract} className="mt-0" />,
+      detail: <AuditResultView units={state.units} result={e.result} repeated={e.repeated} contract={contract} className="mt-0" />,
     }
   }
   if (e.type === 'rework_routed') {

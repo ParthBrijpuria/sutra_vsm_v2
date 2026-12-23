@@ -1,13 +1,13 @@
 # Sutra v0.2: every change and decision, with the reason
 
-**In short:** any unit can now notice that a job is too big for it and reorganise, by one rule: reuse, fit, split, do, check and improve, adapt. The bugs found while testing v0.1 are handled. A project usually costs more than in v0.1.
+**In short:** any unit can now notice that a job is too big for it and reorganise, by one rule: reuse; one worker, unless something stops it that only a split solves; do, check and improve, adapt. The bugs found while testing v0.1 are handled. A project usually costs more than in v0.1.
 
 Codes like B3 and I5 number the bugs and improvements found while testing v0.1.
 
 **Worth knowing first**, because they change what the user sees or pays:
 1. Budget moves between units by itself. You are asked only when the whole project runs low, or one unit goes far past its plan (2 Flow, 7).
 2. The worker checks and improves its work up to twice before the audit. This is most of the extra cost. The setting is `improve_rounds` (4 Recursion, 7).
-3. A unit works alone when its chance of success is above 80% (3 Plan).
+3. One worker does the job. Work is split only when something stops one worker that a split can solve (7).
 4. Finished work is kept and offered to later projects (5 Library).
 5. A message during a run changes the running work (6 Steering).
 
@@ -159,22 +159,21 @@ Each entry says what changed, why, and what was rejected.
 - Why: four fixed drivers hid why a split happened.
 - Rejected: a longer fixed list; a separate "main axis" field (it could disagree with the list).
 
-**Fit decides, budget only limits.** S4 gives the chance that one worker does the whole job well, alone, with one line why. At 80% one unit does it; below, S3 splits along the main axis. Workers ask the same question before they start and when work goes badly. S3 is only told how many units the budget can pay for. If one unit has a low chance and there's no money to split, the approval says so and offers a bigger budget.
+**Fit is recorded, budget only limits.** S4 gives the chance that one worker does the whole job well, alone, with one line why. It first decided whether to split; now it is only a measure of difficulty, and a limit decides (see 7). S3 is only told how many units the budget can pay for.
 - The eight-factor rubric is gone from the prompts. Old scores still load and show.
-- If S3 goes against the fit it is asked once more, then its answer stands.
-- Rejected: a hard block (it would fail the project over an estimate); averaging several estimates (it costs more).
+- Rejected: averaging several estimates (it costs more).
 
 **The root can split its own job.** If the root does the work itself and finds it too much, its own S4 and S3 now judge the split. Before, nobody answered and the project waited for ever. If the user asked for one unit, the split is refused.
 
 **Shape (I5).** S3 prefers units that run at the same time, turns independent repeats into parallel units, makes shared work its own unit (or writes it into each contract) and states the order in one line. Code asks S3 to look again when three or more units form one queue.
 - Rejected: refusing a queue. Some work really is one.
 
-**Fewer planning calls (I1).** A small clear goal took four calls before work started (S5 questions, S5 identity, S4, S3). It now takes two: S5 returns the identity when it has no questions, and S4 adds a draft contract when the fit is 80% or more. Code checks the draft with S3's own rules and signs it; if it fails, S3 writes the contract as before. With questions it was four calls and is now three. Identity, reasoning and approval are recorded and shown as before.
+**Fewer planning calls (I1).** A small clear goal took four calls before work started (S5 questions, S5 identity, S4, S3). It now takes two: S5 returns the identity when it has no questions, and S4 adds a draft contract unless it sees a reason to split. Code checks the draft with S3's own rules and signs it; if it fails, S3 writes the contract as before. With questions it was four calls and is now three. Identity, reasoning and approval are recorded and shown as before.
 - Rejected: one call for everything (S5 and S4 would be one voice, and it is hard to see who decided what).
 
 **Contracts (I2, I3).** Each contract has `reader`: who uses the result and what they need. Criteria are a floor: S3 and S4 may not invent numbers or limits a better result would break. Workers add no claims or extras unless they clearly help the reader and were checked; the auditor fails false statements.
 
-**Why it split, on screen.** The design approval and the unit's Flow view show the axis, the chance, the reason and the order in plain words. The full contract lists every axis with its evidence.
+**Why it split, on screen.** The design approval and the unit's Flow view show what stops one worker, the axis, the reason and the order in plain words. The full contract lists every axis with its evidence.
 
 **Housekeeping.** The edited prompts together have the same number of words as before. The UI types were out of date, so they were regenerated; `gen_ui_types.py` now writes plain arrays instead of fixed-length tuples, which the UI code couldn't use.
 
@@ -358,7 +357,7 @@ Considered: regenerating `ui/src/contracts`. Not done here: the file was already
 - Fixed: when the answer came before the asking turn's end was looked at, the worker got a "continue" turn as well as the turn for the answer: one paid call too many.
 - Rejected: letting the worker name an amount (it doesn't know what its running turn costs, and it asked for round numbers).
 
-**A change gives estimates, not amounts, and the old fixed limits are gone.** For a change, S3 estimates each part, also for a unit that exists; code works out what the unit gets and adds the part to its estimate. The warnings "less than $1 or 50 turns per unit" and the fixed 15% are removed: the plan's own result says what doesn't fit. When one unit does a job it has a low chance at, the design says so whatever the budget is.
+**A change gives estimates, not amounts, and the old fixed limits are gone.** For a change, S3 estimates each part, also for a unit that exists; code works out what the unit gets and adds the part to its estimate. The warnings "less than $1 or 50 turns per unit" and the fixed 15% are removed: the plan's own result says what doesn't fit. When one unit does a job that something may stop it from doing well, the design says so whatever the budget is.
 - Fixed: a human's answer that came before the turn's end was looked at also cost a second turn.
 - Rejected: S3 naming an amount for a unit's part (it would need to see the budget, and then plans to spend it).
 
@@ -382,3 +381,86 @@ Considered: regenerating `ui/src/contracts`. Not done here: the file was already
 **Conflicts and mismatches reach everyone they concern.** A conflict a worker raises goes to its parent's coordinator, and the ruling also reaches units that had finished: they work again (one extra turn each), and nothing is joined until they have looked. Files that didn't change keep the check they had. When two parts don't fit, the rework says once what holds for all of them (`agreed`), and every unit involved gets it.
 
 **Contracts in prompts no longer show the budget.** Turns that need an amount get it in a line of its own; the others judged and planned by it.
+
+**A split needs a limit that one worker has and a split solves.** One worker is the default, at the start and for a split proposed later, at every level. S4 says what stops one worker (`limits`, with evidence), the simplest `remedy`, and what one worker needs for the whole job (`alone`). Three limits can be a reason to split: too much work, too much to see at once, and too slow for a deadline or a wish for speed the user stated. The others (missing information or tool, a wrong requirement, a short budget, a fault that returns, a lost thread) have simpler remedies. The plan names the limit it answers.
+- Why: a percentage says how hard a job is, not what stops one worker or whether dividing it would help.
+- A plan without such a limit goes back once; so does "too slow" when the user's words show no hurry.
+- When neither the plan nor S4 names such a limit after that, code doesn't split: at the start one worker does the job, later the proposal is refused with that reason. Either way what the plan settled is handed on. "Too slow" without a hurry stays S3's choice.
+- When one worker does it although S4 named a limit, the design approval says so.
+- A structure the user asked for needs no limit.
+- too_slow needs the user's own words for the deadline, quoted in the evidence; the check works in any language.
+- Rejected: a threshold on any number. The fit stays in the log as a measure of difficulty and decides nothing.
+
+**What the parts share is settled in the plan.** A plan has `settled`: names, formats and choices several parts need, written exactly. S3 and the workers are told to settle first, and to let one worker finish when that does most of the job.
+- Why: parts that each decide a shared thing decide it differently.
+- Code writes it into the contract of every part, at every level: a part that splits hands on what it was given together with what its own plan settles. The unit that split sees it when it joins the parts, and so does its auditor.
+- Known limit: a unit added later by a change doesn't get it from code; the planner writes there what that unit needs.
+
+**A split is weighed once more when its plan exists.** S3 gets one more turn, `weigh_split`. It sees the limit, what is settled, and facts counted by code: what one worker needs, what the plan needs with the places there are, how many management calls the split adds, a part that alone serves every criterion, and how big the biggest part is beside the whole. It answers divide or not, with a reason. If not, one worker does the job and gets everything that was settled. The event is `split_weighed`.
+- Why: what a split costs, and what is left to divide, can only be seen once there is a plan.
+- A structure the user asked for isn't weighed.
+- Rejected: code that decides from the numbers. They are estimates.
+
+**The same split isn't judged twice.** When a unit's split was refused and it proposes one for the same limit with nothing new since (no check, no submission, no change to its contract, no decision that it should split), code refuses it without an agent call.
+- Why: the answer would be the same, and each round costs two calls.
+
+**One thing at a time from a worker.** A second split proposal, or a submission, is refused while its report or split is undecided. After a submission its check comes first.
+- Why: a turn cut off by a restart proposed again, and both splits were carried out. A worker that reported a limit and submitted in one turn could finish the project, and its split then started units nobody would ever collect.
+
+**A worker says what stops it, not what structure it wants.** The new tool `report_limit` takes the limit with its evidence, what is done, what is left and what was tried. Sutra adds facts from the log: how full the worker's context got, turns, what was spent and expected, failed checks, files, and earlier reports of the same kind. The S3 of the unit above picks the simplest remedy in one turn, `judge_limit`; a unit without a parent asks its own S3. The worker waits meanwhile and starts no other turn.
+- The remedies: go on; guidance; a fresh worker; ask for more budget; a review of the contract; ask the user; propose a split, which is then judged like any other.
+- A report of the same kind after "go on", with nothing new since, gets the same answer from code. After `limit_reports` reports by one worker (Settings, default 3) the user is asked.
+- While a report is open the worker can't propose a split, ask for budget or report again. Stopping the unit closes the report.
+- A worker with a sound plan may still propose a split directly. Without a limit that a split solves, the tool sends it back once.
+- Why: a stuck worker had only a split, more budget or "blocked" to choose from, and most of what stops a worker needs none of these.
+- Rejected: letting the worker choose the remedy. It sees only its own side.
+
+**A fresh worker can take over a job.** The unit keeps its folder, contract and budget, but its next turn starts a new session with an empty memory. That turn says what stopped the old one, what it said is done and left, what it tried, the latest checks, and what to do now. The session's number comes from the log, so a restart finds the right one.
+- Why: a worker with a memory full of wrong turns repeats them.
+
+**The parts' checks are evidence for the check of the whole.** The auditor of a unit that split sees, for each of its criteria, which parts serve it and what their own auditors found. A check counts only while the part is still done and its criterion has the same words. The prompt says it is evidence and never a verdict: the unit's own criteria, in their own words, decide.
+- Why: the auditor had to find again what was known, and couldn't see where nothing had been checked.
+
+**The check of the whole can be focused.** The setting `parent_check` is `full` (default: every criterion again) or `focused`. Focused checks completely every criterion that the parts' checks don't fully show, and everything that crosses the parts. Of the others it takes a sample, with at least one criterion of each part, from the original evidence. A criterion outside the sample names the parts it rests on (`rests_on`), and code checks that it may. The run report shows it.
+- A criterion can be sampled only if every part of it passed and its auditor really ran it, not only read it, and the unit doesn't keep it for itself.
+- Rejected: accepting the parts' passes without a look. Parts can pass while the whole fails.
+
+**A fault in the plan goes to whoever decided it.** The original requirements and the user's words stand above contracts, plans and decisions. When work follows what was agreed and that is wrong, the auditor fails it and says so in `plan_fault`. For a worker, the unit above reviews the contract, up to the usual two reviews. For a unit that split, S3 writes what holds instead in `agreed` and gives it to the units whose work changes.
+- Why: a worker can't correct what it was told to do, and rework would bring the same fault back.
+
+**What is agreed after a check holds for all the parts.** Before, a correction of the plan reached only the rework message, while every contract still held the old text. Now every worker, auditor and joining turn below that unit reads it after the contract, and it stands above what was settled while planning. A unit added by a change, a fresh worker, and one worker the user chose over a split also get what the plan settled.
+- Why: a part that followed the correction would fail its check, and the parts would drift apart again.
+
+**A refusal stands until something is new, in one rule for limits and splits:** a check, a submission, a contract, more budget, or the user's own words. A limit whose split was refused can't be answered with the same split again; S3 sees the refusal and picks another remedy. Work that passed its check can't report a limit.
+- Why: the user's answer was overruled by code, and the same refused split was judged and paid for three times.
+
+**A faulty split plan goes back to the unit that wrote it.** When a split is right but its plan isn't, S3 no longer writes the whole plan again. It rejects with `again` and says what must change; the unit corrects the plan and proposes again. After two times in a row a plan that can be used is taken as it is and weighed like any other, and an unusable one is refused. Old counter-proposals still open.
+- Why: the unit knows the work best, and S3's answer stays short. Before, a plan rejected for its form couldn't be proposed again.
+
+**What the user answers during the work counts as their words.** The answer to a worker's question reaches that unit, the units above and below it, and every auditor of theirs. The question's card is titled as a question.
+- Why: an auditor failed right work because nobody had told it what the user had answered.
+
+**Joining removes the folders it empties.** When a part renames or drops a folder, the old one goes from the joined result too.
+- Why: an empty folder with an old name stayed, and nobody in the unit could remove it.
+
+**A corrected summary is checked.** When work failed and comes back with the same files but another summary, the auditor checks it again, once. After that it counts as unchanged.
+- Why: the auditor judges the summary too. A corrected one was taken for unchanged work, so finished work could never pass.
+
+**A deadline is no criterion.** It stands in the goal. Where a criterion still names one and only the time is past, the auditor says so and the user decides. Too little time to check is no reason to rewrite or waive a criterion.
+- Why: once the time is past, no rework can meet it, so the unit went round in circles.
+
+**A stuck unit with no parent also offers "deliver what exists".** It ends the project and hands over the files, marked unfinished. A project that was stopped takes messages again: a change request goes on from its files.
+- Why: the only choices were to go on or to stop, also when the files were good.
+
+**What one script can do is one worker's job.** S4 counts the time to write and test the script, not the number of pieces, unless each piece needs reading or judgement.
+- Why: many alike pieces looked like too much work, although a script makes them all in minutes.
+
+**A decision is divided only while each part can be paid.** A unit's role may split its decision into as many parts as its money covers, at the cost of the biggest part so far. Otherwise one session does it all.
+- Why: with little money left, all parts of a check were cut off, and their work was lost. One session goes on where it stopped.
+
+**Tests are silent.** Agents run browsers headless and muted, never play sound, and close what they started.
+- Why: they run on the user's own computer while the user works.
+
+**The reasons are on screen.** The app, the run report and the observer's steps show what stops one worker and the evidence, the comparison of one worker with the split, and each reported limit with what was decided. Settings has "Problem reports per worker" and "Final check of split work".
+
+**Old projects** open as before. Their analyses have no limits, and the recorded fit is still shown.

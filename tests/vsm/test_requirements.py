@@ -5,7 +5,7 @@ import pytest
 
 from sutra.core import events as ev
 from sutra.core.documents import (
-    AcceptanceCriterion, AuditResult, Axis, Contract, CriterionResult, Fit, FollowUpClassification, ProposedChild,
+    AcceptanceCriterion, AuditResult, Axis, Contract, CriterionResult, FollowUpClassification, ProposedChild,
     RubricVerdict, S4Analysis, SplitProposal, StructureEdit, UnitEdit, Verdict,
 )
 from sutra.core.domain import ProjectStatus, UnitKind
@@ -19,7 +19,7 @@ from sutra.vsm.report import run_report
 from sutra.vsm.requirements import above, above_text, agreed_split, coverage_problems, joining, trace
 from sutra.vsm.situation import situation
 
-from vsm_helpers import FIXED_TS, History, ScriptedRunner, budget, estimate, make_view, unit
+from vsm_helpers import FIXED_TS, TOO_MUCH, History, ScriptedRunner, budget, estimate, make_view, unit
 
 ROOT = unit("u-root", title="Root", kind=UnitKind.VIABLE)
 PACK = unit("u-pack", parent="u-root", depth=1, title="Pack", kind=UnitKind.VIABLE)
@@ -161,7 +161,7 @@ async def test_s3_hears_once_about_a_lost_criterion_and_then_its_answer_stands(e
             split=True, units=[UnitEdit(title="Memo"), UnitEdit(title="Data")]))
         out = await d(StructureDriver).handle(e, make_view(unit("u-root", title="Root"), history=[e]), r)
     else:
-        e = ev.AnalysisRecorded(**at, analysis=S4Analysis(activities=[]))
+        e = ev.AnalysisRecorded(**at, analysis=S4Analysis(activities=[], limits=[TOO_MUCH]))
         out = await d(S3IntakeDriver).handle(e, make_view(unit("u-root", title="Root"), status=ProjectStatus.INTAKE), r)
     assert "no child's criterion serves r2" in r.calls[1].turn.prompt and "r1," not in r.calls[1].turn.prompt
     assert out[-1].structure.children[0].acceptance[0].serves == ["r1"]
@@ -169,14 +169,14 @@ async def test_s3_hears_once_about_a_lost_criterion_and_then_its_answer_stands(e
 
 async def test_the_judges_of_a_workers_split_see_what_it_leaves_out_and_the_words_above():
     h, k = org()
-    analysis = S4Analysis(activities=[], axes=[Axis(name="skill", evidence="e")], fit=Fit(chance=40, reason="r"))
+    analysis = S4Analysis(activities=[], axes=[Axis(name="skill", evidence="e")], limits=[TOO_MUCH])
     r = ScriptedRunner().add("split analysis", analysis).add("judge split", RubricVerdict(verdict=Verdict.APPROVE, reason="r"))
     view = make_view(PACK, contract=k["u-pack"], children=[MEMO, DATA], history=h.events,
                      child_contracts={"u-memo": k["u-memo"], "u-data": k["u-data"]})
     await d(SplitJudgeDriver).handle(ev.SplitProposed(ts=FIXED_TS, project_id="p1", unit_id="u-memo", seq=99,
                                                       proposal=structure(["r1"])), view, r)
     judge = r.calls[1].turn.prompt
-    assert all(EVERY in call.turn.prompt for call in r.calls)
+    assert all(EVERY in call.turn.prompt for call in r.calls[:2])
     assert "no child's criterion serves m1" in judge and "(m1), not r1" in judge  # r1 is its parent's, not its own
 
 

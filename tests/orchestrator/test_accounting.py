@@ -318,6 +318,16 @@ async def test_a_unit_that_spends_without_progress_is_looked_at_before_it_gets_m
     assert len([x for x in s.history if isinstance(x, e.BudgetRequested)]) == 1
 
 
+@pytest.mark.parametrize("role", [Role.LEAF, Role.S3_STAR])
+async def test_a_check_after_a_top_up_is_not_spending_without_progress(make_engine, new_project, role):
+    orch = await new_project(make_engine(), budget=b(20, 2000, 7200))
+    await make(orch, "u-root", "u-k", b(2, 100))
+    await orch.append(e.BudgetAllocated(ts=orch.now(), project_id="p-test", unit_id="u-k", from_unit_id="u-root",
+                                        amount=b(0.1, 1), reserve=b(0, 0, 0)))
+    await orch.append(consumed(orch, "u-k", 0.3, 9).model_copy(update={"role": role}))
+    assert funding.stuck(orch.state, "u-k") == (role == Role.LEAF)
+
+
 async def test_progress_keeps_the_money_coming(make_engine, new_project, runner):
     orch = await new_project(make_engine(), budget=b(20, 2000, 7200))
     await make(orch, "u-root", "u-k", b(2, 100))
